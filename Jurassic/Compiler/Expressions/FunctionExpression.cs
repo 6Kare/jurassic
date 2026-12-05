@@ -159,9 +159,12 @@ namespace Jurassic.Compiler
                 // hasExpressionBody
                 generator.LoadBoolean(this.context.HasExpressionBody);
 
+                // isAsync
+                generator.LoadBoolean(this.context.IsAsync);
+
                 // CreateArrowFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
                 //   RuntimeScope scope, string bodyText, GeneratedMethod body, bool strictMode,
-                //   ExecutionContext lexicalContext, bool hasExpressionBody)
+                //   ExecutionContext lexicalContext, bool hasExpressionBody, bool isAsync)
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateArrowFunction);
                 return;
             }
@@ -177,6 +180,8 @@ namespace Jurassic.Compiler
             //   bool strictMode, FunctionInstance container)
             if (this.context.Kind == FunctionKind.Generator)
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateGeneratorFunction);
+            else if (this.context.IsAsync)
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateAsyncFunction);
             else
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateFunction);
         }
@@ -188,6 +193,8 @@ namespace Jurassic.Compiler
         public override string ToString()
         {
             var prefix = this.context.Kind == FunctionKind.Generator ? "function* " : "function ";
+            if (this.context.IsAsync)
+                prefix = "async " + prefix;
             if (Name.IsGetter)
                 prefix = "get ";
             else if (Name.IsSetter)

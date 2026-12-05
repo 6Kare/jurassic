@@ -321,6 +321,7 @@ namespace Jurassic.Compiler
         {
             // Process the first character.
             var name = new StringBuilder();
+            bool containsEscape = firstChar == '\\';
             if (firstChar == '\\')
             {
                 // Unicode escape sequence.
@@ -356,6 +357,7 @@ namespace Jurassic.Compiler
                 if (c == '\\')
                 {
                     // Unicode escape sequence.
+                    containsEscape = true;
                     ReadNextChar();
                     if (ReadNextChar() != 'u')
                         throw new SyntaxErrorException("Invalid escape sequence in identifier.", this.lineNumber, this.Source.Path);
@@ -385,6 +387,10 @@ namespace Jurassic.Compiler
                     ReadNextChar();
                 }
             }
+
+            // "async" and "await" cannot contain escape sequences when used as keywords.
+            if (containsEscape && (name.ToString() == "async" || name.ToString() == "await"))
+                return IdentifierToken.CreateEscaped(name.ToString());
 
             // Check if the identifier is actually a keyword, boolean literal, or null literal.
             return KeywordToken.FromString(name.ToString(), this.CompatibilityMode, this.StrictMode);

@@ -249,7 +249,7 @@ namespace Jurassic.Library
             throw new JavaScriptException(ErrorType.TypeError, "Subclassed promises are not supported.");
         }
 
-        private PromiseInstance PerformPromiseThen(FunctionInstance onFulfilled, FunctionInstance onRejected, PromiseInstance result = null)
+        internal PromiseInstance PerformPromiseThen(FunctionInstance onFulfilled, FunctionInstance onRejected, PromiseInstance result = null)
         {
             var fulfilled = new Reaction { Promise = result, Type = ReactionType.Fulfill, Handler = onFulfilled };
             var rejected = new Reaction { Promise = result, Type = ReactionType.Reject, Handler = onRejected };

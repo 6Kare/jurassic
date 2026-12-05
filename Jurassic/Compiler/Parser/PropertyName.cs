@@ -13,6 +13,7 @@ namespace Jurassic.Compiler
         Set = 2,    // Mutually exclusive with Get.
         Static = 4,
         Generator = 8,
+        Async = 16,
     }
 
     /// <summary>
@@ -74,6 +75,14 @@ namespace Jurassic.Compiler
         public bool IsGenerator
         {
             get { return flags.HasFlag(PropertyNameFlags.Generator); }
+        }
+
+        /// <summary>
+        /// Indicates the property was preceeded by 'async', making this an async method.
+        /// </summary>
+        public bool IsAsync
+        {
+            get { return flags.HasFlag(PropertyNameFlags.Async); }
         }
 
         /// <summary>

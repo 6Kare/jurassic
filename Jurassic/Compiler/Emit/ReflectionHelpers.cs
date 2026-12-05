@@ -121,6 +121,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo ReflectionHelpers_CreateFunction;
         internal static MethodInfo ReflectionHelpers_CreateArrowFunction;
         internal static MethodInfo ReflectionHelpers_CreateGeneratorFunction;
+        internal static MethodInfo ReflectionHelpers_CreateAsyncFunction;
         internal static MethodInfo ReflectionHelpers_GetFunctionName;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralValue;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralGetter;
@@ -275,9 +276,11 @@ namespace Jurassic.Compiler
             ReflectionHelpers_CreateFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateFunction", typeof(ObjectInstance),
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
             ReflectionHelpers_CreateArrowFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateArrowFunction", typeof(ObjectInstance),
-                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ExecutionContext), typeof(bool));
+                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ExecutionContext), typeof(bool), typeof(bool));
             ReflectionHelpers_GetFunctionName = GetStaticMethod(typeof(ReflectionHelpers), nameof(GetFunctionName), typeof(object));
             ReflectionHelpers_CreateGeneratorFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateGeneratorFunction", typeof(ObjectInstance),
+                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
+            ReflectionHelpers_CreateAsyncFunction = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateAsyncFunction), typeof(ObjectInstance),
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
 
             // Object literals
@@ -366,10 +369,13 @@ namespace Jurassic.Compiler
         /// <param name="lexicalContext"> The execution context of the code that creates the
         /// function; it provides "this", "super" and "new.target". </param>
         /// <param name="hasExpressionBody"> <c>true</c> if the body is an expression rather than a block. </param>
+        /// <param name="isAsync"> <c>true</c> for an async arrow function. </param>
         internal static UserDefinedFunction CreateArrowFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
-            RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ExecutionContext lexicalContext, bool hasExpressionBody)
+            RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ExecutionContext lexicalContext, bool hasExpressionBody, bool isAsync)
         {
-            return new UserDefinedFunction(prototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, lexicalContext, hasExpressionBody);
+            if (isAsync)
+                prototype = prototype.Engine.AsyncFunctionPrototype;
+            return new UserDefinedFunction(prototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, lexicalContext, hasExpressionBody, isAsync);
         }
 
         /// <summary>
@@ -402,7 +408,25 @@ namespace Jurassic.Compiler
         internal static UserDefinedFunction CreateGeneratorFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
             RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
         {
-            return new UserDefinedFunction(prototype.Engine.GeneratorFunctionPrototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container, isGenerator: true);
+            return new UserDefinedFunction(prototype.Engine.GeneratorFunctionPrototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container, isGenerator: true, isAsync: false);
+        }
+
+        /// <summary>
+        /// Creates an async function (or async method).
+        /// </summary>
+        /// <param name="prototype"> The prototype of Function (used to find the script engine). </param>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="argumentNames"> The names of the arguments. </param>
+        /// <param name="parentScope"> The scope at the point the function is declared. </param>
+        /// <param name="bodyText"> The source code for the function body. </param>
+        /// <param name="generatedMethod"> A delegate which represents the body of the function, plus any dependencies. </param>
+        /// <param name="strictMode"> <c>true</c> if the function body is strict mode; <c>false</c> otherwise. </param>
+        /// <param name="container"> The object that contains the method (used for super), or <c>null</c>. </param>
+        /// <returns> A new async function. </returns>
+        internal static UserDefinedFunction CreateAsyncFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
+            RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
+        {
+            return new UserDefinedFunction(prototype.Engine.AsyncFunctionPrototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container, isGenerator: false, isAsync: true);
         }
 
         /// <summary>

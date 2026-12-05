@@ -69,6 +69,7 @@ namespace Jurassic
         private ObjectInstance setIteratorPrototype;
         private ObjectInstance arrayIteratorPrototype;
         private ObjectInstance generatorFunctionPrototype;
+        private ObjectInstance asyncFunctionPrototype;
         private ObjectInstance generatorPrototype;
 
         /// <summary>
@@ -341,6 +342,26 @@ namespace Jurassic
                 if (this.generatorPrototype == null)
                     _ = GeneratorFunctionPrototype;
                 return this.generatorPrototype;
+            }
+        }
+
+        /// <summary>
+        /// The prototype of all async functions (%AsyncFunction.prototype%).
+        /// </summary>
+        internal ObjectInstance AsyncFunctionPrototype
+        {
+            get
+            {
+                if (this.asyncFunctionPrototype == null)
+                {
+                    var functionPrototype = ObjectInstance.CreateRawObject(FunctionInstancePrototype);
+                    functionPrototype.InitializeProperties(new List<PropertyNameAndValue>(1)
+                    {
+                        new PropertyNameAndValue(Library.Symbol.ToStringTag, "AsyncFunction", PropertyAttributes.Configurable),
+                    });
+                    this.asyncFunctionPrototype = functionPrototype;
+                }
+                return this.asyncFunctionPrototype;
             }
         }
 
@@ -1588,10 +1609,12 @@ namespace Jurassic
         }
 
         /// <summary>
-        /// Removes the first available action from the event queue, and executes it.
+        /// Removes the first available action from the event queue, and executes it.  If there
+        /// are pending promise jobs (for example after a script function was called directly),
+        /// these are executed instead.
         /// </summary>
-        /// <returns> <c>true</c> if an event queue action was executed, <c>false</c> if the event
-        /// queue was empty. </returns>
+        /// <returns> <c>true</c> if an event queue action or pending promise jobs were executed,
+        /// <c>false</c> if there was nothing to execute. </returns>
         /// <remarks>
         /// This method is meant to be called in a loop, like this:
         /// <code>
@@ -1603,6 +1626,21 @@ namespace Jurassic
         /// </remarks>
         public bool ExecuteNextEventQueueAction()
         {
+            // Run any pending promise jobs first.  They are queued when script code is run
+            // without Evaluate() or Execute(), for example by calling a function directly.
+            if (postExecuteSteps.Count > 0 && !currentlyExecutingPostExecuteSteps)
+            {
+                try
+                {
+                    ExecutePostExecuteSteps();
+                }
+                finally
+                {
+                    ClearPostExecuteSteps();
+                }
+                return true;
+            }
+
             // Remove the next action from the queue.
             if (eventQueue.TryDequeue(out Action eventAction))
             {

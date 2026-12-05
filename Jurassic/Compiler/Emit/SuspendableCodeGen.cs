@@ -155,7 +155,7 @@ namespace Jurassic.Compiler
         public void EmitSuspendPoint(ILGenerator generator, OptimizationInfo optimizationInfo, bool isDelegate = false, bool isInitial = false)
         {
             if (this.handlerDepth > 0)
-                throw new SyntaxErrorException("yield is not supported inside a finally block.",
+                throw new SyntaxErrorException("yield and await are not supported inside a finally block.",
                     optimizationInfo.SourceSpan.StartLine, optimizationInfo.Source.Path, optimizationInfo.FunctionName);
 
             // Store the value in the frame.

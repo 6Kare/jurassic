@@ -181,6 +181,13 @@ namespace Jurassic.Compiler
         public bool HasExpressionBody { get; set; }
 
         /// <summary>
+        /// Gets or sets a value that indicates whether the function is an async function (or
+        /// async arrow function or async method): calling it returns a promise, and the body can
+        /// suspend at await expressions.
+        /// </summary>
+        public bool IsAsync { get; set; }
+
+        /// <summary>
         /// Gets a comma-separated list of arguments.
         /// </summary>
         public string ArgumentsText
@@ -347,8 +354,8 @@ namespace Jurassic.Compiler
         {
             // Method signature: object FunctionDelegate(Compiler.Scope scope, object thisObject, Library.FunctionInstance functionObject, object[] arguments)
 
-            // A generator jumps to the point where it was suspended.
-            if (this.Kind == FunctionKind.Generator)
+            // A generator or async function jumps to the point where it was suspended.
+            if (IsSuspendable)
             {
                 optimizationInfo.Suspendable = new SuspendableCodeGen(generator);
                 optimizationInfo.Suspendable.EmitMethodStart(generator);
@@ -457,7 +464,7 @@ namespace Jurassic.Compiler
 
             // A generator suspends before running the body; calling the function returns the
             // generator object at this point.
-            if (optimizationInfo.Suspendable != null)
+            if (this.Kind == FunctionKind.Generator)
             {
                 EmitHelpers.EmitUndefined(generator);
                 generator.ReinterpretCast(typeof(object));
@@ -485,7 +492,8 @@ namespace Jurassic.Compiler
                 generator.LoadNull();
             }
 
-            // A generator has blocks to suspend and resume after the end of the body.
+            // A generator or async function has blocks to suspend and resume after the end of
+            // the body.
             if (optimizationInfo.Suspendable != null)
             {
                 generator.Return();
@@ -494,11 +502,12 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
-        /// Indicates whether the generated method can suspend and resume (e.g. a generator).
+        /// Indicates whether the generated method can suspend and resume (a generator or an
+        /// async function).
         /// </summary>
         protected override bool IsSuspendable
         {
-            get { return this.Kind == FunctionKind.Generator; }
+            get { return this.Kind == FunctionKind.Generator || this.IsAsync; }
         }
 
         /// <summary>

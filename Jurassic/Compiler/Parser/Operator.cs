@@ -80,6 +80,7 @@ namespace Jurassic.Compiler
         Minus,
         LogicalNot,
         BitwiseNot,
+        Await,
 
         // Binary operators.
         Multiply,
@@ -353,6 +354,7 @@ namespace Jurassic.Compiler
         public static readonly Operator Minus                       = new Operator(PunctuatorToken.Minus, 15, OperatorPlacement.Prefix, OperatorAssociativity.RightToLeft, OperatorType.Minus);
         public static readonly Operator LogicalNot                  = new Operator(PunctuatorToken.LogicalNot, 15, OperatorPlacement.Prefix, OperatorAssociativity.RightToLeft, OperatorType.LogicalNot);
         public static readonly Operator BitwiseNot                  = new Operator(PunctuatorToken.BitwiseNot, 15, OperatorPlacement.Prefix, OperatorAssociativity.RightToLeft, OperatorType.BitwiseNot);
+        public static readonly Operator Await                       = new Operator(IdentifierToken.Await, 15, OperatorPlacement.Prefix, OperatorAssociativity.RightToLeft, OperatorType.Await);
 
         // Exponention operator.
         public static readonly Operator Exponentiation              = new Operator(PunctuatorToken.Exponentiation, 14, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.Exponentiation);

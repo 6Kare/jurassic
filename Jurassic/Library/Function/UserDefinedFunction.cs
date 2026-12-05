@@ -22,6 +22,7 @@ namespace Jurassic.Library
 
         // Indicates this is a generator function: calling it returns a generator object.
         private readonly bool isGenerator;
+        private readonly bool isAsync;
 
 
 
@@ -136,7 +137,8 @@ namespace Jurassic.Library
         /// <param name="strictMode"> <c>true</c> if the function body is strict mode; <c>false</c> otherwise. </param>
         /// <param name="lexicalContext"> The execution context of the code that creates the function. </param>
         /// <param name="hasExpressionBody"> <c>true</c> if the body is an expression rather than a block. </param>
-        internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ExecutionContext lexicalContext, bool hasExpressionBody)
+        /// <param name="isAsync"> <c>true</c> for an async arrow function. </param>
+        internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ExecutionContext lexicalContext, bool hasExpressionBody, bool isAsync = false)
             : base(prototype)
         {
             this.ArgumentsText = string.Join(", ", argumentNames);
@@ -148,6 +150,7 @@ namespace Jurassic.Library
             this.StrictMode = strictMode;
             this.lexicalContext = lexicalContext ?? throw new ArgumentNullException(nameof(lexicalContext));
             this.hasExpressionBody = hasExpressionBody;
+            this.isAsync = isAsync;
 
             // Arrow functions have no "prototype" property.
             InitializeProperties(new List<PropertyNameAndValue>()
@@ -162,7 +165,7 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="name"> The name of the function. </param>
         /// <param name="length"> The expected number of arguments. </param>
-        internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container, bool isGenerator)
+        internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container, bool isGenerator, bool isAsync)
             : base(prototype)
         {
             this.ArgumentsText = string.Join(", ", argumentNames);
@@ -174,15 +177,19 @@ namespace Jurassic.Library
             this.StrictMode = strictMode;
             this.Container = container;
             this.isGenerator = isGenerator;
+            this.isAsync = isAsync;
 
             // The "prototype" property of a generator function is the prototype of the
-            // generator objects it returns; it has no "constructor" property.
-            InitializeProperties(new List<PropertyNameAndValue>()
+            // generator objects it returns; it has no "constructor" property.  An async function
+            // has no "prototype" property.
+            var properties = new List<PropertyNameAndValue>()
             {
                 new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
                 new PropertyNameAndValue("length", argumentNames.Count, PropertyAttributes.Configurable),
-                new PropertyNameAndValue("prototype", ObjectInstance.CreateRawObject(Engine.GeneratorPrototype), PropertyAttributes.Writable),
-            });
+            };
+            if (isGenerator)
+                properties.Add(new PropertyNameAndValue("prototype", ObjectInstance.CreateRawObject(Engine.GeneratorPrototype), PropertyAttributes.Writable));
+            InitializeProperties(properties);
         }
 
         private void InitProperties(string name, int length)
@@ -308,6 +315,8 @@ namespace Jurassic.Library
                     parentScope: this.ParentScope,
                     lexicalContext: this.lexicalContext,
                     executingFunction: this);
+                if (this.isAsync)
+                    return AsyncFunctionDriver.Start(arrowContext, this.body, argumentValues);
                 return this.body(arrowContext, argumentValues) ?? Undefined.Value;
             }
 
@@ -319,6 +328,8 @@ namespace Jurassic.Library
                 parentScope: this.ParentScope,
                 thisValue: thisObject,
                 executingFunction: this);
+            if (this.isAsync)
+                return AsyncFunctionDriver.Start(context, this.body, argumentValues);
             return this.body(context, argumentValues) ?? Undefined.Value;
         }
 
@@ -330,8 +341,9 @@ namespace Jurassic.Library
         /// <returns> The object that was created. </returns>
         public override ObjectInstance ConstructLateBound(FunctionInstance newTarget, params object[] argumentValues)
         {
-            // Arrow functions and generator functions cannot be used as constructors.
-            if (this.lexicalContext != null || this.isGenerator)
+            // Arrow functions, generator functions and async functions cannot be used as
+            // constructors.
+            if (!IsConstructor)
                 throw new JavaScriptException(ErrorType.TypeError, $"{this.Name} is not a constructor.");
 
             // Create a new object and set the prototype to the instance prototype of the function.
@@ -384,20 +396,21 @@ namespace Jurassic.Library
 
         public override string ToString()
         {
+            var prefix = this.isAsync ? "async " : string.Empty;
             if (this.lexicalContext != null)
                 return this.hasExpressionBody ?
-                    string.Format("({0}) => {1}", this.ArgumentsText, this.BodyText) :
-                    string.Format("({0}) => {{{1}}}", this.ArgumentsText, this.BodyText);
-            return string.Format(this.isGenerator ? "function* {0}({1}) {{\n{2}\n}}" : "function {0}({1}) {{\n{2}\n}}", this.Name, this.ArgumentsText, this.BodyText);
+                    string.Format("{0}({1}) => {2}", prefix, this.ArgumentsText, this.BodyText) :
+                    string.Format("{0}({1}) => {{{2}}}", prefix, this.ArgumentsText, this.BodyText);
+            return string.Format(this.isGenerator ? "{0}function* {1}({2}) {{\n{3}\n}}" : "{0}function {1}({2}) {{\n{3}\n}}", prefix, this.Name, this.ArgumentsText, this.BodyText);
         }
 
         /// <summary>
         /// Indicates whether the 'new' operator can be used on this function: <c>false</c> for
-        /// arrow functions.
+        /// arrow functions, generator functions and async functions.
         /// </summary>
         public override bool IsConstructor
         {
-            get { return this.lexicalContext == null && !this.isGenerator; }
+            get { return this.lexicalContext == null && !this.isGenerator && !this.isAsync; }
         }
     }
 }

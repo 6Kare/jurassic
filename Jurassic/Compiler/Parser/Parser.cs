@@ -26,6 +26,7 @@ namespace Jurassic.Compiler
         private bool newTargetNotAllowed;
         private bool hasNonSimpleParameters;
         private bool isGenerator;
+        private bool isAsync;
         private bool generatorDeclarationNotAllowed;
 
 
@@ -72,6 +73,7 @@ namespace Jurassic.Compiler
             result.newTargetNotAllowed = false;
             result.hasNonSimpleParameters = false;
             result.isGenerator = false;
+            result.isAsync = false;
             return result;
         }
 
@@ -173,6 +175,10 @@ namespace Jurassic.Compiler
             if (this.isGenerator && name == "yield")
                 throw new SyntaxErrorException("The variable name cannot be 'yield' in a generator.", this.LineNumber, this.SourcePath);
 
+            // In an async function, "await" is a keyword.
+            if (this.isAsync && name == "await")
+                throw new SyntaxErrorException("The variable name cannot be 'await' in an async function.", this.LineNumber, this.SourcePath);
+
             // Record each occurance of a variable name.
             this.methodOptimizationHints.EncounteredVariable(name);
         }
@@ -189,6 +195,22 @@ namespace Jurassic.Compiler
                 return true;
             foreach (var child in node.ChildNodes)
                 if (ContainsYield(child))
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Determines whether the given node contains an await expression or a reference to
+        /// "await" (not looking inside nested functions).
+        /// </summary>
+        /// <param name="node"> The node to check. </param>
+        /// <returns> <c>true</c> if the node contains "await". </returns>
+        private static bool ContainsAwait(AstNode node)
+        {
+            if (node is AwaitExpression || (node is NameExpression name && name.Name == "await"))
+                return true;
+            foreach (var child in node.ChildNodes)
+                if (ContainsAwait(child))
                     return true;
             return false;
         }
@@ -443,6 +465,8 @@ namespace Jurassic.Compiler
                     throw new SyntaxErrorException("Function declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
                 this.generatorDeclarationNotAllowed = true;
             }
+            if (!addingToExistingBlock && this.nextToken == IdentifierToken.Async && GetAsyncFunctionAhead() == AsyncFunctionAhead.Function)
+                throw new SyntaxErrorException("Async function declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
 
             // Parse the statement.
             Statement statement = ParseStatementNoNewContext();
@@ -499,6 +523,8 @@ namespace Jurassic.Compiler
                 return ParseClassDeclaration();
             if (this.nextToken == null)
                 throw new SyntaxErrorException("Unexpected end of input", this.LineNumber, this.SourcePath);
+            if (this.nextToken == IdentifierToken.Async && GetAsyncFunctionAhead() == AsyncFunctionAhead.Function)
+                return ParseFunctionDeclaration();
 
             // The statement is either a label or an expression.
             return ParseLabelOrExpressionStatement();
@@ -1282,6 +1308,14 @@ namespace Jurassic.Compiler
             // Record the start of the function.
             var startPosition = this.PositionAfterWhitespace;
 
+            // "async function" declares an async function.
+            bool isAsync = false;
+            if (this.nextToken == IdentifierToken.Async)
+            {
+                Consume();
+                isAsync = true;
+            }
+
             // Consume the function keyword.
             this.Expect(KeywordToken.Function);
 
@@ -1308,7 +1342,8 @@ namespace Jurassic.Compiler
                         name: new PropertyName(functionName),
                         startPosition: startPosition,
                         codeContext: CodeContext.Function,
-                        isGenerator: isGenerator);
+                        isGenerator: isGenerator,
+                        isAsync: isAsync);
 
             // Add the function to the top-level scope.
             this.currentScope.DeclareVariable(KeywordToken.Var, functionName, hoistedFunction: expression);
@@ -1327,8 +1362,11 @@ namespace Jurassic.Compiler
         /// <param name="startPosition"> The position of the start of the function. </param>
         /// <param name="codeContext"> Indicates the parsing context. </param>
         /// <returns> A function expression. </returns>
-        private FunctionExpression ParseFunction(FunctionDeclarationType functionType, Scope parentScope, PropertyName name, SourceCodePosition startPosition, CodeContext codeContext, bool isGenerator = false)
+        private FunctionExpression ParseFunction(FunctionDeclarationType functionType, Scope parentScope, PropertyName name, SourceCodePosition startPosition, CodeContext codeContext, bool isGenerator = false, bool isAsync = false)
         {
+            if (isGenerator && isAsync)
+                throw new SyntaxErrorException("Async generator functions are not supported.", this.LineNumber, this.SourcePath);
+
             // Read the left parenthesis.
             this.Expect(PunctuatorToken.LeftParenthesis);
 
@@ -1345,11 +1383,14 @@ namespace Jurassic.Compiler
             this.currentScope = scope;
 
             // Read zero or more arguments.  The parameters of a nested function are not part of
-            // the enclosing generator.
+            // the enclosing generator or async function.
             var originalIsGenerator = this.isGenerator;
+            var originalIsAsync = this.isAsync;
             this.isGenerator = false;
+            this.isAsync = false;
             var arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis);
             this.isGenerator = originalIsGenerator;
+            this.isAsync = originalIsAsync;
 
             // Restore scope and methodOptimizationHints.
             this.methodOptimizationHints = originalMethodOptimizationHints;
@@ -1359,9 +1400,15 @@ namespace Jurassic.Compiler
             if (isGenerator && arguments.Any(a => a.Name == "yield" || (a.DefaultValue != null && ContainsYield(a.DefaultValue))))
                 throw new SyntaxErrorException("Generator parameters cannot contain 'yield'.", this.LineNumber, this.SourcePath);
 
-            // Duplicate parameter names are not allowed if a parameter has a default value.
-            if (arguments.Any(a => a.DefaultValue != null) && arguments.Select(a => a.Name).Distinct().Count() != arguments.Count)
-                throw new SyntaxErrorException("Duplicate parameter names are not allowed with default parameter values.", this.LineNumber, this.SourcePath);
+            // The parameters of an async function cannot contain "await".
+            if (isAsync && arguments.Any(a => a.Name == "await" || (a.DefaultValue != null && ContainsAwait(a.DefaultValue))))
+                throw new SyntaxErrorException("Async function parameters cannot contain 'await'.", this.LineNumber, this.SourcePath);
+
+            // Duplicate parameter names are not allowed if a parameter has a default value, or
+            // in a method.
+            if ((arguments.Any(a => a.DefaultValue != null) || codeContext != CodeContext.Function) &&
+                arguments.Select(a => a.Name).Distinct().Count() != arguments.Count)
+                throw new SyntaxErrorException("Duplicate parameter names are not allowed here.", this.LineNumber, this.SourcePath);
 
             // Getters must have zero arguments.
             if (name.IsGetter && arguments.Count != 0)
@@ -1389,6 +1436,7 @@ namespace Jurassic.Compiler
             var functionParser = CreateFunctionBodyParser(this, scope, newMethodOptimizationHints, codeContext);
             functionParser.hasNonSimpleParameters = arguments.Any(a => a.DefaultValue != null);
             functionParser.isGenerator = isGenerator;
+            functionParser.isAsync = isAsync;
             var body = functionParser.Parse();
 
             // Transfer state back from the function parser.
@@ -1426,6 +1474,7 @@ namespace Jurassic.Compiler
             context.MethodOptimizationHints = functionParser.methodOptimizationHints;
             if (isGenerator)
                 context.Kind = FunctionKind.Generator;
+            context.IsAsync = isAsync;
             return new FunctionExpression(context, this.currentScope);
         }
 
@@ -1501,9 +1550,11 @@ namespace Jurassic.Compiler
                 // Read past the colon.
                 this.Expect(PunctuatorToken.Colon);
 
-                // A labelled generator declaration is not allowed.
+                // A labelled generator or async function declaration is not allowed.
                 if (this.nextToken == KeywordToken.Function)
                     this.generatorDeclarationNotAllowed = true;
+                if (this.nextToken == IdentifierToken.Async && GetAsyncFunctionAhead() == AsyncFunctionAhead.Function)
+                    throw new SyntaxErrorException("Async function declarations cannot be labelled.", this.LineNumber, this.SourcePath);
 
                 // Read the rest of the statement.
                 return ParseStatementNoNewContext();
@@ -1641,6 +1692,49 @@ namespace Jurassic.Compiler
                     continue;
                 }
 
+                // Async function expression or async arrow function, e.g. "async function () {}",
+                // "async x => x" or "async (a, b) => a + b".
+                if (this.expressionState == ParserExpressionState.Literal &&
+                    this.nextToken == IdentifierToken.Async &&
+                    (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess))
+                {
+                    var asyncFunctionAhead = GetAsyncFunctionAhead();
+                    if (asyncFunctionAhead != AsyncFunctionAhead.None)
+                    {
+                        var asyncStart = this.PositionAfterWhitespace;
+                        Consume();
+                        Expression asyncFunction;
+                        if (asyncFunctionAhead == AsyncFunctionAhead.Function)
+                        {
+                            // The '}' of a function expression is not consumed.
+                            asyncFunction = ParseFunctionExpression(asyncStart, isAsync: true);
+                            Consume(ParserExpressionState.Operator);
+                        }
+                        else if (asyncFunctionAhead == AsyncFunctionAhead.ArrowWithIdentifier)
+                        {
+                            var parameterName = this.ExpectIdentifier();
+                            asyncFunction = ParseArrowFunctionWithIdentifier(parameterName, asyncStart, endTokens, isAsync: true);
+                        }
+                        else
+                            asyncFunction = ParseArrowFunctionWithParameterList(endTokens, isAsync: true, asyncStartPosition: asyncStart);
+                        if (root == null)
+                            root = asyncFunction;
+                        else
+                        {
+                            Debug.Assert(unboundOperator != null && unboundOperator.AcceptingOperands == true);
+                            unboundOperator.Push(asyncFunction);
+                        }
+                        lastTerminal = null;
+                        this.expressionState = ParserExpressionState.Operator;
+                        continue;
+                    }
+                }
+
+                // In an async function, "await" is a prefix operator (unless it is a property name).
+                bool isAwaitOperator = this.isAsync && this.expressionState == ParserExpressionState.Literal &&
+                    this.nextToken == IdentifierToken.Await &&
+                    (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess);
+
                 // Arrow function with a parameter list, e.g. "(a, b) => a + b".
                 if (this.expressionState == ParserExpressionState.Literal &&
                     this.nextToken == PunctuatorToken.LeftParenthesis &&
@@ -1680,7 +1774,7 @@ namespace Jurassic.Compiler
                 }
 
                 if ((this.nextToken is LiteralToken && (!(this.nextToken is TemplateLiteralToken) || this.expressionState == ParserExpressionState.Literal)) ||
-                    this.nextToken is IdentifierToken ||
+                    (this.nextToken is IdentifierToken && !isAwaitOperator) ||
                     this.nextToken == KeywordToken.Function ||
                     this.nextToken == KeywordToken.Class ||
                     this.nextToken == KeywordToken.This ||
@@ -1740,6 +1834,12 @@ namespace Jurassic.Compiler
                         var identifierName = ((IdentifierToken)this.nextToken).Name;
                         terminal = new NameExpression(this.currentScope, identifierName);
 
+                        // In an async function, "await" (written with escape sequences) cannot
+                        // be an identifier.
+                        if (this.isAsync && identifierName == "await" &&
+                            (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess))
+                            throw new SyntaxErrorException("'await' cannot be used as an identifier in an async function.", this.LineNumber, this.SourcePath);
+
                         // Record each occurance of a variable name.
                         if (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess)
                             this.methodOptimizationHints.EncounteredVariable(identifierName);
@@ -1790,6 +1890,7 @@ namespace Jurassic.Compiler
                 }
                 else if (this.nextToken is PunctuatorToken ||
                          this.nextToken is KeywordToken ||
+                         isAwaitOperator ||
                         (this.nextToken is TemplateLiteralToken && this.expressionState == ParserExpressionState.Operator))
                 {
                     lastTerminal = null;
@@ -2124,9 +2225,9 @@ namespace Jurassic.Compiler
                     // Add the getter or setter to the list of properties to set.
                     properties.Add(new PropertyDeclaration(propertyName, function));
                 }
-                else if (propertyName.IsGenerator && this.nextToken != PunctuatorToken.LeftParenthesis)
+                else if ((propertyName.IsGenerator || propertyName.IsAsync) && this.nextToken != PunctuatorToken.LeftParenthesis)
                 {
-                    throw new SyntaxErrorException("Expected '(' after generator method name.", this.LineNumber, this.SourcePath);
+                    throw new SyntaxErrorException("Expected '(' after method name.", this.LineNumber, this.SourcePath);
                 }
                 else if (propertyName.HasStaticName && (this.nextToken == PunctuatorToken.Comma || this.nextToken == PunctuatorToken.RightBrace))
                 {
@@ -2146,7 +2247,8 @@ namespace Jurassic.Compiler
                         name: propertyName,
                         startPosition: startPosition,
                         codeContext: CodeContext.ObjectLiteralFunction,
-                        isGenerator: propertyName.IsGenerator);
+                        isGenerator: propertyName.IsGenerator,
+                        isAsync: propertyName.IsAsync);
 
                     // Strangely enough, if declarationType is Expression then the last right
                     // brace ('}') is not consumed.
@@ -2187,6 +2289,7 @@ namespace Jurassic.Compiler
             ClassBody,
             AfterStatic,
             AfterGetOrSet,
+            AfterAsync,
         }
 
         /// <summary>
@@ -2211,8 +2314,14 @@ namespace Jurassic.Compiler
                 // Note: that { get() { return 1; } } is valid (creates a function called 'get'),
                 // and { get get() { return 1; } } is valid (creates a getter called 'get'),
                 // but { get get get() { return 1; } } is not.
-                if (context != PropertyNameContext.AfterGetOrSet)
+                if (context != PropertyNameContext.AfterGetOrSet && context != PropertyNameContext.AfterAsync)
                 {
+                    // An async method, e.g. "async name() { await 1; }".  There cannot be a line
+                    // terminator after "async".
+                    if (identifierToken == IdentifierToken.Async && !this.consumedLineTerminator &&
+                        (!(this.nextToken is PunctuatorToken) || this.nextToken == PunctuatorToken.LeftBracket || this.nextToken == PunctuatorToken.Multiply))
+                        return ReadPropertyName(PropertyNameContext.AfterAsync).WithFlags(PropertyNameFlags.Async);
+
                     var flags = PropertyNameFlags.None;
                     if (identifierToken.Name == "get")
                         flags = PropertyNameFlags.Get;
@@ -2233,7 +2342,7 @@ namespace Jurassic.Compiler
             }
             else if (token == PunctuatorToken.Multiply && context != PropertyNameContext.AfterGetOrSet)
             {
-                // Generator method, e.g. "*name() { yield 1; }".
+                // Generator method, e.g. "*name() { yield 1; }" (or "async *name() {}").
                 return ReadPropertyName(PropertyNameContext.AfterGetOrSet).WithFlags(PropertyNameFlags.Generator);
             }
             else if (token == PunctuatorToken.LeftBracket)
@@ -2253,9 +2362,17 @@ namespace Jurassic.Compiler
         /// <returns> A function expression. </returns>
         private FunctionExpression ParseFunctionExpression()
         {
-            // Record the start of the function.
-            var startPosition = this.PositionAfterWhitespace;
+            return ParseFunctionExpression(this.PositionAfterWhitespace, isAsync: false);
+        }
 
+        /// <summary>
+        /// Parses a function expression, after the "async" keyword if there is one.
+        /// </summary>
+        /// <param name="startPosition"> The position of the start of the function. </param>
+        /// <param name="isAsync"> <c>true</c> for an async function expression. </param>
+        /// <returns> A function expression. </returns>
+        private FunctionExpression ParseFunctionExpression(SourceCodePosition startPosition, bool isAsync)
+        {
             // Consume the function keyword.
             this.Expect(KeywordToken.Function);
 
@@ -2272,14 +2389,19 @@ namespace Jurassic.Compiler
             if (this.nextToken is IdentifierToken)
             {
                 // The name of a function expression is bound inside the function, so whether
-                // "yield" is allowed depends on the function, not on the enclosing code.
+                // "yield" or "await" is allowed depends on the function, not on the enclosing code.
                 functionName = this.ExpectIdentifier();
                 var originalIsGenerator = this.isGenerator;
+                var originalIsAsync = this.isAsync;
                 this.isGenerator = false;
+                this.isAsync = false;
                 ValidateVariableName(functionName);
                 this.isGenerator = originalIsGenerator;
+                this.isAsync = originalIsAsync;
                 if (isGenerator && functionName == "yield")
                     throw new SyntaxErrorException("A generator expression cannot be named 'yield'.", this.LineNumber, this.SourcePath);
+                if (isAsync && functionName == "await")
+                    throw new SyntaxErrorException("An async function expression cannot be named 'await'.", this.LineNumber, this.SourcePath);
             }
 
             // Parse the rest of the function.
@@ -2289,7 +2411,8 @@ namespace Jurassic.Compiler
                     name: new PropertyName(functionName),
                     startPosition: startPosition,
                     codeContext: CodeContext.Function,
-                    isGenerator: isGenerator);
+                    isGenerator: isGenerator,
+                    isAsync: isAsync);
         }
 
         /// <summary>
@@ -2378,32 +2501,102 @@ namespace Jurassic.Compiler
             var originalState = this.lexer.ParserExpressionState;
             try
             {
-                // ( [identifier [= expression] {, identifier [= expression]}] ) =>
-                var token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
-                if (token != PunctuatorToken.RightParenthesis)
-                {
-                    while (true)
-                    {
-                        if (!(token is IdentifierToken))
-                            return false;
-                        token = ReadLookaheadToken(ParserExpressionState.Operator, out _);
-                        if (token == PunctuatorToken.Assignment)
-                            token = SkipLookaheadExpression();
-                        if (token == PunctuatorToken.RightParenthesis)
-                            break;
-                        if (token != PunctuatorToken.Comma)
-                            return false;
-                        token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
-                    }
-                }
-                token = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
-                return token == PunctuatorToken.Arrow && !lineTerminator;
+                return IsArrowFunctionParameterListRestAhead();
             }
             finally
             {
                 this.lexer.EndLookahead(start);
                 this.lexer.ParserExpressionState = originalState;
             }
+        }
+
+        /// <summary>
+        /// The kinds of async function that can start with the "async" keyword.
+        /// </summary>
+        private enum AsyncFunctionAhead
+        {
+            /// <summary>
+            /// "async" is an identifier.
+            /// </summary>
+            None,
+
+            /// <summary>
+            /// "async function".
+            /// </summary>
+            Function,
+
+            /// <summary>
+            /// "async x =>".
+            /// </summary>
+            ArrowWithIdentifier,
+
+            /// <summary>
+            /// "async (...) =>".
+            /// </summary>
+            ArrowWithParameterList,
+        }
+
+        /// <summary>
+        /// Determines whether the next token, "async", starts an async function: looks ahead
+        /// for "function", "identifier =>" or "(...) =>" on the same line.  The tokens that are
+        /// looked at are read again afterwards.
+        /// </summary>
+        /// <returns> The kind of async function, or <see cref="AsyncFunctionAhead.None"/>. </returns>
+        private AsyncFunctionAhead GetAsyncFunctionAhead()
+        {
+            int start = this.lexer.BeginLookahead();
+            var originalState = this.lexer.ParserExpressionState;
+            try
+            {
+                var token = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
+                if (lineTerminator)
+                    return AsyncFunctionAhead.None;
+                if (token == KeywordToken.Function)
+                    return AsyncFunctionAhead.Function;
+                if (token is IdentifierToken)
+                {
+                    token = ReadLookaheadToken(ParserExpressionState.Operator, out lineTerminator);
+                    return token == PunctuatorToken.Arrow && !lineTerminator ? AsyncFunctionAhead.ArrowWithIdentifier : AsyncFunctionAhead.None;
+                }
+                if (token == PunctuatorToken.LeftParenthesis && IsArrowFunctionParameterListRestAhead())
+                    return AsyncFunctionAhead.ArrowWithParameterList;
+                return AsyncFunctionAhead.None;
+            }
+            finally
+            {
+                this.lexer.EndLookahead(start);
+                this.lexer.ParserExpressionState = originalState;
+            }
+        }
+
+        /// <summary>
+        /// During a lookahead, after a left parenthesis has been read, determines whether the
+        /// tokens are an arrow function parameter list: reads up to the matching right
+        /// parenthesis followed by "=>".
+        /// </summary>
+        /// <returns> <c>true</c> if the parenthesis starts an arrow function. </returns>
+        private bool IsArrowFunctionParameterListRestAhead()
+        {
+            // ( [identifier [= expression] {, identifier [= expression]}] ) =>
+            var token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
+            if (token != PunctuatorToken.RightParenthesis)
+            {
+                while (true)
+                {
+                    if (!(token is IdentifierToken))
+                        return false;
+                    token = ReadLookaheadToken(ParserExpressionState.Operator, out _);
+                    if (token == PunctuatorToken.Assignment)
+                        token = SkipLookaheadExpression();
+                    if (token == PunctuatorToken.RightParenthesis)
+                        break;
+                    if (token != PunctuatorToken.Comma)
+                        return false;
+                    token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
+                }
+            }
+            token = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
+            return token == PunctuatorToken.Arrow && !lineTerminator;
         }
 
         /// <summary>
@@ -2499,10 +2692,12 @@ namespace Jurassic.Compiler
         /// The next token must be the left parenthesis.
         /// </summary>
         /// <param name="endTokens"> The end tokens of the enclosing expression. </param>
+        /// <param name="isAsync"> <c>true</c> for an async arrow function. </param>
+        /// <param name="asyncStartPosition"> The position of the "async" keyword, if there is one. </param>
         /// <returns> A function expression. </returns>
-        private FunctionExpression ParseArrowFunctionWithParameterList(Token[] endTokens)
+        private FunctionExpression ParseArrowFunctionWithParameterList(Token[] endTokens, bool isAsync = false, SourceCodePosition? asyncStartPosition = null)
         {
-            var startPosition = this.PositionAfterWhitespace;
+            var startPosition = asyncStartPosition ?? this.PositionAfterWhitespace;
             this.Expect(PunctuatorToken.LeftParenthesis);
 
             // Parse the parameters in the scope of the arrow function.
@@ -2512,12 +2707,20 @@ namespace Jurassic.Compiler
             var newMethodOptimizationHints = new MethodOptimizationHints();
             this.methodOptimizationHints = newMethodOptimizationHints;
             this.currentScope = scope;
+            var originalIsAsync = this.isAsync;
+            if (isAsync)
+                this.isAsync = false;
             var arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis);
+            this.isAsync = originalIsAsync;
             this.methodOptimizationHints = originalMethodOptimizationHints;
             this.currentScope = originalScope;
 
+            // The parameters of an async arrow function cannot contain "await".
+            if (isAsync && arguments.Any(a => a.Name == "await" || (a.DefaultValue != null && ContainsAwait(a.DefaultValue))))
+                throw new SyntaxErrorException("Async function parameters cannot contain 'await'.", this.LineNumber, this.SourcePath);
+
             this.Expect(PunctuatorToken.RightParenthesis);
-            return ParseArrowFunctionBody(scope, arguments, newMethodOptimizationHints, startPosition, endTokens);
+            return ParseArrowFunctionBody(scope, arguments, newMethodOptimizationHints, startPosition, endTokens, isAsync);
         }
 
         /// <summary>
@@ -2527,14 +2730,17 @@ namespace Jurassic.Compiler
         /// <param name="parameterName"> The name of the parameter. </param>
         /// <param name="startPosition"> The position of the parameter name. </param>
         /// <param name="endTokens"> The end tokens of the enclosing expression. </param>
+        /// <param name="isAsync"> <c>true</c> for an async arrow function. </param>
         /// <returns> A function expression. </returns>
-        private FunctionExpression ParseArrowFunctionWithIdentifier(string parameterName, SourceCodePosition startPosition, Token[] endTokens)
+        private FunctionExpression ParseArrowFunctionWithIdentifier(string parameterName, SourceCodePosition startPosition, Token[] endTokens, bool isAsync = false)
         {
             ValidateVariableName(parameterName);
+            if (isAsync && parameterName == "await")
+                throw new SyntaxErrorException("Async function parameters cannot contain 'await'.", this.LineNumber, this.SourcePath);
             var scope = Scope.CreateFunctionScope(null, null, declareArguments: false);
             scope.DeclareVariable(KeywordToken.Var, parameterName);
             var arguments = new List<FunctionArgument> { new FunctionArgument { Name = parameterName } };
-            return ParseArrowFunctionBody(scope, arguments, new MethodOptimizationHints(), startPosition, endTokens);
+            return ParseArrowFunctionBody(scope, arguments, new MethodOptimizationHints(), startPosition, endTokens, isAsync);
         }
 
         /// <summary>
@@ -2545,9 +2751,10 @@ namespace Jurassic.Compiler
         /// <param name="methodOptimizationHints"> The optimization hints of the arrow function. </param>
         /// <param name="startPosition"> The position of the start of the arrow function. </param>
         /// <param name="endTokens"> The end tokens of the enclosing expression. </param>
+        /// <param name="isAsync"> <c>true</c> for an async arrow function. </param>
         /// <returns> A function expression. </returns>
         private FunctionExpression ParseArrowFunctionBody(Scope scope, List<FunctionArgument> arguments,
-            MethodOptimizationHints methodOptimizationHints, SourceCodePosition startPosition, Token[] endTokens)
+            MethodOptimizationHints methodOptimizationHints, SourceCodePosition startPosition, Token[] endTokens, bool isAsync)
         {
             // Arrow function parameters can never have duplicate names.
             var names = new HashSet<string>();
@@ -2589,6 +2796,7 @@ namespace Jurassic.Compiler
                 functionParser = CreateFunctionBodyParser(this, scope, methodOptimizationHints, codeContext);
                 functionParser.newTargetNotAllowed = newTargetNotAllowed;
                 functionParser.hasNonSimpleParameters = arguments.Any(a => a.DefaultValue != null);
+                functionParser.isAsync = isAsync;
                 body = functionParser.Parse();
                 this.nextToken = functionParser.nextToken;
                 this.positionBeforeWhitespace = functionParser.positionBeforeWhitespace;
@@ -2614,6 +2822,7 @@ namespace Jurassic.Compiler
                 conciseBody = true;
                 functionParser = CreateFunctionBodyParser(this, scope, methodOptimizationHints, codeContext);
                 functionParser.newTargetNotAllowed = newTargetNotAllowed;
+                functionParser.isAsync = isAsync;
                 body = functionParser.ParseArrowFunctionExpressionBody(endTokens);
                 this.nextToken = functionParser.nextToken;
                 this.consumedLineTerminator = functionParser.consumedLineTerminator;
@@ -2638,6 +2847,7 @@ namespace Jurassic.Compiler
                 arguments, bodyText, body, scope, this.SourcePath, new SourceCodeSpan(startPosition, endPosition), options);
             context.MethodOptimizationHints = functionParser.methodOptimizationHints;
             context.Kind = FunctionKind.Arrow;
+            context.IsAsync = isAsync;
             context.HasExpressionBody = conciseBody;
             return new FunctionExpression(context, this.currentScope);
         }
@@ -2821,6 +3031,8 @@ namespace Jurassic.Compiler
                     bool isConstructor = memberName.HasStaticName && memberName.StaticName == "constructor";
                     if (isConstructor && memberName.IsGenerator)
                         throw new SyntaxErrorException("A class constructor cannot be a generator.", this.LineNumber, this.SourcePath);
+                    if (isConstructor && memberName.IsAsync)
+                        throw new SyntaxErrorException("A class constructor cannot be async.", this.LineNumber, this.SourcePath);
                     var parserContext = isConstructor ? (extends != null ? CodeContext.DerivedConstructor : CodeContext.Constructor) : CodeContext.ClassFunction;
 
                     // Parse the function declaration.
@@ -2830,7 +3042,8 @@ namespace Jurassic.Compiler
                         name: memberName,
                         startPosition: memberStartPosition,
                         codeContext: parserContext,
-                        isGenerator: memberName.IsGenerator);
+                        isGenerator: memberName.IsGenerator,
+                        isAsync: memberName.IsAsync);
 
                     if (memberName.HasStaticName && memberName.StaticName == "constructor")
                     {

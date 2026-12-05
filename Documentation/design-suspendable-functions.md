@@ -170,3 +170,19 @@ A second execution engine to maintain; slow; diverging semantics.
   at the `yield*`.
 - Calling a generator function runs the generated method up to an implicit suspend point after
   parameter binding and hoisted declarations, so parameter errors are thrown by the call.
+
+## Implementation notes (async functions)
+
+- An async function is compiled like a generator (`FunctionMethodGenerator.IsAsync`; async
+  arrows are arrow functions with `IsAsync`), but without the initial suspend point: the call
+  runs the body until the first `await`, and errors in the parameters reject the promise.
+- `await` is a prefix operator (`AwaitExpression`, unary precedence) recognized only in async
+  function bodies; elsewhere `await` and `async` are identifiers. A catch block that contains
+  `await` is lowered like one that contains `yield`.
+- `AsyncFunctionDriver` (`Library/Function`) owns the frame and the result promise. When the body
+  suspends, it resolves the awaited value with `Promise.resolve` and attaches two reactions
+  (`PerformPromiseThen`) that resume the body with a normal or throw completion. Promise
+  reactions run as post-execute steps (the job queue), which `Evaluate`, `Execute` and
+  `ExecuteNextEventQueueAction` drain; `ExecuteNextEventQueueAction` runs pending jobs before
+  taking the next event, so a host that calls a script function directly and then pumps the
+  event queue sees the promise settle.

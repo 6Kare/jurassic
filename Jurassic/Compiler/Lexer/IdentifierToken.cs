@@ -40,6 +40,8 @@ namespace Jurassic.Compiler
         // Contextual keywords.
         public readonly static IdentifierToken Of = new IdentifierToken("of");
         public readonly static IdentifierToken Let = new IdentifierToken("let");
+        public readonly static IdentifierToken Async = new IdentifierToken("async");
+        public readonly static IdentifierToken Await = new IdentifierToken("await");
 
         /// <summary>
         /// Creates a new identifier token.
@@ -52,6 +54,21 @@ namespace Jurassic.Compiler
                 return Of;
             if (name == "let")
                 return Let;
+            if (name == "async")
+                return Async;
+            if (name == "await")
+                return Await;
+            return new IdentifierToken(name);
+        }
+
+        /// <summary>
+        /// Creates a new identifier token for an identifier that contains escape sequences: it is
+        /// never a contextual keyword (e.g. "\u0061sync" is not the "async" keyword).
+        /// </summary>
+        /// <param name="name"> The name of the identifer. </param>
+        /// <returns> A new IdentifierToken instance. </returns>
+        public static IdentifierToken CreateEscaped(string name)
+        {
             return new IdentifierToken(name);
         }
     }

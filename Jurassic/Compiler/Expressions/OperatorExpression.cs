@@ -49,6 +49,9 @@ namespace Jurassic.Compiler
                 case OperatorType.New:
                     return new NewExpression(@operator);
 
+                case OperatorType.Await:
+                    return new AwaitExpression(@operator);
+
                 case OperatorType.PostIncrement:
                 case OperatorType.PostDecrement:
                 case OperatorType.PreIncrement:

@@ -78,11 +78,11 @@ namespace Jurassic.Compiler
 
             // In a suspendable function (a generator), each protected region gets code to resume
             // inside it.  A suspendable function cannot resume inside a catch block, so if the
-            // catch block contains a yield, it runs after the try/catch block instead (inside
+            // catch block contains a yield or await, it runs after the try/catch block instead (inside
             // the try/finally block, if there is a finally block).
             var suspendable = optimizationInfo.Suspendable;
             bool lowerCatchBlock = suspendable != null && this.CatchBlock != null &&
-                this.CatchBlock.ContainsNodeOfType<YieldExpression>();
+                (this.CatchBlock.ContainsNodeOfType<YieldExpression>() || this.CatchBlock.ContainsNodeOfType<AwaitExpression>());
 
             // When we have a finally block, use a temporary variable that stores if the
             // finally block should be skipped. This will be set to true when an exception was
