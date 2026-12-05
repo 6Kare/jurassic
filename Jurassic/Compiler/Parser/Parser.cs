@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 
 namespace Jurassic.Compiler
 {
@@ -22,6 +23,8 @@ namespace Jurassic.Compiler
         private CompilerOptions options;
         private CodeContext context;
         private bool strictMode;
+        private bool newTargetNotAllowed;
+        private bool hasNonSimpleParameters;
 
 
 
@@ -64,6 +67,8 @@ namespace Jurassic.Compiler
             result.methodOptimizationHints = optimizationHints;
             result.context = codeContext;
             result.endToken = PunctuatorToken.RightBrace;
+            result.newTargetNotAllowed = false;
+            result.hasNonSimpleParameters = false;
             return result;
         }
 
@@ -185,7 +190,7 @@ namespace Jurassic.Compiler
             while (true)
             {
                 if (expressionState == ParserExpressionState.TemplateContinuation)
-                    this.nextToken = this.lexer.ReadStringLiteral('`');
+                    this.nextToken = this.lexer.ReadTemplateContinuation();
                 else
                     this.nextToken = this.lexer.NextToken();
                 if ((this.nextToken is WhiteSpaceToken) == false)
@@ -366,7 +371,12 @@ namespace Jurassic.Compiler
 
                 // Strict mode directive.
                 if (directiveToken.Value == "use strict")
+                {
+                    // A function with a non-simple parameter list cannot contain this directive.
+                    if (this.hasNonSimpleParameters)
+                        throw new SyntaxErrorException("Illegal 'use strict' directive in function with non-simple parameter list.", this.LineNumber, this.SourcePath);
                     this.StrictMode = true;
+                }
 
                 // Read the end of the statement.  This must happen last so that the lexer has a
                 // chance to act on the strict mode flag.
@@ -1320,6 +1330,7 @@ namespace Jurassic.Compiler
 
             // Read the function body.
             var functionParser = CreateFunctionBodyParser(this, scope, newMethodOptimizationHints, codeContext);
+            functionParser.hasNonSimpleParameters = arguments.Any(a => a.DefaultValue != null);
             var body = functionParser.Parse();
 
             // Transfer state back from the function parser.
@@ -1540,8 +1551,50 @@ namespace Jurassic.Compiler
             // The active operator, i.e. the one last encountered.
             OperatorExpression unboundOperator = null;
 
+            // The operand that was parsed last, if no operator was parsed after it, and its position.
+            Expression lastTerminal = null;
+            SourceCodePosition lastTerminalStart = default;
+
             while (this.nextToken != null)
             {
+                // Arrow function with a parameter list, e.g. "(a, b) => a + b".
+                if (this.expressionState == ParserExpressionState.Literal &&
+                    this.nextToken == PunctuatorToken.LeftParenthesis &&
+                    IsArrowFunctionParameterListAhead())
+                {
+                    var arrowFunction = ParseArrowFunctionWithParameterList(endTokens);
+                    if (root == null)
+                        root = arrowFunction;
+                    else
+                    {
+                        Debug.Assert(unboundOperator != null && unboundOperator.AcceptingOperands == true);
+                        unboundOperator.Push(arrowFunction);
+                    }
+                    lastTerminal = null;
+                    this.expressionState = ParserExpressionState.Operator;
+                    continue;
+                }
+
+                // Arrow function with a single parameter, e.g. "a => a * 2".
+                if (this.expressionState == ParserExpressionState.Operator && this.nextToken == PunctuatorToken.Arrow)
+                {
+                    if (!(lastTerminal is NameExpression parameter) ||
+                        (root != lastTerminal && unboundOperator.OperatorType == OperatorType.MemberAccess))
+                        throw new SyntaxErrorException("Unexpected token '=>' in expression.", this.LineNumber, this.SourcePath);
+                    var arrowFunction = ParseArrowFunctionWithIdentifier(parameter.Name, lastTerminalStart, endTokens);
+                    if (root == lastTerminal)
+                        root = arrowFunction;
+                    else
+                    {
+                        var popped = unboundOperator.Pop();
+                        Debug.Assert(popped == lastTerminal);
+                        unboundOperator.Push(arrowFunction);
+                    }
+                    lastTerminal = null;
+                    this.expressionState = ParserExpressionState.Operator;
+                    continue;
+                }
+
                 if ((this.nextToken is LiteralToken && (!(this.nextToken is TemplateLiteralToken) || this.expressionState == ParserExpressionState.Literal)) ||
                     this.nextToken is IdentifierToken ||
                     this.nextToken == KeywordToken.Function ||
@@ -1581,6 +1634,7 @@ namespace Jurassic.Compiler
                         this.nextToken = IdentifierToken.Create(this.nextToken.Text);
                     }
 
+                    var terminalStart = this.PositionAfterWhitespace;
                     Expression terminal;
                     if (this.nextToken is LiteralToken)
                     {
@@ -1647,11 +1701,15 @@ namespace Jurassic.Compiler
                         Debug.Assert(unboundOperator != null && unboundOperator.AcceptingOperands == true);
                         unboundOperator.Push(terminal);
                     }
+                    lastTerminal = terminal;
+                    lastTerminalStart = terminalStart;
                 }
                 else if (this.nextToken is PunctuatorToken ||
                          this.nextToken is KeywordToken ||
                         (this.nextToken is TemplateLiteralToken && this.expressionState == ParserExpressionState.Operator))
                 {
+                    lastTerminal = null;
+
                     // The token is an operator (o1).
                     Operator newOperator = OperatorFromToken(this.nextToken, postfixOrInfix: this.expressionState == ParserExpressionState.Operator);
 
@@ -1668,7 +1726,7 @@ namespace Jurassic.Compiler
                             Consume();
                             if (this.nextToken is IdentifierToken identifierToken && identifierToken.Name == "target")
                             {
-                                if (!IsInFunctionContext)
+                                if (!IsInFunctionContext || this.newTargetNotAllowed)
                                     throw new SyntaxErrorException("new.target expression is not allowed here.", this.LineNumber, this.SourcePath);
                                 Consume();
                                 if (root == unboundOperator)
@@ -2122,6 +2180,310 @@ namespace Jurassic.Compiler
                     name: new PropertyName(functionName),
                     startPosition: startPosition,
                     codeContext: CodeContext.Function);
+        }
+
+        /// <summary>
+        /// The tokens that can end the expression body of an arrow function (in addition to the
+        /// end tokens of the enclosing expression).
+        /// </summary>
+        private static readonly Token[] arrowFunctionBodyEndTokens = new Token[]
+        {
+            PunctuatorToken.Comma, PunctuatorToken.RightParenthesis, PunctuatorToken.RightBracket,
+            PunctuatorToken.RightBrace, PunctuatorToken.Colon, PunctuatorToken.Semicolon,
+        };
+
+        /// <summary>
+        /// Determines whether the next token, a left parenthesis, starts the parameter list of an
+        /// arrow function: looks ahead for the matching right parenthesis followed by "=>". The
+        /// tokens that are looked at are read again afterwards.
+        /// </summary>
+        /// <returns> <c>true</c> if the parenthesis starts an arrow function. </returns>
+        private bool IsArrowFunctionParameterListAhead()
+        {
+            int start = this.lexer.BeginLookahead();
+            var originalState = this.lexer.ParserExpressionState;
+            try
+            {
+                // ( [identifier [= expression] {, identifier [= expression]}] ) =>
+                var token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
+                if (token != PunctuatorToken.RightParenthesis)
+                {
+                    while (true)
+                    {
+                        if (!(token is IdentifierToken))
+                            return false;
+                        token = ReadLookaheadToken(ParserExpressionState.Operator, out _);
+                        if (token == PunctuatorToken.Assignment)
+                            token = SkipLookaheadExpression();
+                        if (token == PunctuatorToken.RightParenthesis)
+                            break;
+                        if (token != PunctuatorToken.Comma)
+                            return false;
+                        token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
+                    }
+                }
+                token = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
+                return token == PunctuatorToken.Arrow && !lineTerminator;
+            }
+            finally
+            {
+                this.lexer.EndLookahead(start);
+                this.lexer.ParserExpressionState = originalState;
+            }
+        }
+
+        /// <summary>
+        /// Reads the next non-whitespace token during a lookahead.
+        /// </summary>
+        /// <param name="state"> Indicates whether a literal or an operator is expected (to
+        /// disambiguate the slash symbol). </param>
+        /// <param name="lineTerminatorBefore"> Set to <c>true</c> if a line terminator precedes
+        /// the token. </param>
+        /// <returns> The token, or <c>null</c> at the end of the input. </returns>
+        private Token ReadLookaheadToken(ParserExpressionState state, out bool lineTerminatorBefore)
+        {
+            lineTerminatorBefore = false;
+            while (true)
+            {
+                this.lexer.ParserExpressionState = state;
+                var token = this.lexer.NextToken();
+                if (token is WhiteSpaceToken whiteSpace)
+                {
+                    if (whiteSpace.LineTerminatorCount > 0)
+                        lineTerminatorBefore = true;
+                    continue;
+                }
+                return token;
+            }
+        }
+
+        /// <summary>
+        /// Skips the tokens of an expression during a lookahead, up to the first comma or right
+        /// parenthesis that is not nested in brackets.
+        /// </summary>
+        /// <returns> The comma or right parenthesis that ends the expression, or another token
+        /// (or <c>null</c>) if the tokens are not balanced. </returns>
+        private Token SkipLookaheadExpression()
+        {
+            // The expected closing tokens; null stands for the end of a template substitution.
+            var closingTokens = new Stack<Token>();
+            var state = ParserExpressionState.Literal;
+            while (true)
+            {
+                var token = ReadLookaheadToken(state, out _);
+                if (token == null)
+                    return null;
+                if (closingTokens.Count == 0 && (token == PunctuatorToken.Comma || token == PunctuatorToken.RightParenthesis))
+                    return token;
+
+                if (token == PunctuatorToken.LeftParenthesis)
+                    closingTokens.Push(PunctuatorToken.RightParenthesis);
+                else if (token == PunctuatorToken.LeftBracket)
+                    closingTokens.Push(PunctuatorToken.RightBracket);
+                else if (token == PunctuatorToken.LeftBrace)
+                    closingTokens.Push(PunctuatorToken.RightBrace);
+                else if (token is TemplateLiteralToken template && template.SubstitutionFollows)
+                {
+                    closingTokens.Push(null);
+                    state = ParserExpressionState.Literal;
+                    continue;
+                }
+                else if (token == PunctuatorToken.RightParenthesis || token == PunctuatorToken.RightBracket || token == PunctuatorToken.RightBrace)
+                {
+                    if (closingTokens.Count == 0)
+                        return token;
+                    var expected = closingTokens.Pop();
+                    if (expected == null && token == PunctuatorToken.RightBrace)
+                    {
+                        // The end of a template substitution: read the rest of the template.
+                        this.lexer.ParserExpressionState = ParserExpressionState.TemplateContinuation;
+                        if (!(this.lexer.ReadTemplateContinuation() is TemplateLiteralToken continuation))
+                            return null;
+                        if (continuation.SubstitutionFollows)
+                        {
+                            closingTokens.Push(null);
+                            state = ParserExpressionState.Literal;
+                        }
+                        else
+                            state = ParserExpressionState.Operator;
+                        continue;
+                    }
+                    if (expected != token)
+                        return null;
+                }
+
+                // A slash after an operand is a division, otherwise it starts a regular expression.
+                state = token is IdentifierToken || token is LiteralToken ||
+                    token == PunctuatorToken.RightParenthesis || token == PunctuatorToken.RightBracket ||
+                    token == PunctuatorToken.RightBrace || token == KeywordToken.This || token == KeywordToken.Super ?
+                    ParserExpressionState.Operator : ParserExpressionState.Literal;
+            }
+        }
+
+        /// <summary>
+        /// Parses an arrow function with a parenthesized parameter list, e.g. "(a, b) => a + b".
+        /// The next token must be the left parenthesis.
+        /// </summary>
+        /// <param name="endTokens"> The end tokens of the enclosing expression. </param>
+        /// <returns> A function expression. </returns>
+        private FunctionExpression ParseArrowFunctionWithParameterList(Token[] endTokens)
+        {
+            var startPosition = this.PositionAfterWhitespace;
+            this.Expect(PunctuatorToken.LeftParenthesis);
+
+            // Parse the parameters in the scope of the arrow function.
+            var scope = Scope.CreateFunctionScope(null, null, declareArguments: false);
+            var originalScope = this.currentScope;
+            var originalMethodOptimizationHints = this.methodOptimizationHints;
+            var newMethodOptimizationHints = new MethodOptimizationHints();
+            this.methodOptimizationHints = newMethodOptimizationHints;
+            this.currentScope = scope;
+            var arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis);
+            this.methodOptimizationHints = originalMethodOptimizationHints;
+            this.currentScope = originalScope;
+
+            this.Expect(PunctuatorToken.RightParenthesis);
+            return ParseArrowFunctionBody(scope, arguments, newMethodOptimizationHints, startPosition, endTokens);
+        }
+
+        /// <summary>
+        /// Parses an arrow function with a single parameter without parentheses, e.g. "a => a * 2".
+        /// The next token must be the arrow.
+        /// </summary>
+        /// <param name="parameterName"> The name of the parameter. </param>
+        /// <param name="startPosition"> The position of the parameter name. </param>
+        /// <param name="endTokens"> The end tokens of the enclosing expression. </param>
+        /// <returns> A function expression. </returns>
+        private FunctionExpression ParseArrowFunctionWithIdentifier(string parameterName, SourceCodePosition startPosition, Token[] endTokens)
+        {
+            ValidateVariableName(parameterName);
+            var scope = Scope.CreateFunctionScope(null, null, declareArguments: false);
+            scope.DeclareVariable(KeywordToken.Var, parameterName);
+            var arguments = new List<FunctionArgument> { new FunctionArgument { Name = parameterName } };
+            return ParseArrowFunctionBody(scope, arguments, new MethodOptimizationHints(), startPosition, endTokens);
+        }
+
+        /// <summary>
+        /// Parses the "=>" and the body of an arrow function.
+        /// </summary>
+        /// <param name="scope"> The scope of the arrow function, containing the parameters. </param>
+        /// <param name="arguments"> The parameters. </param>
+        /// <param name="methodOptimizationHints"> The optimization hints of the arrow function. </param>
+        /// <param name="startPosition"> The position of the start of the arrow function. </param>
+        /// <param name="endTokens"> The end tokens of the enclosing expression. </param>
+        /// <returns> A function expression. </returns>
+        private FunctionExpression ParseArrowFunctionBody(Scope scope, List<FunctionArgument> arguments,
+            MethodOptimizationHints methodOptimizationHints, SourceCodePosition startPosition, Token[] endTokens)
+        {
+            // Arrow function parameters can never have duplicate names.
+            var names = new HashSet<string>();
+            foreach (var argument in arguments)
+                if (!names.Add(argument.Name))
+                    throw new SyntaxErrorException($"Duplicate parameter name '{argument.Name}' is not allowed in arrow functions.", this.LineNumber, this.SourcePath);
+
+            // The arrow must be on the same line as the parameters.
+            if (this.nextToken != PunctuatorToken.Arrow)
+                throw new SyntaxErrorException("Expected '=>'", this.LineNumber, this.SourcePath);
+            if (this.consumedLineTerminator)
+                throw new SyntaxErrorException("Line terminator not permitted before arrow.", this.LineNumber, this.SourcePath);
+
+            // This context has a nested function.
+            this.methodOptimizationHints.HasNestedFunction = true;
+
+            // An arrow function inherits the context of the enclosing code (for super and
+            // new.target), but can always contain return statements.
+            var codeContext = IsInFunctionContext ? this.context : CodeContext.Function;
+
+            // new.target is only allowed if there is an enclosing non-arrow function.
+            bool newTargetNotAllowed = this.newTargetNotAllowed || !IsInFunctionContext;
+
+            var bodyTextBuilder = new System.Text.StringBuilder();
+            var originalBodyTextBuilder = this.lexer.InputCaptureStringBuilder;
+            Statement body;
+            Parser functionParser;
+            string bodyText;
+            SourceCodePosition endPosition;
+            bool conciseBody = false;
+
+            // Capture the text after the arrow.
+            this.lexer.InputCaptureStringBuilder = bodyTextBuilder;
+            Consume();
+            if (this.nextToken == PunctuatorToken.LeftBrace)
+            {
+                // A function body: "=> { statements }".
+                this.Expect(PunctuatorToken.LeftBrace);
+                functionParser = CreateFunctionBodyParser(this, scope, methodOptimizationHints, codeContext);
+                functionParser.newTargetNotAllowed = newTargetNotAllowed;
+                functionParser.hasNonSimpleParameters = arguments.Any(a => a.DefaultValue != null);
+                body = functionParser.Parse();
+                this.nextToken = functionParser.nextToken;
+                this.positionBeforeWhitespace = functionParser.positionBeforeWhitespace;
+                this.positionAfterWhitespace = functionParser.positionAfterWhitespace;
+                this.lexer.StrictMode = this.StrictMode;
+                this.lexer.InputCaptureStringBuilder = originalBodyTextBuilder;
+                originalBodyTextBuilder?.Append(bodyTextBuilder);
+                if (this.nextToken != PunctuatorToken.RightBrace)
+                    throw new SyntaxErrorException("Expected '}'", this.LineNumber, this.SourcePath);
+                endPosition = new SourceCodePosition(this.PositionAfterWhitespace.Line, this.PositionAfterWhitespace.Column + 1);
+
+                // The text between the braces.
+                var text = bodyTextBuilder.ToString();
+                int bodyStart = text.IndexOf('{') + 1;
+                bodyText = text.Substring(bodyStart, text.Length - 1 - bodyStart);
+
+                // Consume the '}'; the arrow function is an operand.
+                Consume(ParserExpressionState.Operator);
+            }
+            else
+            {
+                // An expression body: "=> expression".
+                conciseBody = true;
+                functionParser = CreateFunctionBodyParser(this, scope, methodOptimizationHints, codeContext);
+                functionParser.newTargetNotAllowed = newTargetNotAllowed;
+                body = functionParser.ParseArrowFunctionExpressionBody(endTokens);
+                this.nextToken = functionParser.nextToken;
+                this.consumedLineTerminator = functionParser.consumedLineTerminator;
+                this.positionBeforeWhitespace = functionParser.positionBeforeWhitespace;
+                this.positionAfterWhitespace = functionParser.positionAfterWhitespace;
+                this.lexer.StrictMode = this.StrictMode;
+                this.lexer.InputCaptureStringBuilder = originalBodyTextBuilder;
+                endPosition = this.PositionBeforeWhitespace;
+
+                // The text ends with the token after the expression; remove it.
+                bodyText = bodyTextBuilder.ToString();
+                originalBodyTextBuilder?.Append(bodyTextBuilder);
+                if (this.nextToken != null && bodyText.EndsWith(this.nextToken.Text, StringComparison.Ordinal))
+                    bodyText = bodyText.Substring(0, bodyText.Length - this.nextToken.Text.Length);
+                bodyText = bodyText.Trim();
+            }
+
+            // Create a new function expression.
+            var options = this.options.Clone();
+            options.ForceStrictMode = functionParser.StrictMode;
+            var context = new FunctionMethodGenerator(new PropertyName(string.Empty), FunctionDeclarationType.Expression,
+                arguments, bodyText, body, scope, this.SourcePath, new SourceCodeSpan(startPosition, endPosition), options);
+            context.MethodOptimizationHints = functionParser.methodOptimizationHints;
+            context.Kind = FunctionKind.Arrow;
+            context.HasExpressionBody = conciseBody;
+            return new FunctionExpression(context, this.currentScope);
+        }
+
+        /// <summary>
+        /// Parses the expression body of an arrow function, as a return statement.
+        /// </summary>
+        /// <param name="endTokens"> The end tokens of the enclosing expression. </param>
+        /// <returns> A block containing the return statement. </returns>
+        private Statement ParseArrowFunctionExpressionBody(Token[] endTokens)
+        {
+            if (this.StrictMode)
+                this.initialScope.ConvertToStrictMode();
+            var result = new BlockStatement(new string[0], this.initialScope);
+            var start = this.PositionAfterWhitespace;
+            var returnStatement = new ReturnStatement(new string[0]);
+            returnStatement.Value = ParseExpression(endTokens.Concat(arrowFunctionBodyEndTokens).ToArray());
+            returnStatement.SourceSpan = new SourceCodeSpan(start, this.PositionBeforeWhitespace);
+            result.Statements.Add(returnStatement);
+            return result;
         }
 
         /// <summary>

@@ -150,6 +150,21 @@ namespace Jurassic.Compiler
             // strictMode
             generator.LoadBoolean(this.context.StrictMode);
 
+            if (this.context.Kind == FunctionKind.Arrow)
+            {
+                // lexicalContext
+                EmitHelpers.LoadExecutionContext(generator);
+
+                // hasExpressionBody
+                generator.LoadBoolean(this.context.HasExpressionBody);
+
+                // CreateArrowFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
+                //   RuntimeScope scope, string bodyText, GeneratedMethod body, bool strictMode,
+                //   ExecutionContext lexicalContext, bool hasExpressionBody)
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateArrowFunction);
+                return;
+            }
+
             // container
             if (ContainerVariable != null)
                 generator.LoadVariable(ContainerVariable);

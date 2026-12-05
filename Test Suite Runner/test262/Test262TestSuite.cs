@@ -244,7 +244,6 @@ namespace Jurassic.TestSuiteRunner
             var testDir = Path.Combine(FindProjectDirectory(), "test262");
             var harness = Directory.GetFiles(Path.Combine(testDir, "harness"), "*.js")
                 .ToDictionary(f => Path.GetFileName(f), f => File.ReadAllText(f));
-            PatchHarness(harness);
 
             // Read the tests and expand them into runs.
             var runs = new List<TestRun>();
@@ -307,19 +306,6 @@ namespace Jurassic.TestSuiteRunner
                 Console.WriteLine();
                 Console.WriteLine($"Results written to {Path.GetFullPath(ResultsPath)}");
             }
-        }
-
-        /// <summary>
-        /// The harness's assert.js uses one arrow function (in assert.throws.early). Jurassic
-        /// cannot parse arrow functions yet, which would make every test that includes the harness
-        /// fail with a SyntaxError. Replace it with an equivalent function expression.
-        /// Remove this once arrow functions are supported.
-        /// </summary>
-        private static void PatchHarness(Dictionary<string, string> harness)
-        {
-            const string arrow = "() => { Function(wrappedCode); }";
-            if (harness.TryGetValue("assert.js", out var assertJs) && assertJs.Contains(arrow, StringComparison.Ordinal))
-                harness["assert.js"] = assertJs.Replace(arrow, "function () { Function(wrappedCode); }", StringComparison.Ordinal);
         }
 
         /// <summary>

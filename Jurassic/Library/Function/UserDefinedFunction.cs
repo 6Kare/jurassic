@@ -13,6 +13,13 @@ namespace Jurassic.Library
         private readonly GeneratedMethod generatedMethod;
         private readonly FunctionMethodGenerator.FunctionDelegate body;
 
+        // For arrow functions: the execution context of the code that created the function
+        // ("this", "super" and "new.target" come from it); null for other functions.
+        private readonly ExecutionContext lexicalContext;
+
+        // For arrow functions: indicates the body is an expression rather than a block.
+        private readonly bool hasExpressionBody;
+
 
 
         //     INITIALIZATION
@@ -112,6 +119,39 @@ namespace Jurassic.Library
             this.StrictMode = strictMode;
             this.Container = container;
             InitProperties(name, argumentNames.Count);
+        }
+
+        /// <summary>
+        /// Creates a new instance of an arrow function.
+        /// </summary>
+        /// <param name="prototype"> The next object in the prototype chain. </param>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="argumentNames"> The names of the arguments. </param>
+        /// <param name="parentScope"> The scope at the point the function is declared. </param>
+        /// <param name="bodyText"> The source code for the function body. </param>
+        /// <param name="generatedMethod"> A delegate which represents the body of the function, plus any dependencies. </param>
+        /// <param name="strictMode"> <c>true</c> if the function body is strict mode; <c>false</c> otherwise. </param>
+        /// <param name="lexicalContext"> The execution context of the code that creates the function. </param>
+        /// <param name="hasExpressionBody"> <c>true</c> if the body is an expression rather than a block. </param>
+        internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ExecutionContext lexicalContext, bool hasExpressionBody)
+            : base(prototype)
+        {
+            this.ArgumentsText = string.Join(", ", argumentNames);
+            this.ArgumentNames = argumentNames;
+            this.BodyText = bodyText;
+            this.generatedMethod = generatedMethod;
+            this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
+            this.ParentScope = parentScope;
+            this.StrictMode = strictMode;
+            this.lexicalContext = lexicalContext ?? throw new ArgumentNullException(nameof(lexicalContext));
+            this.hasExpressionBody = hasExpressionBody;
+
+            // Arrow functions have no "prototype" property.
+            InitializeProperties(new List<PropertyNameAndValue>()
+            {
+                new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
+                new PropertyNameAndValue("length", argumentNames.Count, PropertyAttributes.Configurable),
+            });
         }
 
         /// <summary>
@@ -234,6 +274,17 @@ namespace Jurassic.Library
         /// <returns> The value that was returned from the function. </returns>
         public override object CallLateBound(object thisObject, params object[] argumentValues)
         {
+            if (this.lexicalContext != null)
+            {
+                // Arrow functions ignore the "this" value they are called with.
+                var arrowContext = ExecutionContext.CreateArrowFunctionContext(
+                    engine: this.Engine,
+                    parentScope: this.ParentScope,
+                    lexicalContext: this.lexicalContext,
+                    executingFunction: this);
+                return this.body(arrowContext, argumentValues) ?? Undefined.Value;
+            }
+
             var context = ExecutionContext.CreateFunctionContext(
                 engine: this.Engine,
                 parentScope: this.ParentScope,
@@ -250,6 +301,10 @@ namespace Jurassic.Library
         /// <returns> The object that was created. </returns>
         public override ObjectInstance ConstructLateBound(FunctionInstance newTarget, params object[] argumentValues)
         {
+            // Arrow functions cannot be used as constructors.
+            if (this.lexicalContext != null)
+                throw new JavaScriptException(ErrorType.TypeError, $"{this.Name} is not a constructor.");
+
             // Create a new object and set the prototype to the instance prototype of the function.
             var newObject = ObjectInstance.CreateRawObject(newTarget.InstancePrototype);
 
@@ -277,7 +332,20 @@ namespace Jurassic.Library
         /// <returns> A string representing this object. </returns>
         public override string ToString()
         {
+            if (this.lexicalContext != null)
+                return this.hasExpressionBody ?
+                    string.Format("({0}) => {1}", this.ArgumentsText, this.BodyText) :
+                    string.Format("({0}) => {{{1}}}", this.ArgumentsText, this.BodyText);
             return string.Format("function {0}({1}) {{\n{2}\n}}", this.Name, this.ArgumentsText, this.BodyText);
+        }
+
+        /// <summary>
+        /// Indicates whether the 'new' operator can be used on this function: <c>false</c> for
+        /// arrow functions.
+        /// </summary>
+        public override bool IsConstructor
+        {
+            get { return this.lexicalContext == null; }
         }
     }
 }

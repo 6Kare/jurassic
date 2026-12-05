@@ -74,6 +74,28 @@ namespace Jurassic.Compiler
             return new ExecutionContext(engine, parentScope, BindingStatus.Uninitialized, null, executingFunction, newTarget, functionContainer);
         }
 
+        /// <summary>
+        /// Creates an execution context for a call to an arrow function. The 'this' value,
+        /// 'super' and 'new.target' come from the code that created the function.
+        /// </summary>
+        /// <param name="engine"> A script engine. </param>
+        /// <param name="parentScope"> The scope that was active when the function was declared. </param>
+        /// <param name="lexicalContext"> The execution context of the code that created the function. </param>
+        /// <param name="executingFunction"> A reference to the function that is being executed. </param>
+        /// <returns> A new execution context instance. </returns>
+        internal static ExecutionContext CreateArrowFunctionContext(ScriptEngine engine, RuntimeScope parentScope, ExecutionContext lexicalContext, UserDefinedFunction executingFunction)
+        {
+            if (lexicalContext == null)
+                throw new ArgumentNullException(nameof(lexicalContext));
+            return new ExecutionContext(engine, parentScope, BindingStatus.Lexical, null, executingFunction, lexicalContext.NewTarget, lexicalContext.FunctionContainer)
+            {
+                lexicalContext = lexicalContext
+            };
+        }
+
+        // For arrow functions: the execution context that provides the 'this' value.
+        private ExecutionContext lexicalContext;
+
         private ExecutionContext(ScriptEngine engine, RuntimeScope parentScope,
             BindingStatus thisBindingStatus, object thisValue,
             UserDefinedFunction executingFunction, FunctionInstance newTarget,
@@ -132,6 +154,8 @@ namespace Jurassic.Compiler
         {
             get
             {
+                if (ThisBindingStatus == BindingStatus.Lexical)
+                    return lexicalContext.ThisValue;
                 if (ThisBindingStatus == BindingStatus.Uninitialized)
                     throw new JavaScriptException(ErrorType.ReferenceError, "Must call super constructor in derived class before accessing 'this'.");
                 return thisValue;
@@ -144,6 +168,8 @@ namespace Jurassic.Compiler
         /// </summary>
         public void ConvertThisToObject()
         {
+            if (ThisBindingStatus == BindingStatus.Lexical)
+                return;
             if (thisValue is ObjectInstance)
                 return;
             if (thisValue == Null.Value || thisValue == Undefined.Value)
@@ -167,6 +193,10 @@ namespace Jurassic.Compiler
         /// <returns> The initialised object instance. </returns>
         public ObjectInstance CallSuperClass(object[] argumentValues)
         {
+            // In an arrow function, super() initializes the 'this' value of the enclosing constructor.
+            if (ThisBindingStatus == BindingStatus.Lexical)
+                return lexicalContext.CallSuperClass(argumentValues);
+
             if (ThisBindingStatus != BindingStatus.Uninitialized)
                 throw new JavaScriptException(ErrorType.ReferenceError, "Super constructor may only be called once.");
 

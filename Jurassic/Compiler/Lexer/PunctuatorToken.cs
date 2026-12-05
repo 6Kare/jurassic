@@ -71,6 +71,9 @@ namespace Jurassic.Compiler
         public readonly static PunctuatorToken CompoundBitwiseXor = new PunctuatorToken("^=");
         public readonly static PunctuatorToken CompoundExponentiation = new PunctuatorToken("**=");
 
+        // Arrow functions.
+        public readonly static PunctuatorToken Arrow = new PunctuatorToken("=>");
+
         // These are treated specially by the lexer.
         public readonly static PunctuatorToken Dot = new PunctuatorToken(".");
         public readonly static PunctuatorToken Divide = new PunctuatorToken("/");
@@ -126,6 +129,7 @@ namespace Jurassic.Compiler
             {"|=", CompoundBitwiseOr},
             {"^=", CompoundBitwiseXor},
             {"**=", CompoundExponentiation },
+            {"=>", Arrow},
 
             // These are treated specially by the lexer.
             {".", Dot},

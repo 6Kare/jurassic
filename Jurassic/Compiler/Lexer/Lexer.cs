@@ -76,7 +76,7 @@ namespace Jurassic.Compiler
         /// </summary>
         public int LineNumber
         {
-            get { return this.lineNumber; }
+            get { return this.tokenBufferIndex < this.tokenBuffer.Count ? this.tokenBuffer[this.tokenBufferIndex].LineNumber : this.lineNumber; }
         }
 
         /// <summary>
@@ -84,7 +84,116 @@ namespace Jurassic.Compiler
         /// </summary>
         public int ColumnNumber
         {
-            get { return this.columnNumber; }
+            get { return this.tokenBufferIndex < this.tokenBuffer.Count ? this.tokenBuffer[this.tokenBufferIndex].ColumnNumber : this.columnNumber; }
+        }
+
+
+
+        //     LOOKAHEAD
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// A token that was read during a lookahead, and will be returned again.
+        /// </summary>
+        private struct BufferedToken
+        {
+            // The token, or null at the end of the input.
+            public Token Token;
+
+            // The position of the start of the token.
+            public int LineNumber, ColumnNumber;
+
+            // The characters that were read to produce the token.
+            public string Text;
+
+            // Indicates the token was read as the continuation of a template literal.
+            public bool IsTemplateContinuation;
+        }
+
+        // Tokens read during a lookahead; tokens before tokenBufferIndex have been returned.
+        private readonly System.Collections.Generic.List<BufferedToken> tokenBuffer = new System.Collections.Generic.List<BufferedToken>();
+        private int tokenBufferIndex;
+        private int lookaheadDepth;
+        private readonly StringBuilder lookaheadCapture = new StringBuilder();
+
+        /// <summary>
+        /// Starts a lookahead: the tokens read until the matching call to
+        /// <see cref="EndLookahead(int)"/> are read again afterwards. Lookaheads can be nested.
+        /// </summary>
+        /// <returns> A value to pass to <see cref="EndLookahead(int)"/>. </returns>
+        public int BeginLookahead()
+        {
+            this.lookaheadDepth++;
+            return this.tokenBufferIndex;
+        }
+
+        /// <summary>
+        /// Ends a lookahead: the tokens read since the matching call to
+        /// <see cref="BeginLookahead"/> will be read again.
+        /// </summary>
+        /// <param name="start"> The value returned by <see cref="BeginLookahead"/>. </param>
+        public void EndLookahead(int start)
+        {
+            if (this.lookaheadDepth == 0)
+                throw new InvalidOperationException("No lookahead is in progress.");
+            this.lookaheadDepth--;
+            this.tokenBufferIndex = start;
+        }
+
+        /// <summary>
+        /// Reads the next token, either from the lookahead buffer or from the input.
+        /// </summary>
+        /// <param name="templateContinuation"> <c>true</c> to read the continuation of a template
+        /// literal after a substitution. </param>
+        /// <returns> A token, or <c>null</c> if there are no more tokens. </returns>
+        private Token ReadToken(bool templateContinuation)
+        {
+            if (this.tokenBufferIndex < this.tokenBuffer.Count)
+            {
+                // Return a token that was read before.
+                var buffered = this.tokenBuffer[this.tokenBufferIndex++];
+                if (buffered.IsTemplateContinuation != templateContinuation)
+                    throw new InvalidOperationException("The token was read in a different lexer state.");
+                if (this.lookaheadDepth == 0)
+                {
+                    // The characters are consumed now.
+                    this.InputCaptureStringBuilder?.Append(buffered.Text);
+                    if (this.tokenBufferIndex == this.tokenBuffer.Count)
+                    {
+                        this.tokenBuffer.Clear();
+                        this.tokenBufferIndex = 0;
+                    }
+                }
+                return buffered.Token;
+            }
+
+            if (this.lookaheadDepth == 0)
+                return templateContinuation ? ReadStringLiteral('`') : ReadNextToken();
+
+            // Record the token so it can be returned again.
+            int startLine = this.lineNumber, startColumn = this.columnNumber;
+            this.lookaheadCapture.Clear();
+            var token = templateContinuation ? ReadStringLiteral('`') : ReadNextToken();
+            this.tokenBuffer.Add(new BufferedToken
+            {
+                Token = token,
+                LineNumber = startLine,
+                ColumnNumber = startColumn,
+                Text = this.lookaheadCapture.ToString(),
+                IsTemplateContinuation = templateContinuation,
+            });
+            this.tokenBufferIndex++;
+            return token;
+        }
+
+        /// <summary>
+        /// Reads the continuation of a template literal, after the closing brace of a
+        /// substitution.
+        /// </summary>
+        /// <returns> A template literal token. </returns>
+        public Token ReadTemplateContinuation()
+        {
+            return ReadToken(templateContinuation: true);
         }
 
         /// <summary>
@@ -119,19 +228,36 @@ namespace Jurassic.Compiler
         {
             this.columnNumber++;
             int c = this.reader.Read();
-            if (this.InputCaptureStringBuilder != null && c >= 0)
-                this.InputCaptureStringBuilder.Append((char)c);
+            if (c >= 0)
+            {
+                // During a lookahead the characters are captured when the token is read again.
+                var capture = this.lookaheadDepth > 0 ? this.lookaheadCapture : this.InputCaptureStringBuilder;
+                capture?.Append((char)c);
+                this.templateRawTextCapture?.Append((char)c);
+            }
             return c;
         }
 
         // Needed to disambiguate regular expressions.
         private Token lastSignificantToken;
 
+        // Receives the raw text of the template literal being read.
+        private StringBuilder templateRawTextCapture;
+
+        /// <summary>
+        /// Reads the next token, from the lookahead buffer or from the reader.
+        /// </summary>
+        /// <returns> A token, or <c>null</c> if there are no more tokens. </returns>
+        public Token NextToken()
+        {
+            return ReadToken(templateContinuation: false);
+        }
+
         /// <summary>
         /// Reads the next token from the reader.
         /// </summary>
         /// <returns> A token, or <c>null</c> if there are no more tokens. </returns>
-        public Token NextToken()
+        private Token ReadNextToken()
         {
             int c1 = ReadNextChar();
 
@@ -398,12 +524,8 @@ namespace Jurassic.Compiler
 
             // In order to support tagged template literals properly, we need to capture the raw
             // text, including escape sequences.
-            StringBuilder previousInputCapture = null;
             if (firstChar == '`')
-            {
-                previousInputCapture = this.InputCaptureStringBuilder;
-                this.InputCaptureStringBuilder = new StringBuilder();
-            }
+                this.templateRawTextCapture = new StringBuilder();
 
             int c;
             while (true)
@@ -532,10 +654,8 @@ namespace Jurassic.Compiler
             // Template literals return a different type of token.
             if (firstChar == '`')
             {
-                var rawText = this.InputCaptureStringBuilder.ToString(0, this.InputCaptureStringBuilder.Length - (c == '$' ? 2 : 1));
-                this.InputCaptureStringBuilder = previousInputCapture;
-                if (this.InputCaptureStringBuilder != null)
-                    this.InputCaptureStringBuilder.Append(previousInputCapture.ToString());
+                var rawText = this.templateRawTextCapture.ToString(0, this.templateRawTextCapture.Length - (c == '$' ? 2 : 1));
+                this.templateRawTextCapture = null;
                 return new TemplateLiteralToken(contents.ToString(), rawText, substitutionFollows: c == '$');
             }
 

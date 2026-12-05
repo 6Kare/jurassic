@@ -119,6 +119,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo LongJumpException_RouteID;
 
         internal static MethodInfo ReflectionHelpers_CreateFunction;
+        internal static MethodInfo ReflectionHelpers_CreateArrowFunction;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralValue;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralGetter;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralSetter;
@@ -262,6 +263,8 @@ namespace Jurassic.Compiler
             // Functions
             ReflectionHelpers_CreateFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateFunction", typeof(ObjectInstance),
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
+            ReflectionHelpers_CreateArrowFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateArrowFunction", typeof(ObjectInstance),
+                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ExecutionContext), typeof(bool));
 
             // Object literals
             ReflectionHelpers_SetObjectLiteralValue = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralValue", typeof(ObjectInstance), typeof(object), typeof(object));
@@ -324,6 +327,25 @@ namespace Jurassic.Compiler
             RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
         {
             return new UserDefinedFunction(prototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container);
+        }
+
+        /// <summary>
+        /// Creates a new instance of an arrow function.
+        /// </summary>
+        /// <param name="prototype"> The next object in the prototype chain. </param>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="argumentNames"> The names of the arguments. </param>
+        /// <param name="parentScope"> The scope at the point the function is declared. </param>
+        /// <param name="bodyText"> The source code for the function body. </param>
+        /// <param name="generatedMethod"> A delegate which represents the body of the function plus any dependencies. </param>
+        /// <param name="strictMode"> <c>true</c> if the function body is strict mode; <c>false</c> otherwise. </param>
+        /// <param name="lexicalContext"> The execution context of the code that creates the
+        /// function; it provides "this", "super" and "new.target". </param>
+        /// <param name="hasExpressionBody"> <c>true</c> if the body is an expression rather than a block. </param>
+        internal static UserDefinedFunction CreateArrowFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
+            RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ExecutionContext lexicalContext, bool hasExpressionBody)
+        {
+            return new UserDefinedFunction(prototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, lexicalContext, hasExpressionBody);
         }
 
         /// <summary>

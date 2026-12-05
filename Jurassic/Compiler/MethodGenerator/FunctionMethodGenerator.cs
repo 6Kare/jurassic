@@ -21,6 +21,23 @@ namespace Jurassic.Compiler
     }
 
     /// <summary>
+    /// The kind of function, which determines its runtime semantics.
+    /// </summary>
+    internal enum FunctionKind
+    {
+        /// <summary>
+        /// A normal function, method, getter or setter.
+        /// </summary>
+        Normal,
+
+        /// <summary>
+        /// An arrow function: "this", "arguments", "super" and "new.target" come from the
+        /// enclosing code, and it cannot be used as a constructor.
+        /// </summary>
+        Arrow,
+    }
+
+    /// <summary>
     /// Represents the declaration of a function parameter.
     /// </summary>
     internal struct FunctionArgument
@@ -145,6 +162,17 @@ namespace Jurassic.Compiler
             get;
             set;
         }*/
+
+        /// <summary>
+        /// Gets or sets the kind of function.
+        /// </summary>
+        public FunctionKind Kind { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the body of an arrow function is an
+        /// expression rather than a block.
+        /// </summary>
+        public bool HasExpressionBody { get; set; }
 
         /// <summary>
         /// Gets a comma-separated list of arguments.
@@ -316,8 +344,9 @@ namespace Jurassic.Compiler
             // Initialize the scope (note: the initial scope for a function is always declarative).
             this.BaseScope.GenerateScopeCreation(generator, optimizationInfo);
 
+            // Arrow functions use the "this" value of the enclosing code.
             // In ES3 the "this" value must be an object.  See 10.4.3 in the spec.
-            if (this.StrictMode == false && this.MethodOptimizationHints.HasThis == true)
+            if (this.StrictMode == false && this.Kind != FunctionKind.Arrow && this.MethodOptimizationHints.HasThis == true)
             {
                 // context.ConvertThisToObject();
                 EmitHelpers.LoadExecutionContext(generator);
@@ -325,7 +354,7 @@ namespace Jurassic.Compiler
             }
 
             // Transfer the function name into the scope.
-            if (Name.HasStaticName && !Name.IsGetter && !Name.IsSetter &&
+            if (this.Kind != FunctionKind.Arrow && Name.HasStaticName && !Name.IsGetter && !Name.IsSetter &&
                 this.Arguments.Any(a => a.Name == Name.StaticName) == false &&
                 optimizationInfo.MethodOptimizationHints.HasVariable(Name.StaticName))
             {
@@ -335,7 +364,8 @@ namespace Jurassic.Compiler
             }
 
             // Transfer the arguments object into the scope.
-            if (this.MethodOptimizationHints.HasArguments == true && this.Arguments.Any(a => a.Name == "arguments") == false)
+            // Arrow functions use the arguments object of the enclosing function.
+            if (this.Kind != FunctionKind.Arrow && this.MethodOptimizationHints.HasArguments == true && this.Arguments.Any(a => a.Name == "arguments") == false)
             {
                 // executionContext.CreateArgumentsInstance(object[] arguments)
                 EmitHelpers.LoadExecutionContext(generator);
