@@ -1,6 +1,7 @@
 # Design: suspendable functions (generators, async functions, async generators)
 
-Status: proposal, waiting for approval. No feature code yet.
+Status: approved 2026-12-06 (option A). Arrow functions and generators are implemented; see
+"Implementation notes" at the end for where the implementation differs from the proposal.
 
 ## Goal
 
@@ -148,3 +149,24 @@ A second execution engine to maintain; slow; diverging semantics.
 2. Arrow functions first (recommended, small and needed for async arrows), or generators first.
 3. First version without the declarative-scope optimization in suspendable functions
    (recommended; simpler, slower only for these functions).
+
+## Implementation notes (generators)
+
+- Code generation: `SuspendableCodeGen` (`Compiler/Emit`), used from `FunctionMethodGenerator`,
+  `TryCatchFinallyStatement` and `YieldExpression`. The frame is `SuspendableFrame`
+  (`ExecutionContext.Frame`); the runtime object is `GeneratorInstance`.
+- No AST spilling pass: generator functions are always compiled with `VerifyingILGenerator`,
+  which tracks the exact type of each value on the evaluation stack. At a suspend point the
+  values on the stack are moved into new IL locals, which are saved with all other locals, and
+  pushed back after resuming. Evaluation order is unchanged.
+- Locals are saved and restored by two shared blocks emitted after the end of the body (all
+  locals are known by then); a suspend point jumps (or leaves) to the save block.
+- A catch block that contains `yield` runs after the try/catch block (the exception is stored in
+  a local), because IL cannot resume inside a handler. `yield` inside a finally block is not
+  supported yet (SyntaxError); it needs a similar rewrite with explicit completion routing.
+- `yield*` is not lowered to a loop in IL: the body suspends once with the iterable, and
+  `GeneratorInstance` forwards `next`/`throw`/`return` to the inner iterator, resuming the body
+  when the inner iterator completes. Exceptions from the inner iterator are thrown into the body
+  at the `yield*`.
+- Calling a generator function runs the generated method up to an implicit suspend point after
+  parameter binding and hoisted declarations, so parameter errors are thrown by the call.

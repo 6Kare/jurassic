@@ -121,7 +121,8 @@ namespace Jurassic.Compiler
                 if (prefix != null)
                     generator.LoadString(prefix);
                 Name.ComputedName.GenerateCode(generator, optimizationInfo);
-                EmitConversion.ToString(generator, Name.ComputedName.ResultType);
+                EmitConversion.ToAny(generator, Name.ComputedName.ResultType);
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_GetFunctionName);
                 if (prefix != null)
                     generator.CallStatic(ReflectionHelpers.String_Concat_String_String);
             }
@@ -174,7 +175,10 @@ namespace Jurassic.Compiler
             // CreateFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
             //   RuntimeScope scope, Func<Scope, object, object[], object> body,
             //   bool strictMode, FunctionInstance container)
-            generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateFunction);
+            if (this.context.Kind == FunctionKind.Generator)
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateGeneratorFunction);
+            else
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateFunction);
         }
 
         /// <summary>
@@ -183,7 +187,7 @@ namespace Jurassic.Compiler
         /// <returns> A string representing this expression. </returns>
         public override string ToString()
         {
-            var prefix = "function ";
+            var prefix = this.context.Kind == FunctionKind.Generator ? "function* " : "function ";
             if (Name.IsGetter)
                 prefix = "get ";
             else if (Name.IsSetter)

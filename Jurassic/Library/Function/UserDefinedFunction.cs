@@ -20,6 +20,9 @@ namespace Jurassic.Library
         // For arrow functions: indicates the body is an expression rather than a block.
         private readonly bool hasExpressionBody;
 
+        // Indicates this is a generator function: calling it returns a generator object.
+        private readonly bool isGenerator;
+
 
 
         //     INITIALIZATION
@@ -159,6 +162,29 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="name"> The name of the function. </param>
         /// <param name="length"> The expected number of arguments. </param>
+        internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container, bool isGenerator)
+            : base(prototype)
+        {
+            this.ArgumentsText = string.Join(", ", argumentNames);
+            this.ArgumentNames = argumentNames;
+            this.BodyText = bodyText;
+            this.generatedMethod = generatedMethod;
+            this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
+            this.ParentScope = parentScope;
+            this.StrictMode = strictMode;
+            this.Container = container;
+            this.isGenerator = isGenerator;
+
+            // The "prototype" property of a generator function is the prototype of the
+            // generator objects it returns; it has no "constructor" property.
+            InitializeProperties(new List<PropertyNameAndValue>()
+            {
+                new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
+                new PropertyNameAndValue("length", argumentNames.Count, PropertyAttributes.Configurable),
+                new PropertyNameAndValue("prototype", ObjectInstance.CreateRawObject(Engine.GeneratorPrototype), PropertyAttributes.Writable),
+            });
+        }
+
         private void InitProperties(string name, int length)
         {
             // Create an object to serve as the instance prototype.
@@ -285,6 +311,9 @@ namespace Jurassic.Library
                 return this.body(arrowContext, argumentValues) ?? Undefined.Value;
             }
 
+            if (this.isGenerator)
+                return CallGenerator(thisObject, argumentValues);
+
             var context = ExecutionContext.CreateFunctionContext(
                 engine: this.Engine,
                 parentScope: this.ParentScope,
@@ -301,8 +330,8 @@ namespace Jurassic.Library
         /// <returns> The object that was created. </returns>
         public override ObjectInstance ConstructLateBound(FunctionInstance newTarget, params object[] argumentValues)
         {
-            // Arrow functions cannot be used as constructors.
-            if (this.lexicalContext != null)
+            // Arrow functions and generator functions cannot be used as constructors.
+            if (this.lexicalContext != null || this.isGenerator)
                 throw new JavaScriptException(ErrorType.TypeError, $"{this.Name} is not a constructor.");
 
             // Create a new object and set the prototype to the instance prototype of the function.
@@ -330,13 +359,36 @@ namespace Jurassic.Library
         /// Returns a string representing this object.
         /// </summary>
         /// <returns> A string representing this object. </returns>
+        /// <summary>
+        /// Calls a generator function: binds the arguments, then returns a generator object
+        /// that is suspended at the start of the function body.
+        /// </summary>
+        /// <param name="thisObject"> The value of the "this" keyword within the function. </param>
+        /// <param name="argumentValues"> An array of argument values to pass to the function. </param>
+        /// <returns> The generator object. </returns>
+        private GeneratorInstance CallGenerator(object thisObject, object[] argumentValues)
+        {
+            var context = ExecutionContext.CreateFunctionContext(
+                engine: this.Engine,
+                parentScope: this.ParentScope,
+                thisValue: thisObject,
+                executingFunction: this);
+            context.Frame = new SuspendableFrame();
+
+            // Run the function up to the start of the body.
+            this.body(context, argumentValues);
+
+            var prototype = this.GetPropertyValue("prototype") as ObjectInstance ?? this.Engine.GeneratorPrototype;
+            return new GeneratorInstance(prototype, context, this.body, argumentValues);
+        }
+
         public override string ToString()
         {
             if (this.lexicalContext != null)
                 return this.hasExpressionBody ?
                     string.Format("({0}) => {1}", this.ArgumentsText, this.BodyText) :
                     string.Format("({0}) => {{{1}}}", this.ArgumentsText, this.BodyText);
-            return string.Format("function {0}({1}) {{\n{2}\n}}", this.Name, this.ArgumentsText, this.BodyText);
+            return string.Format(this.isGenerator ? "function* {0}({1}) {{\n{2}\n}}" : "function {0}({1}) {{\n{2}\n}}", this.Name, this.ArgumentsText, this.BodyText);
         }
 
         /// <summary>
@@ -345,7 +397,7 @@ namespace Jurassic.Library
         /// </summary>
         public override bool IsConstructor
         {
-            get { return this.lexicalContext == null; }
+            get { return this.lexicalContext == null && !this.isGenerator; }
         }
     }
 }

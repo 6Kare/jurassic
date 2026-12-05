@@ -25,6 +25,8 @@ namespace Jurassic.Compiler
         private bool strictMode;
         private bool newTargetNotAllowed;
         private bool hasNonSimpleParameters;
+        private bool isGenerator;
+        private bool generatorDeclarationNotAllowed;
 
 
 
@@ -69,6 +71,7 @@ namespace Jurassic.Compiler
             result.endToken = PunctuatorToken.RightBrace;
             result.newTargetNotAllowed = false;
             result.hasNonSimpleParameters = false;
+            result.isGenerator = false;
             return result;
         }
 
@@ -166,8 +169,28 @@ namespace Jurassic.Compiler
             if (this.StrictMode == true && (name == "eval" || name == "arguments"))
                 throw new SyntaxErrorException(string.Format("The variable name cannot be '{0}' in strict mode.", name), this.LineNumber, this.SourcePath);
 
+            // In a generator, "yield" is a keyword.
+            if (this.isGenerator && name == "yield")
+                throw new SyntaxErrorException("The variable name cannot be 'yield' in a generator.", this.LineNumber, this.SourcePath);
+
             // Record each occurance of a variable name.
             this.methodOptimizationHints.EncounteredVariable(name);
+        }
+
+        /// <summary>
+        /// Determines whether the given node contains a yield expression or a reference to
+        /// "yield" (not looking inside nested functions).
+        /// </summary>
+        /// <param name="node"> The node to check. </param>
+        /// <returns> <c>true</c> if the node contains "yield". </returns>
+        private static bool ContainsYield(AstNode node)
+        {
+            if (node is YieldExpression || (node is NameExpression name && name.Name == "yield"))
+                return true;
+            foreach (var child in node.ChildNodes)
+                if (ContainsYield(child))
+                    return true;
+            return false;
         }
 
 
@@ -407,10 +430,19 @@ namespace Jurassic.Compiler
         /// <param name="addingToExistingBlock"> <c>true</c> if the statement is being added to an
         /// existing block statement, <c>false</c> if the statement represents a new block. </param>
         /// <returns> An expression that represents the statement. </returns>
-        private Statement ParseStatement(bool addingToExistingBlock)
+        private Statement ParseStatement(bool addingToExistingBlock, bool isIfStatementBody = false)
         {
             // This is a new statement so clear any labels.
             this.labelsForCurrentStatement.Clear();
+
+            // Function declarations are disallowed in single-statement contexts, except (in
+            // non-strict code) for non-generator functions in the body of an if statement.
+            if (!addingToExistingBlock && this.nextToken == KeywordToken.Function)
+            {
+                if (this.StrictMode || !isIfStatementBody)
+                    throw new SyntaxErrorException("Function declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
+                this.generatorDeclarationNotAllowed = true;
+            }
 
             // Parse the statement.
             Statement statement = ParseStatementNoNewContext();
@@ -632,7 +664,7 @@ namespace Jurassic.Compiler
             this.Expect(PunctuatorToken.RightParenthesis);
 
             // Read the statements that will be executed when the condition is true.
-            result.IfClause = ParseStatement(addingToExistingBlock: false);
+            result.IfClause = ParseStatement(addingToExistingBlock: false, isIfStatementBody: true);
 
             // Optionally, read the else statement.
             if (this.nextToken == KeywordToken.Else)
@@ -641,7 +673,7 @@ namespace Jurassic.Compiler
                 this.Consume();
 
                 // Read the statements that will be executed when the condition is false.
-                result.ElseClause = ParseStatement(addingToExistingBlock: false);
+                result.ElseClause = ParseStatement(addingToExistingBlock: false, isIfStatementBody: true);
             }
 
             return result;
@@ -1253,6 +1285,18 @@ namespace Jurassic.Compiler
             // Consume the function keyword.
             this.Expect(KeywordToken.Function);
 
+            // "function*" declares a generator function.
+            bool isGenerator = false;
+            bool generatorNotAllowed = this.generatorDeclarationNotAllowed;
+            this.generatorDeclarationNotAllowed = false;
+            if (this.nextToken == PunctuatorToken.Multiply)
+            {
+                if (generatorNotAllowed)
+                    throw new SyntaxErrorException("Generator declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
+                Consume();
+                isGenerator = true;
+            }
+
             // Read the function name.
             var functionName = this.ExpectIdentifier();
             ValidateVariableName(functionName);
@@ -1263,7 +1307,8 @@ namespace Jurassic.Compiler
                         parentScope: this.initialScope,
                         name: new PropertyName(functionName),
                         startPosition: startPosition,
-                        codeContext: CodeContext.Function);
+                        codeContext: CodeContext.Function,
+                        isGenerator: isGenerator);
 
             // Add the function to the top-level scope.
             this.currentScope.DeclareVariable(KeywordToken.Var, functionName, hoistedFunction: expression);
@@ -1282,7 +1327,7 @@ namespace Jurassic.Compiler
         /// <param name="startPosition"> The position of the start of the function. </param>
         /// <param name="codeContext"> Indicates the parsing context. </param>
         /// <returns> A function expression. </returns>
-        private FunctionExpression ParseFunction(FunctionDeclarationType functionType, Scope parentScope, PropertyName name, SourceCodePosition startPosition, CodeContext codeContext)
+        private FunctionExpression ParseFunction(FunctionDeclarationType functionType, Scope parentScope, PropertyName name, SourceCodePosition startPosition, CodeContext codeContext, bool isGenerator = false)
         {
             // Read the left parenthesis.
             this.Expect(PunctuatorToken.LeftParenthesis);
@@ -1299,12 +1344,24 @@ namespace Jurassic.Compiler
             this.methodOptimizationHints = newMethodOptimizationHints;
             this.currentScope = scope;
 
-            // Read zero or more arguments.
+            // Read zero or more arguments.  The parameters of a nested function are not part of
+            // the enclosing generator.
+            var originalIsGenerator = this.isGenerator;
+            this.isGenerator = false;
             var arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis);
+            this.isGenerator = originalIsGenerator;
 
             // Restore scope and methodOptimizationHints.
             this.methodOptimizationHints = originalMethodOptimizationHints;
             this.currentScope = originalScope;
+
+            // The parameters of a generator cannot contain "yield".
+            if (isGenerator && arguments.Any(a => a.Name == "yield" || (a.DefaultValue != null && ContainsYield(a.DefaultValue))))
+                throw new SyntaxErrorException("Generator parameters cannot contain 'yield'.", this.LineNumber, this.SourcePath);
+
+            // Duplicate parameter names are not allowed if a parameter has a default value.
+            if (arguments.Any(a => a.DefaultValue != null) && arguments.Select(a => a.Name).Distinct().Count() != arguments.Count)
+                throw new SyntaxErrorException("Duplicate parameter names are not allowed with default parameter values.", this.LineNumber, this.SourcePath);
 
             // Getters must have zero arguments.
             if (name.IsGetter && arguments.Count != 0)
@@ -1331,6 +1388,7 @@ namespace Jurassic.Compiler
             // Read the function body.
             var functionParser = CreateFunctionBodyParser(this, scope, newMethodOptimizationHints, codeContext);
             functionParser.hasNonSimpleParameters = arguments.Any(a => a.DefaultValue != null);
+            functionParser.isGenerator = isGenerator;
             var body = functionParser.Parse();
 
             // Transfer state back from the function parser.
@@ -1366,6 +1424,8 @@ namespace Jurassic.Compiler
                 bodyTextBuilder.ToString(0, bodyTextBuilder.Length - 1), body, scope,
                 this.SourcePath, new SourceCodeSpan(startPosition, endPosition), options);
             context.MethodOptimizationHints = functionParser.methodOptimizationHints;
+            if (isGenerator)
+                context.Kind = FunctionKind.Generator;
             return new FunctionExpression(context, this.currentScope);
         }
 
@@ -1440,6 +1500,10 @@ namespace Jurassic.Compiler
 
                 // Read past the colon.
                 this.Expect(PunctuatorToken.Colon);
+
+                // A labelled generator declaration is not allowed.
+                if (this.nextToken == KeywordToken.Function)
+                    this.generatorDeclarationNotAllowed = true;
 
                 // Read the rest of the statement.
                 return ParseStatementNoNewContext();
@@ -1557,6 +1621,26 @@ namespace Jurassic.Compiler
 
             while (this.nextToken != null)
             {
+                // Yield expression in a generator, e.g. "yield value" or "yield* iterable".
+                if (this.isGenerator && this.expressionState == ParserExpressionState.Literal &&
+                    (this.nextToken == KeywordToken.Yield || (this.nextToken is IdentifierToken yieldToken && yieldToken.Name == "yield")))
+                {
+                    // A yield expression cannot be the operand of a unary or binary operator.
+                    if (unboundOperator != null && !IsYieldExpressionAllowedAfter(unboundOperator.OperatorType))
+                        throw new SyntaxErrorException("Unexpected 'yield' in expression.", this.LineNumber, this.SourcePath);
+                    var yieldExpression = ParseYieldExpression(endTokens);
+                    if (root == null)
+                        root = yieldExpression;
+                    else
+                    {
+                        Debug.Assert(unboundOperator != null && unboundOperator.AcceptingOperands == true);
+                        unboundOperator.Push(yieldExpression);
+                    }
+                    lastTerminal = null;
+                    this.expressionState = ParserExpressionState.Operator;
+                    continue;
+                }
+
                 // Arrow function with a parameter list, e.g. "(a, b) => a + b".
                 if (this.expressionState == ParserExpressionState.Literal &&
                     this.nextToken == PunctuatorToken.LeftParenthesis &&
@@ -2040,6 +2124,10 @@ namespace Jurassic.Compiler
                     // Add the getter or setter to the list of properties to set.
                     properties.Add(new PropertyDeclaration(propertyName, function));
                 }
+                else if (propertyName.IsGenerator && this.nextToken != PunctuatorToken.LeftParenthesis)
+                {
+                    throw new SyntaxErrorException("Expected '(' after generator method name.", this.LineNumber, this.SourcePath);
+                }
                 else if (propertyName.HasStaticName && (this.nextToken == PunctuatorToken.Comma || this.nextToken == PunctuatorToken.RightBrace))
                 {
                     // This is a shorthand property e.g. "var a = 1, b = 2, c = { a, b }" is the
@@ -2057,7 +2145,8 @@ namespace Jurassic.Compiler
                         parentScope: this.currentScope,
                         name: propertyName,
                         startPosition: startPosition,
-                        codeContext: CodeContext.ObjectLiteralFunction);
+                        codeContext: CodeContext.ObjectLiteralFunction,
+                        isGenerator: propertyName.IsGenerator);
 
                     // Strangely enough, if declarationType is Expression then the last right
                     // brace ('}') is not consumed.
@@ -2138,9 +2227,14 @@ namespace Jurassic.Compiler
             {
                 // In ES5 a keyword like 'if' is also okay.
                 if (keywordToken == KeywordToken.Static && context == PropertyNameContext.ClassBody &&
-                    (!(this.nextToken is PunctuatorToken) || this.nextToken == PunctuatorToken.LeftBracket))
+                    (!(this.nextToken is PunctuatorToken) || this.nextToken == PunctuatorToken.LeftBracket || this.nextToken == PunctuatorToken.Multiply))
                     return ReadPropertyName(PropertyNameContext.AfterStatic).WithFlags(PropertyNameFlags.Static);
                 return new PropertyName(keywordToken.Name);
+            }
+            else if (token == PunctuatorToken.Multiply && context != PropertyNameContext.AfterGetOrSet)
+            {
+                // Generator method, e.g. "*name() { yield 1; }".
+                return ReadPropertyName(PropertyNameContext.AfterGetOrSet).WithFlags(PropertyNameFlags.Generator);
             }
             else if (token == PunctuatorToken.LeftBracket)
             {
@@ -2165,12 +2259,27 @@ namespace Jurassic.Compiler
             // Consume the function keyword.
             this.Expect(KeywordToken.Function);
 
+            // "function*" is a generator function.
+            bool isGenerator = false;
+            if (this.nextToken == PunctuatorToken.Multiply)
+            {
+                Consume();
+                isGenerator = true;
+            }
+
             // The function name is optional for function expressions.
             var functionName = string.Empty;
             if (this.nextToken is IdentifierToken)
             {
+                // The name of a function expression is bound inside the function, so whether
+                // "yield" is allowed depends on the function, not on the enclosing code.
                 functionName = this.ExpectIdentifier();
+                var originalIsGenerator = this.isGenerator;
+                this.isGenerator = false;
                 ValidateVariableName(functionName);
+                this.isGenerator = originalIsGenerator;
+                if (isGenerator && functionName == "yield")
+                    throw new SyntaxErrorException("A generator expression cannot be named 'yield'.", this.LineNumber, this.SourcePath);
             }
 
             // Parse the rest of the function.
@@ -2179,7 +2288,72 @@ namespace Jurassic.Compiler
                     parentScope: this.currentScope,
                     name: new PropertyName(functionName),
                     startPosition: startPosition,
-                    codeContext: CodeContext.Function);
+                    codeContext: CodeContext.Function,
+                    isGenerator: isGenerator);
+        }
+
+        /// <summary>
+        /// Determines whether a yield expression (which is an assignment expression) can be an
+        /// operand of the given operator.
+        /// </summary>
+        /// <param name="operatorType"> The operator type. </param>
+        /// <returns> <c>true</c> if a yield expression is allowed. </returns>
+        private static bool IsYieldExpressionAllowedAfter(OperatorType operatorType)
+        {
+            switch (operatorType)
+            {
+                case OperatorType.Grouping:
+                case OperatorType.Index:
+                case OperatorType.FunctionCall:
+                case OperatorType.New:
+                case OperatorType.Conditional:
+                case OperatorType.Assignment:
+                case OperatorType.CompoundAdd:
+                case OperatorType.CompoundBitwiseAnd:
+                case OperatorType.CompoundBitwiseOr:
+                case OperatorType.CompoundBitwiseXor:
+                case OperatorType.CompoundDivide:
+                case OperatorType.CompoundModulo:
+                case OperatorType.CompoundMultiply:
+                case OperatorType.CompoundLeftShift:
+                case OperatorType.CompoundSignedRightShift:
+                case OperatorType.CompoundSubtract:
+                case OperatorType.CompoundUnsignedRightShift:
+                case OperatorType.CompoundExponentiation:
+                case OperatorType.Comma:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Parses a yield expression in a generator: "yield", "yield value" or
+        /// "yield* iterable".  Like an assignment expression, the operand extends to the next
+        /// comma or closing token.
+        /// </summary>
+        /// <param name="endTokens"> The end tokens of the enclosing expression. </param>
+        /// <returns> A yield expression. </returns>
+        private Expression ParseYieldExpression(Token[] endTokens)
+        {
+            // Consume "yield"; a regular expression can follow.
+            this.Consume();
+
+            // "yield*" delegates to another iterable.
+            bool isDelegate = false;
+            if (this.nextToken == PunctuatorToken.Multiply && !this.consumedLineTerminator)
+            {
+                isDelegate = true;
+                this.Consume();
+            }
+
+            // The operand is optional, and must be on the same line.
+            Expression operand = null;
+            if (isDelegate || (!this.consumedLineTerminator && this.nextToken != null &&
+                Array.IndexOf(endTokens, this.nextToken) < 0 && Array.IndexOf(arrowFunctionBodyEndTokens, this.nextToken) < 0))
+                operand = ParseExpression(endTokens.Concat(arrowFunctionBodyEndTokens).ToArray());
+
+            return new YieldExpression(operand, isDelegate);
         }
 
         /// <summary>
@@ -2645,6 +2819,8 @@ namespace Jurassic.Compiler
 
                     // Determine the parser context.
                     bool isConstructor = memberName.HasStaticName && memberName.StaticName == "constructor";
+                    if (isConstructor && memberName.IsGenerator)
+                        throw new SyntaxErrorException("A class constructor cannot be a generator.", this.LineNumber, this.SourcePath);
                     var parserContext = isConstructor ? (extends != null ? CodeContext.DerivedConstructor : CodeContext.Constructor) : CodeContext.ClassFunction;
 
                     // Parse the function declaration.
@@ -2653,7 +2829,8 @@ namespace Jurassic.Compiler
                         parentScope: this.currentScope,
                         name: memberName,
                         startPosition: memberStartPosition,
-                        codeContext: parserContext);
+                        codeContext: parserContext,
+                        isGenerator: memberName.IsGenerator);
 
                     if (memberName.HasStaticName && memberName.StaticName == "constructor")
                     {

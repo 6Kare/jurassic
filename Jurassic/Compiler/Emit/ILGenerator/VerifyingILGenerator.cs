@@ -15,6 +15,7 @@ namespace Jurassic.Compiler
         private bool stackIsIndeterminate = false;
         private List<ILLabel> labels = new List<ILLabel>();
         private ParameterInfo[] argumentTypes;
+        private List<ILLocalVariable> declaredVariables = new List<ILLocalVariable>();
 
         /// <summary>
         /// Creates a new LoggingILGenerator instance.
@@ -390,7 +391,40 @@ namespace Jurassic.Compiler
         /// <returns> A new local variable. </returns>
         public override ILLocalVariable DeclareVariable(Type type, string name = null)
         {
-            return this.generator.DeclareVariable(type, name);
+            var variable = this.generator.DeclareVariable(type, name);
+            this.declaredVariables.Add(variable);
+            return variable;
+        }
+
+        /// <summary>
+        /// Gets the local variables declared so far, in order of declaration.
+        /// </summary>
+        internal IReadOnlyList<ILLocalVariable> DeclaredVariables
+        {
+            get { return this.declaredVariables; }
+        }
+
+        /// <summary>
+        /// Gets the types of the values on the evaluation stack, top of the stack first.
+        /// </summary>
+        internal Type[] StackTypes
+        {
+            get
+            {
+                if (this.stackIsIndeterminate)
+                    throw new InvalidOperationException("The stack is indeterminate.");
+                return this.stack.ToArray();
+            }
+        }
+
+        /// <summary>
+        /// Indicates that the evaluation stack is empty at the current position, e.g. at a label
+        /// that is only reached by a branch that is emitted later.
+        /// </summary>
+        internal void SetStackEmpty()
+        {
+            this.stack.Clear();
+            this.stackIsIndeterminate = false;
         }
 
         /// <summary>
@@ -778,6 +812,8 @@ namespace Jurassic.Compiler
                 throw new ArgumentNullException(nameof(type));
             if (type.IsValueType == false)
                 throw new ArgumentException(nameof(type));
+            Expect(typeof(object));
+            Push(type);
 
             this.generator.UnboxAny(type);
         }
@@ -908,6 +944,8 @@ namespace Jurassic.Compiler
         /// <param name="field"> The field whose value will be pushed. </param>
         public override void LoadField(System.Reflection.FieldInfo field)
         {
+            if (!field.IsStatic)
+                Expect(field.DeclaringType);
             Push(field.FieldType);
             this.generator.LoadField(field);
         }
@@ -921,6 +959,8 @@ namespace Jurassic.Compiler
             if (field == null)
                 throw new ArgumentNullException(nameof(field));
             Expect(field.FieldType);
+            if (!field.IsStatic)
+                Expect(field.DeclaringType);
             this.generator.StoreField(field);
         }
 

@@ -93,7 +93,8 @@ namespace Jurassic.Compiler
                 return this.MethodOptimizationHints.HasArguments == false &&
                     this.MethodOptimizationHints.HasEval == false &&
                     this.MethodOptimizationHints.HasNestedFunction == false &&
-                    this.MethodOptimizationHints.HasWith == false;
+                    this.MethodOptimizationHints.HasWith == false &&
+                    this.Suspendable == null;
             }
         }
 
@@ -101,6 +102,13 @@ namespace Jurassic.Compiler
         /// Indicates that the given expression can choose to not generate a return value.
         /// </summary>
         public Expression IgnoreReturnValue { get; set; }
+
+        /// <summary>
+        /// For suspendable functions (generators), generates the code to suspend and resume;
+        /// <c>null</c> otherwise.  JavaScript variables of suspendable functions are not stored
+        /// in IL locals (see <see cref="OptimizeDeclarativeScopes"/>).
+        /// </summary>
+        public SuspendableCodeGen Suspendable { get; set; }
 
         /// <summary>
         /// Indicates whether the return value was generated.

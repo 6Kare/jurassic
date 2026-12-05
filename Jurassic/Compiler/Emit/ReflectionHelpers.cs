@@ -120,6 +120,8 @@ namespace Jurassic.Compiler
 
         internal static MethodInfo ReflectionHelpers_CreateFunction;
         internal static MethodInfo ReflectionHelpers_CreateArrowFunction;
+        internal static MethodInfo ReflectionHelpers_CreateGeneratorFunction;
+        internal static MethodInfo ReflectionHelpers_GetFunctionName;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralValue;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralGetter;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralSetter;
@@ -141,6 +143,15 @@ namespace Jurassic.Compiler
         internal static MethodInfo ExecutionContext_CreateArgumentsInstance;
         internal static MethodInfo ExecutionContext_ParentScope;
         internal static MethodInfo ExecutionContext_CreateRuntimeScope;
+        internal static MethodInfo ExecutionContext_GetFrame;
+
+        internal static FieldInfo SuspendableFrame_State;
+        internal static FieldInfo SuspendableFrame_Resuming;
+        internal static FieldInfo SuspendableFrame_Suspending;
+        internal static FieldInfo SuspendableFrame_Delegating;
+        internal static FieldInfo SuspendableFrame_Locals;
+        internal static FieldInfo SuspendableFrame_Value;
+        internal static MethodInfo SuspendableFrame_CheckResumeMode;
 
         internal static MethodInfo RuntimeScope_GetValue;
         internal static MethodInfo RuntimeScope_GetValueNoThrow;
@@ -265,6 +276,9 @@ namespace Jurassic.Compiler
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
             ReflectionHelpers_CreateArrowFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateArrowFunction", typeof(ObjectInstance),
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ExecutionContext), typeof(bool));
+            ReflectionHelpers_GetFunctionName = GetStaticMethod(typeof(ReflectionHelpers), nameof(GetFunctionName), typeof(object));
+            ReflectionHelpers_CreateGeneratorFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateGeneratorFunction", typeof(ObjectInstance),
+                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
 
             // Object literals
             ReflectionHelpers_SetObjectLiteralValue = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralValue", typeof(ObjectInstance), typeof(object), typeof(object));
@@ -295,6 +309,16 @@ namespace Jurassic.Compiler
             ExecutionContext_CreateArgumentsInstance = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateArgumentsInstance), typeof(RuntimeScope), typeof(object[]));
             ExecutionContext_ParentScope = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.ParentScope));
             ExecutionContext_CreateRuntimeScope = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateRuntimeScope), typeof(RuntimeScope), typeof(ScopeType), typeof(string[]), typeof(string[]), typeof(string[]));
+            ExecutionContext_GetFrame = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.Frame));
+
+            // SuspendableFrame
+            SuspendableFrame_State = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.State));
+            SuspendableFrame_Resuming = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Resuming));
+            SuspendableFrame_Suspending = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Suspending));
+            SuspendableFrame_Delegating = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Delegating));
+            SuspendableFrame_Locals = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Locals));
+            SuspendableFrame_Value = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Value));
+            SuspendableFrame_CheckResumeMode = GetInstanceMethod(typeof(SuspendableFrame), nameof(SuspendableFrame.CheckResumeMode), typeof(int), typeof(string), typeof(string));
 
             // RuntimeScope
             RuntimeScope_GetValue = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetValue), typeof(string), typeof(int), typeof(string));
@@ -346,6 +370,39 @@ namespace Jurassic.Compiler
             RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ExecutionContext lexicalContext, bool hasExpressionBody)
         {
             return new UserDefinedFunction(prototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, lexicalContext, hasExpressionBody);
+        }
+
+        /// <summary>
+        /// Gets the name of a function from a computed property key: a symbol key gives
+        /// "[description]".
+        /// </summary>
+        /// <param name="key"> The property key. </param>
+        /// <returns> The function name. </returns>
+        internal static string GetFunctionName(object key)
+        {
+            key = TypeConverter.ToPropertyKey(key);
+            if (key is Symbol symbol)
+                return symbol.Description == null ? string.Empty : "[" + symbol.Description + "]";
+            return TypeConverter.ToString(key);
+        }
+
+        /// <summary>
+        /// Creates a generator function.
+        /// </summary>
+        /// <param name="prototype"> The prototype of Function instances; generator functions
+        /// use the engine's %GeneratorFunction.prototype% instead. </param>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="argumentNames"> The names of the arguments. </param>
+        /// <param name="parentScope"> The scope at the point the function is declared. </param>
+        /// <param name="bodyText"> The source code for the function body. </param>
+        /// <param name="generatedMethod"> A delegate which represents the body of the function, plus any dependencies. </param>
+        /// <param name="strictMode"> <c>true</c> if the function body is strict mode; <c>false</c> otherwise. </param>
+        /// <param name="container"> The object containing the function (for methods), or <c>null</c>. </param>
+        /// <returns> A new generator function. </returns>
+        internal static UserDefinedFunction CreateGeneratorFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
+            RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
+        {
+            return new UserDefinedFunction(prototype.Engine.GeneratorFunctionPrototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container, isGenerator: true);
         }
 
         /// <summary>

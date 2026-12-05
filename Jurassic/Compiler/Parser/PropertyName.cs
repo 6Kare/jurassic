@@ -12,6 +12,7 @@ namespace Jurassic.Compiler
         Get = 1,    // Mutually exclusive with Set.
         Set = 2,    // Mutually exclusive with Get.
         Static = 4,
+        Generator = 8,
     }
 
     /// <summary>
@@ -65,6 +66,14 @@ namespace Jurassic.Compiler
         public bool IsStatic
         {
             get { return flags.HasFlag(PropertyNameFlags.Static); }
+        }
+
+        /// <summary>
+        /// Indicates the property was preceeded by '*', making this a generator method.
+        /// </summary>
+        public bool IsGenerator
+        {
+            get { return flags.HasFlag(PropertyNameFlags.Generator); }
         }
 
         /// <summary>

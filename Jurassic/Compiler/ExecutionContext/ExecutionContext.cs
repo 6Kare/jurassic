@@ -225,6 +225,12 @@ namespace Jurassic.Compiler
         public FunctionInstance NewTarget { get; private set; }
 
         /// <summary>
+        /// For suspendable functions (generators), the state that is kept between calls to the
+        /// generated method; <c>null</c> otherwise.
+        /// </summary>
+        public SuspendableFrame Frame { get; internal set; }
+
+        /// <summary>
         /// Contains a reference to the object literal or class prototype the executing function
         /// was defined within. Used by the 'super' keyword.
         /// </summary>

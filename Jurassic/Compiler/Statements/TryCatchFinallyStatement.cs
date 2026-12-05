@@ -76,6 +76,14 @@ namespace Jurassic.Compiler
             var previousInsideTryCatchOrFinally = optimizationInfo.InsideTryCatchOrFinally;
             optimizationInfo.InsideTryCatchOrFinally = true;
 
+            // In a suspendable function (a generator), each protected region gets code to resume
+            // inside it.  A suspendable function cannot resume inside a catch block, so if the
+            // catch block contains a yield, it runs after the try/catch block instead (inside
+            // the try/finally block, if there is a finally block).
+            var suspendable = optimizationInfo.Suspendable;
+            bool lowerCatchBlock = suspendable != null && this.CatchBlock != null &&
+                this.CatchBlock.ContainsNodeOfType<YieldExpression>();
+
             // When we have a finally block, use a temporary variable that stores if the
             // finally block should be skipped. This will be set to true when an exception was
             // caught but ScriptEngine.CanCatchException() returns false.
@@ -86,21 +94,42 @@ namespace Jurassic.Compiler
                 // Finally requires two exception nested blocks.
                 generator.BeginExceptionBlock();
 
+                suspendable?.BeginRegion(generator);
+
                 skipFinallyBlock = generator.CreateTemporaryVariable(typeof(bool));
                 generator.LoadBoolean(false);
                 generator.StoreVariable(skipFinallyBlock);
+
+                if (lowerCatchBlock)
+                {
+                    // A separate try/finally block around the try/catch block.
+                    generator.BeginExceptionBlock();
+                    suspendable.BeginRegion(generator);
+                }
+            }
+
+            // The exception caught by a catch block that runs after the try/catch block.
+            ILLocalVariable caughtException = null;
+            if (lowerCatchBlock)
+            {
+                caughtException = generator.DeclareVariable(typeof(object), "caughtException");
+                generator.LoadNull();
+                generator.StoreVariable(caughtException);
             }
 
             // Begin the exception block.
             generator.BeginExceptionBlock();
+            suspendable?.BeginRegion(generator);
 
             // Generate code for the try block.
             this.TryBlock.GenerateCode(generator, optimizationInfo);
+            suspendable?.EndRegion(generator);
 
             // Generate code for the catch block.           
             
             // Begin a catch block.  The exception is on the top of the stack.
             generator.BeginCatchBlock(typeof(object));
+            suspendable?.EnterHandler();
 
             // Check the exception is catchable by calling CanCatchException(ex).
             // We need to handle the case where JS code calls into .NET code which then throws
@@ -126,7 +155,36 @@ namespace Jurassic.Compiler
             if (this.CatchBlock != null)
                 generator.DefineLabelPosition(endOfIfLabel);
 
-            if (this.CatchBlock != null) {
+            if (lowerCatchBlock)
+            {
+                // Store the exception and end the try/catch block.
+                generator.StoreVariable(caughtException);
+                suspendable.ExitHandler();
+                generator.EndExceptionBlock();
+
+                // Without a finally block, the catch block is outside any protected region.
+                if (this.FinallyBlock == null)
+                    optimizationInfo.InsideTryCatchOrFinally = previousInsideTryCatchOrFinally;
+
+                // If an exception was caught, run the catch block.
+                var noExceptionLabel = generator.CreateLabel();
+                generator.LoadVariable(caughtException);
+                generator.BranchIfNull(noExceptionLabel);
+                CatchBlock.Scope.GenerateScopeCreation(generator, optimizationInfo);
+                if (this.CatchVariableName != null)
+                {
+                    generator.LoadVariable(caughtException);
+                    generator.ReinterpretCast(typeof(JavaScriptException));
+                    EmitHelpers.LoadScriptEngine(generator);
+                    generator.Call(ReflectionHelpers.JavaScriptException_GetErrorObject);
+                    var catchVariable = new NameExpression(CatchBlock.Scope, this.CatchVariableName);
+                    catchVariable.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                }
+                this.CatchBlock.GenerateCode(generator, optimizationInfo);
+                generator.DefineLabelPosition(noExceptionLabel);
+                optimizationInfo.InsideTryCatchOrFinally = true;
+            }
+            else if (this.CatchBlock != null) {
 
                 // Create a RuntimeScope instance.
                 CatchBlock.Scope.GenerateScopeCreation(generator, optimizationInfo);
@@ -149,11 +207,16 @@ namespace Jurassic.Compiler
                 // Emit code for the statements within the catch block.
                 this.CatchBlock.GenerateCode(generator, optimizationInfo);
             }
+            if (!lowerCatchBlock)
+                suspendable?.ExitHandler();
 
             // Generate code for the finally block.
             if (this.FinallyBlock != null)
             {
+                if (lowerCatchBlock)
+                    suspendable.EndRegion(generator);
                 generator.BeginFinallyBlock();
+                suspendable?.EnterHandler();
 
                 // If an exception was thrown that isn't determined as catchable by the ScriptEngine,
                 // then don't run the finally block either.  This prevents user code from being run
@@ -162,6 +225,11 @@ namespace Jurassic.Compiler
                 generator.LoadVariable(skipFinallyBlock);
                 generator.ReleaseTemporaryVariable(skipFinallyBlock);
                 generator.BranchIfTrue(endOfFinallyBlock);
+
+                // A suspendable function that suspends leaves the try block without running
+                // the finally block.
+                if (suspendable != null)
+                    SuspendableCodeGen.EmitSkipIfSuspending(generator, endOfFinallyBlock);
 
                 var branches = new List<ILLabel>();
                 var previousStackSize = optimizationInfo.LongJumpStackSizeThreshold;
@@ -183,11 +251,14 @@ namespace Jurassic.Compiler
                 // Emit code for the finally block.
                 this.FinallyBlock.GenerateCode(generator, optimizationInfo);
 
+                suspendable?.ExitHandler();
+
                 // Define the position at the end of the finally block.
                 generator.DefineLabelPosition(endOfFinallyBlock);
 
                 // End the main exception block.
                 generator.EndExceptionBlock();
+                suspendable?.EndRegion(generator);
 
                 // Begin a catch block to catch any LongJumpExceptions. The exception object is on
                 // the top of the stack.
@@ -221,8 +292,9 @@ namespace Jurassic.Compiler
                 optimizationInfo.LongJumpCallback = previousCallback;
             }
 
-            // End the exception block.
-            generator.EndExceptionBlock();
+            // End the exception block (unless the try/catch block has already ended).
+            if (!lowerCatchBlock || this.FinallyBlock != null)
+                generator.EndExceptionBlock();
 
             // Reset the InsideTryCatchOrFinally flag.
             optimizationInfo.InsideTryCatchOrFinally = previousInsideTryCatchOrFinally;

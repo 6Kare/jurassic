@@ -126,6 +126,14 @@ namespace Jurassic.Compiler
         protected abstract Type GetDelegate();
 
         /// <summary>
+        /// Indicates whether the generated method can suspend and resume (e.g. a generator).
+        /// </summary>
+        protected virtual bool IsSuspendable
+        {
+            get { return false; }
+        }
+
+        /// <summary>
         /// Parses the source text into an abstract syntax tree.
         /// </summary>
         public abstract void Parse();
@@ -183,6 +191,10 @@ namespace Jurassic.Compiler
 #if DEBUG
             // Replace the generator with one that verifies correctness.
             generator = new VerifyingILGenerator(generator);
+#else
+            // Suspendable functions need the stack types that the verifying generator tracks.
+            if (this.IsSuspendable)
+                generator = new VerifyingILGenerator(generator);
 #endif
 
             // Initialization code will appear to come from line 1.

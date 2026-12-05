@@ -35,6 +35,12 @@ namespace Jurassic.Compiler
         /// enclosing code, and it cannot be used as a constructor.
         /// </summary>
         Arrow,
+
+        /// <summary>
+        /// A generator function or method: calling it returns a generator object, and the body
+        /// can suspend at yield expressions.
+        /// </summary>
+        Generator,
     }
 
     /// <summary>
@@ -341,6 +347,13 @@ namespace Jurassic.Compiler
         {
             // Method signature: object FunctionDelegate(Compiler.Scope scope, object thisObject, Library.FunctionInstance functionObject, object[] arguments)
 
+            // A generator jumps to the point where it was suspended.
+            if (this.Kind == FunctionKind.Generator)
+            {
+                optimizationInfo.Suspendable = new SuspendableCodeGen(generator);
+                optimizationInfo.Suspendable.EmitMethodStart(generator);
+            }
+
             // Initialize the scope (note: the initial scope for a function is always declarative).
             this.BaseScope.GenerateScopeCreation(generator, optimizationInfo);
 
@@ -442,6 +455,15 @@ namespace Jurassic.Compiler
             // Initialize any declarations.
             this.BaseScope.GenerateHoistedDeclarations(generator, optimizationInfo);
 
+            // A generator suspends before running the body; calling the function returns the
+            // generator object at this point.
+            if (optimizationInfo.Suspendable != null)
+            {
+                EmitHelpers.EmitUndefined(generator);
+                generator.ReinterpretCast(typeof(object));
+                optimizationInfo.Suspendable.EmitSuspendPoint(generator, optimizationInfo, isInitial: true);
+            }
+
             // Generate code for the body of the function.
             this.AbstractSyntaxTree.GenerateCode(generator, optimizationInfo);
 
@@ -462,6 +484,21 @@ namespace Jurassic.Compiler
                 // There were no return statements - return null.
                 generator.LoadNull();
             }
+
+            // A generator has blocks to suspend and resume after the end of the body.
+            if (optimizationInfo.Suspendable != null)
+            {
+                generator.Return();
+                optimizationInfo.Suspendable.EmitMethodEnd(generator);
+            }
+        }
+
+        /// <summary>
+        /// Indicates whether the generated method can suspend and resume (e.g. a generator).
+        /// </summary>
+        protected override bool IsSuspendable
+        {
+            get { return this.Kind == FunctionKind.Generator; }
         }
 
         /// <summary>

@@ -68,6 +68,8 @@ namespace Jurassic
         private ObjectInstance mapIteratorPrototype;
         private ObjectInstance setIteratorPrototype;
         private ObjectInstance arrayIteratorPrototype;
+        private ObjectInstance generatorFunctionPrototype;
+        private ObjectInstance generatorPrototype;
 
         /// <summary>
         /// Initializes a new scripting environment.
@@ -302,6 +304,43 @@ namespace Jurassic
                     this.baseIteratorPrototype = result;
                 }
                 return this.baseIteratorPrototype;
+            }
+        }
+
+        /// <summary>
+        /// The prototype of all generator functions (%GeneratorFunction.prototype%).
+        /// </summary>
+        internal ObjectInstance GeneratorFunctionPrototype
+        {
+            get
+            {
+                if (this.generatorFunctionPrototype == null)
+                {
+                    var functionPrototype = ObjectInstance.CreateRawObject(FunctionInstancePrototype);
+                    var generatorPrototype = GeneratorInstance.CreatePrototype(this);
+                    functionPrototype.InitializeProperties(new List<PropertyNameAndValue>(2)
+                    {
+                        new PropertyNameAndValue("prototype", generatorPrototype, PropertyAttributes.Configurable),
+                        new PropertyNameAndValue(Library.Symbol.ToStringTag, "GeneratorFunction", PropertyAttributes.Configurable),
+                    });
+                    generatorPrototype.DefineProperty("constructor", new Library.PropertyDescriptor(functionPrototype, PropertyAttributes.Configurable), throwOnError: false);
+                    this.generatorPrototype = generatorPrototype;
+                    this.generatorFunctionPrototype = functionPrototype;
+                }
+                return this.generatorFunctionPrototype;
+            }
+        }
+
+        /// <summary>
+        /// The prototype of the prototype of all generator objects (%GeneratorPrototype%).
+        /// </summary>
+        internal ObjectInstance GeneratorPrototype
+        {
+            get
+            {
+                if (this.generatorPrototype == null)
+                    _ = GeneratorFunctionPrototype;
+                return this.generatorPrototype;
             }
         }
 
