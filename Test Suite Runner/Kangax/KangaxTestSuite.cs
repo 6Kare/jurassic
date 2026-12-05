@@ -46,7 +46,7 @@ namespace Jurassic.TestSuiteRunner
         {
             using (var pipeServer = new PipeServer(Id))
             {
-                var dir = @"..\..\..\Kangax\";
+                var dir = Path.Combine(FindProjectDirectory(), "Kangax");
                 var globalScript = File.ReadAllText(Path.Combine(dir, "global.js"));
                 var entries = JsonConvert.DeserializeObject<CompatTableEntry[]>(File.ReadAllText(Path.Combine(dir, "compat-table.json")));
                 foreach (var testCase in entries)
@@ -79,11 +79,16 @@ namespace Jurassic.TestSuiteRunner
                     }
                     catch (IOException)
                     {
-                        Console.WriteLine("*** Worker process crashed ***");
+                        Console.WriteLine($"*** Worker process crashed *** ({testCase.name} -- {testCase.detail})");
+                    }
+                    catch (TimeoutException)
+                    {
+                        Console.WriteLine($"*** Worker process timed out *** ({testCase.name} -- {testCase.detail})");
                     }
                 }
 
                 Console.WriteLine();
+                Console.WriteLine($"Total: {entries.Count(e => e.Success)} / {entries.Length} passed");
                 Console.WriteLine();
                 foreach (var group in entries.GroupBy(e => e.group))
                 {
@@ -114,7 +119,7 @@ namespace Jurassic.TestSuiteRunner
         /// <returns> The response. </returns>
         private WorkerProcessResponse Send(PipeServer pipe, WorkerProcessRequest request)
         {
-            return JsonConvert.DeserializeObject<WorkerProcessResponse>(pipe.Send(JsonConvert.SerializeObject(request)));
+            return JsonConvert.DeserializeObject<WorkerProcessResponse>(pipe.Send(JsonConvert.SerializeObject(request), TimeSpan.FromSeconds(20)));
         }
 
         /// <summary>
@@ -129,6 +134,12 @@ namespace Jurassic.TestSuiteRunner
         }
 
         /// <summary>
+        /// The maximum number of event queue actions to run after a test script, as a guard
+        /// against scripts that keep scheduling work forever.
+        /// </summary>
+        private const int MaxEventQueueActions = 100000;
+
+        /// <summary>
         /// Processes worker process requests.
         /// </summary>
         /// <param name="request"> The request to process. </param>
@@ -141,6 +152,11 @@ namespace Jurassic.TestSuiteRunner
             {
                 // Execute the provided script.
                 object result = engine.Evaluate(request.Script);
+
+                // Run queued work (e.g. promise reactions), so that async tests can report success.
+                for (int i = 0; i < MaxEventQueueActions && engine.ExecuteNextEventQueueAction(); i++)
+                {
+                }
                 response.JsonResult = TypeConverter.ToString(JSONObject.Stringify(engine, result));
                 if (request.VariablesToReturn != null)
                 {

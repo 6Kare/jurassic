@@ -27,12 +27,15 @@ namespace Jurassic.TestSuiteRunner
                 string outPipeHandle = commandLineArgs[3];
                 TestSuite testSuite = testSuiteFactory(commandLineArgs[4]);
 
-                // Disable the error reporting dialog.
-                NativeMethods.SetErrorMode(
-                    NativeMethods.SetErrorMode(0) |
-                    ErrorModes.SEM_NOGPFAULTERRORBOX |
-                    ErrorModes.SEM_FAILCRITICALERRORS |
-                    ErrorModes.SEM_NOOPENFILEERRORBOX);
+                // Disable the error reporting dialog (Windows only).
+                if (OperatingSystem.IsWindows())
+                {
+                    NativeMethods.SetErrorMode(
+                        NativeMethods.SetErrorMode(0) |
+                        ErrorModes.SEM_NOGPFAULTERRORBOX |
+                        ErrorModes.SEM_FAILCRITICALERRORS |
+                        ErrorModes.SEM_NOOPENFILEERRORBOX);
+                }
 
                 try
                 {

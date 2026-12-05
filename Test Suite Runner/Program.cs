@@ -14,10 +14,21 @@ namespace Jurassic.TestSuiteRunner
                 // Child process has ended.
                 return;
             }
-            else
+            else if (args.Length > 0 && args[0] == "test262")
+            {
+                // test262 [--workers N] [--timeout seconds] [--feature name]... [--out file] [path-prefix]...
+                Test262TestSuite.FromCommandLine(args.Skip(1).ToArray()).Run();
+            }
+            else if (args.Length == 0 || args[0] == "kangax")
             {
                 var testSuite = new KangaxTestSuite();
                 testSuite.Run();
+            }
+            else
+            {
+                Console.WriteLine("Usage: \"Test Suite Runner\" [kangax]");
+                Console.WriteLine("       \"Test Suite Runner\" test262 [--workers N] [--timeout seconds] [--feature name]... [--out file] [path-prefix]...");
+                Environment.ExitCode = 1;
             }
 
             //// Find the Test Suite Files directory.

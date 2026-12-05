@@ -48,8 +48,11 @@ namespace Jurassic.TestSuiteRunner
         /// <typeparam name="TRequest"> The type of the outgoing request message. </typeparam>
         /// <typeparam name="TResponse"> The type of the incoming response message. </typeparam>
         /// <param name="message"> The message to send. </param>
+        /// <param name="timeout"> The maximum time to wait for a response, or <c>null</c> to wait
+        /// forever. If the time runs out, the child process is killed (a new one is started by the
+        /// next call) and a <see cref="TimeoutException"/> is thrown. </param>
         /// <returns> A response message from the child process. </returns>
-        public string Send(string message)
+        public string Send(string message, TimeSpan? timeout = null)
         {
             // Star the child process if it's not running.
             if (this.childProcess == null)
@@ -64,13 +67,46 @@ namespace Jurassic.TestSuiteRunner
 
                 // Read the incoming response.
                 var reader = new BinaryReader(this.inPipe, Encoding.UTF8);     // Note: disposing closes the stream.
-                return reader.ReadString();
+                if (timeout == null)
+                    return reader.ReadString();
+                var readTask = System.Threading.Tasks.Task.Run(() => reader.ReadString());
+                try
+                {
+                    if (readTask.Wait(timeout.Value))
+                        return readTask.Result;
+                }
+                catch (AggregateException ex) when (ex.InnerException is IOException)
+                {
+                    throw ex.InnerException;
+                }
+
+                // The child process is stuck: kill it. The pending read then fails, which is expected.
+                readTask.ContinueWith(t => t.Exception, System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted);
+                KillChildProcess();
+                throw new TimeoutException($"No response from the worker process within {timeout.Value.TotalSeconds} seconds.");
             }
             catch (IOException)
             {
                 Dispose();
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Kills the child process (if it is running) and cleans up.
+        /// </summary>
+        private void KillChildProcess()
+        {
+            try
+            {
+                if (this.childProcess != null && !this.childProcess.HasExited)
+                    this.childProcess.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // The process has already exited.
+            }
+            Dispose();
         }
 
         /// <summary>
@@ -81,13 +117,25 @@ namespace Jurassic.TestSuiteRunner
             this.inPipe = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable);
             this.outPipe = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
 
-            // Start a copy of this process and pass it the pipe handle.
-            var commandLineArgs = Environment.GetCommandLineArgs();
+            // Start a copy of this process and pass it the pipe handle. The process is either the
+            // dotnet host running this assembly or the app host executable.
             var childProcess = new Process();
-            childProcess.StartInfo.FileName = "dotnet";
-            childProcess.StartInfo.Arguments = $"\"{commandLineArgs[0]}\" --pipe {this.outPipe.GetClientHandleAsString()} {this.inPipe.GetClientHandleAsString()} \"{clientParams}\"";
+            var processPath = Environment.ProcessPath;
+            childProcess.StartInfo.FileName = processPath;
+            if (Path.GetFileNameWithoutExtension(processPath).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+                childProcess.StartInfo.ArgumentList.Add(typeof(PipeServer).Assembly.Location);
+            childProcess.StartInfo.ArgumentList.Add("--pipe");
+            childProcess.StartInfo.ArgumentList.Add(this.outPipe.GetClientHandleAsString());
+            childProcess.StartInfo.ArgumentList.Add(this.inPipe.GetClientHandleAsString());
+            childProcess.StartInfo.ArgumentList.Add(clientParams);
             childProcess.StartInfo.UseShellExecute = false;
+
+            // A crashing worker (e.g. a stack overflow) prints a very long trace; discard it.
+            childProcess.StartInfo.RedirectStandardOutput = true;
+            childProcess.StartInfo.RedirectStandardError = true;
             childProcess.Start();
+            childProcess.BeginOutputReadLine();
+            childProcess.BeginErrorReadLine();
             this.childProcess = childProcess;
 
             // Clean up.

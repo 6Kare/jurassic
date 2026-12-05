@@ -1,0 +1,514 @@
+using Jurassic.Compiler;
+using Jurassic.Library;
+using Newtonsoft.Json;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace Jurassic.TestSuiteRunner
+{
+    /// <summary>
+    /// Runs the official ECMAScript conformance test suite.
+    /// Source: https://github.com/tc39/test262 (snapshot in test262-tests-20170825.zip).
+    /// </summary>
+    /// <remarks>
+    /// Follows https://github.com/tc39/test262/blob/main/INTERPRETING.md where Jurassic allows it:
+    /// the harness (assert.js, sta.js, doneprintHandle.js for async tests and the files listed in
+    /// <c>includes</c>) is concatenated in front of the test; tests run once in non-strict and once
+    /// in strict mode unless <c>flags</c> says otherwise; <c>negative</c> tests pass when an error
+    /// of the expected type is thrown (the phase is not checked); <c>async</c> tests pass when
+    /// <c>$DONE()</c> prints "Test262:AsyncTestComplete". Module tests fail without running,
+    /// because Jurassic has no module support.
+    /// </remarks>
+    public class Test262TestSuite : TestSuite
+    {
+        private const string ZipFileName = "test262-tests-20170825.zip";
+        private const int MaxEventQueueActions = 100000;
+
+        /// <summary>
+        /// The ID of the test suite.
+        /// </summary>
+        public override string Id
+        {
+            get { return "test262"; }
+        }
+
+        /// <summary>
+        /// The name of the test suite.
+        /// </summary>
+        public override string Name
+        {
+            get { return "test262"; }
+        }
+
+        /// <summary>
+        /// Only tests whose path starts with one of these prefixes run (all tests if empty).
+        /// Example: "language/statements/async-function/".
+        /// </summary>
+        public List<string> PathPrefixes { get; } = new List<string>();
+
+        /// <summary>
+        /// Only tests that list one of these features in their metadata run (all tests if empty).
+        /// </summary>
+        public List<string> Features { get; } = new List<string>();
+
+        /// <summary>
+        /// The number of worker processes.
+        /// </summary>
+        public int WorkerCount { get; set; } = Environment.ProcessorCount;
+
+        /// <summary>
+        /// The maximum time a single test may run.
+        /// </summary>
+        public TimeSpan TestTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+        /// <summary>
+        /// If set, the outcome of every test is written to this file (tab separated, sorted).
+        /// </summary>
+        public string ResultsPath { get; set; }
+
+        /// <summary>
+        /// Creates a test suite from command line arguments:
+        /// <c>[--workers N] [--timeout seconds] [--feature name]... [--out file] [path-prefix]...</c>
+        /// </summary>
+        /// <param name="args"> The command line arguments after "test262". </param>
+        /// <returns> A configured test suite. </returns>
+        public static Test262TestSuite FromCommandLine(string[] args)
+        {
+            var suite = new Test262TestSuite();
+            for (int i = 0; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--workers":
+                        suite.WorkerCount = int.Parse(args[++i], CultureInfo.InvariantCulture);
+                        break;
+                    case "--timeout":
+                        suite.TestTimeout = TimeSpan.FromSeconds(double.Parse(args[++i], CultureInfo.InvariantCulture));
+                        break;
+                    case "--feature":
+                        suite.Features.Add(args[++i]);
+                        break;
+                    case "--out":
+                        suite.ResultsPath = args[++i];
+                        break;
+                    default:
+                        if (args[i].StartsWith("--", StringComparison.Ordinal))
+                            throw new ArgumentException($"Unknown option '{args[i]}'.");
+                        suite.PathPrefixes.Add(args[i].Replace('\\', '/'));
+                        break;
+                }
+            }
+            return suite;
+        }
+
+        //     METADATA
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// The parsed YAML frontmatter of a test (only the keys the runner needs).
+        /// </summary>
+        private class TestMetadata
+        {
+            public List<string> Includes { get; } = new List<string>();
+            public List<string> Flags { get; } = new List<string>();
+            public List<string> Features { get; } = new List<string>();
+            public string NegativePhase { get; set; }
+            public string NegativeType { get; set; }
+        }
+
+        private static readonly Regex FrontmatterRegex = new Regex(@"/\*---(.*?)---\*/", RegexOptions.Singleline);
+
+        /// <summary>
+        /// Parses the subset of YAML used by test262 frontmatter: inline lists (<c>[a, b]</c>),
+        /// block lists (<c>- a</c>) and the nested <c>negative</c> mapping.
+        /// </summary>
+        private static TestMetadata ParseMetadata(string source)
+        {
+            var metadata = new TestMetadata();
+            var match = FrontmatterRegex.Match(source);
+            if (!match.Success)
+                return metadata;
+
+            string currentKey = null;
+            foreach (var rawLine in match.Groups[1].Value.Split('\n'))
+            {
+                var line = rawLine.TrimEnd('\r');
+                if (line.Trim().Length == 0)
+                    continue;
+                bool indented = char.IsWhiteSpace(line[0]);
+                var trimmed = line.Trim();
+
+                if (!indented)
+                {
+                    int colon = trimmed.IndexOf(':');
+                    if (colon < 0)
+                    {
+                        currentKey = null;
+                        continue;
+                    }
+                    currentKey = trimmed.Substring(0, colon).Trim();
+                    var value = trimmed.Substring(colon + 1).Trim();
+                    if (value.StartsWith("[", StringComparison.Ordinal) && value.EndsWith("]", StringComparison.Ordinal))
+                    {
+                        foreach (var item in value.Substring(1, value.Length - 2).Split(','))
+                            AddListItem(metadata, currentKey, item.Trim());
+                    }
+                    continue;
+                }
+
+                // Indented line: a block list item or a nested key of 'negative'.
+                if (trimmed.StartsWith("- ", StringComparison.Ordinal))
+                    AddListItem(metadata, currentKey, trimmed.Substring(2).Trim());
+                else if (currentKey == "negative")
+                {
+                    int colon = trimmed.IndexOf(':');
+                    if (colon > 0)
+                    {
+                        var key = trimmed.Substring(0, colon).Trim();
+                        var value = trimmed.Substring(colon + 1).Trim();
+                        if (key == "phase")
+                            metadata.NegativePhase = value;
+                        else if (key == "type")
+                            metadata.NegativeType = value;
+                    }
+                }
+            }
+            return metadata;
+        }
+
+        private static void AddListItem(TestMetadata metadata, string key, string item)
+        {
+            if (item.Length == 0)
+                return;
+            switch (key)
+            {
+                case "includes":
+                    metadata.Includes.Add(item);
+                    break;
+                case "flags":
+                    metadata.Flags.Add(item);
+                    break;
+                case "features":
+                    metadata.Features.Add(item);
+                    break;
+            }
+        }
+
+        //     RUNNING
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// One run of a test: a test file in one mode (strict or non-strict).
+        /// </summary>
+        private class TestRun
+        {
+            public string Path { get; set; }
+            public string Mode { get; set; }
+            public Test262Request Request { get; set; }
+            public bool Passed { get; set; }
+            public string Message { get; set; }
+        }
+
+        /// <summary>
+        /// The message sent to a worker process.
+        /// </summary>
+        public class Test262Request
+        {
+            public string Script { get; set; }
+            public bool IsAsync { get; set; }
+            public string NegativeType { get; set; }
+        }
+
+        /// <summary>
+        /// The message a worker process sends back.
+        /// </summary>
+        public class Test262Response
+        {
+            public bool Passed { get; set; }
+            public string Message { get; set; }
+        }
+
+        /// <summary>
+        /// Executes the test suite.
+        /// </summary>
+        public override void Run()
+        {
+            var testDir = Path.Combine(FindProjectDirectory(), "test262");
+            var harness = Directory.GetFiles(Path.Combine(testDir, "harness"), "*.js")
+                .ToDictionary(f => Path.GetFileName(f), f => File.ReadAllText(f));
+            PatchHarness(harness);
+
+            // Read the tests and expand them into runs.
+            var runs = new List<TestRun>();
+            using (var zip = ZipFile.OpenRead(Path.Combine(testDir, ZipFileName)))
+            {
+                foreach (var entry in zip.Entries)
+                {
+                    var path = entry.FullName.Replace('\\', '/');
+                    if (!path.EndsWith(".js", StringComparison.Ordinal) || path.Contains("_FIXTURE", StringComparison.Ordinal))
+                        continue;
+                    if (PathPrefixes.Count > 0 && !PathPrefixes.Any(p => path.StartsWith(p, StringComparison.Ordinal)))
+                        continue;
+                    string source;
+                    using (var reader = new StreamReader(entry.Open(), Encoding.UTF8))
+                        source = reader.ReadToEnd();
+                    var metadata = ParseMetadata(source);
+                    if (Features.Count > 0 && !metadata.Features.Any(Features.Contains))
+                        continue;
+                    runs.AddRange(CreateRuns(path, source, metadata, harness));
+                }
+            }
+            runs.Sort((a, b) => string.CompareOrdinal(a.Path + a.Mode, b.Path + b.Mode));
+            Console.WriteLine($"Running {runs.Count} test runs from {runs.Select(r => r.Path).Distinct().Count()} files with {WorkerCount} workers...");
+
+            // Execute the runs, each worker thread owning one worker process.
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var queue = new ConcurrentQueue<TestRun>(runs.Where(r => r.Request != null));
+            int completed = 0;
+            var threads = Enumerable.Range(0, Math.Max(1, WorkerCount)).Select(_ => new Thread(() =>
+            {
+                using (var pipeServer = new PipeServer(Id))
+                {
+                    while (queue.TryDequeue(out var run))
+                    {
+                        Execute(pipeServer, run);
+                        int done = Interlocked.Increment(ref completed);
+                        if (done % 2000 == 0)
+                            Console.WriteLine($"  {done} runs done ({timer.Elapsed.TotalSeconds:F0}s)");
+                    }
+                }
+            })).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => t.Join());
+
+            // Report.
+            foreach (var run in runs)
+                ReportTestOutcome(run.Passed ? TestOutcome.Success : TestOutcome.Failed);
+            Console.WriteLine();
+            Console.WriteLine($"Finished in {timer.Elapsed.TotalSeconds:F0}s.");
+            Console.WriteLine($"Passed: {SuccessfulTestCount} / {ExecutedTestCount} runs ({SuccessfulPercentage.ToString("P1", CultureInfo.InvariantCulture)})");
+            Console.WriteLine();
+            Console.WriteLine("Passed / total runs by directory:");
+            foreach (var group in runs.GroupBy(r => DirectoryKey(r.Path)).OrderBy(g => g.Key, StringComparer.Ordinal))
+                Console.WriteLine($"  {group.Key,-50} {group.Count(r => r.Passed),6} / {group.Count(),-6}");
+
+            if (ResultsPath != null)
+            {
+                File.WriteAllLines(ResultsPath, runs.Select(r =>
+                    $"{(r.Passed ? "PASS" : "FAIL")}\t{r.Path}\t{r.Mode}\t{OneLine(r.Message)}"));
+                Console.WriteLine();
+                Console.WriteLine($"Results written to {Path.GetFullPath(ResultsPath)}");
+            }
+        }
+
+        /// <summary>
+        /// The harness's assert.js uses one arrow function (in assert.throws.early). Jurassic
+        /// cannot parse arrow functions yet, which would make every test that includes the harness
+        /// fail with a SyntaxError. Replace it with an equivalent function expression.
+        /// Remove this once arrow functions are supported.
+        /// </summary>
+        private static void PatchHarness(Dictionary<string, string> harness)
+        {
+            const string arrow = "() => { Function(wrappedCode); }";
+            if (harness.TryGetValue("assert.js", out var assertJs) && assertJs.Contains(arrow, StringComparison.Ordinal))
+                harness["assert.js"] = assertJs.Replace(arrow, "function () { Function(wrappedCode); }", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Groups a test path by its first two directories, e.g. "built-ins/Array".
+        /// </summary>
+        private static string DirectoryKey(string path)
+        {
+            var parts = path.Split('/');
+            return parts.Length > 2 ? parts[0] + "/" + parts[1] : parts[0];
+        }
+
+        private static string OneLine(string text)
+        {
+            if (text == null)
+                return "";
+            text = text.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ');
+            return text.Length > 300 ? text.Substring(0, 300) : text;
+        }
+
+        /// <summary>
+        /// Expands a test file into its runs (non-strict and/or strict).
+        /// </summary>
+        private static IEnumerable<TestRun> CreateRuns(string path, string source, TestMetadata metadata, Dictionary<string, string> harness)
+        {
+            if (metadata.Flags.Contains("module"))
+            {
+                yield return new TestRun { Path = path, Mode = "module", Message = "Modules are not supported." };
+                yield break;
+            }
+
+            // Build the harness prelude.
+            var prelude = new StringBuilder();
+            bool raw = metadata.Flags.Contains("raw");
+            bool isAsync = metadata.Flags.Contains("async");
+            string missing = null;
+            if (!raw)
+            {
+                var files = new List<string> { "assert.js", "sta.js" };
+                if (isAsync)
+                    files.Add("doneprintHandle.js");
+                files.AddRange(metadata.Includes);
+                foreach (var file in files.Distinct())
+                {
+                    if (harness.TryGetValue(file, out var text))
+                        prelude.AppendLine(text);
+                    else
+                        missing = file;
+                }
+            }
+
+            var modes = new List<string>();
+            if (raw || metadata.Flags.Contains("noStrict"))
+                modes.Add("non-strict");
+            else if (metadata.Flags.Contains("onlyStrict"))
+                modes.Add("strict");
+            else
+            {
+                modes.Add("non-strict");
+                modes.Add("strict");
+            }
+
+            foreach (var mode in modes)
+            {
+                if (missing != null)
+                {
+                    yield return new TestRun { Path = path, Mode = mode, Message = $"Missing harness file '{missing}'." };
+                    continue;
+                }
+                var script = (mode == "strict" ? "\"use strict\";\n" : "") + prelude + source;
+                yield return new TestRun
+                {
+                    Path = path,
+                    Mode = mode,
+                    Request = new Test262Request { Script = script, IsAsync = isAsync, NegativeType = metadata.NegativeType },
+                };
+            }
+        }
+
+        /// <summary>
+        /// Runs one test in a worker process and records the outcome.
+        /// </summary>
+        private void Execute(PipeServer pipeServer, TestRun run)
+        {
+            try
+            {
+                var response = JsonConvert.DeserializeObject<Test262Response>(
+                    pipeServer.Send(JsonConvert.SerializeObject(run.Request), TestTimeout));
+                run.Passed = response.Passed;
+                run.Message = response.Message;
+            }
+            catch (IOException)
+            {
+                run.Message = "Worker process crashed.";
+            }
+            catch (TimeoutException)
+            {
+                run.Message = $"Timed out after {TestTimeout.TotalSeconds}s.";
+            }
+        }
+
+        //     WORKER PROCESS
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Processes worker process requests.
+        /// </summary>
+        /// <param name="request"> The request to process. </param>
+        public override string ProcessRequest(string request)
+        {
+            var message = JsonConvert.DeserializeObject<Test262Request>(request);
+            return JsonConvert.SerializeObject(RunTest(message));
+        }
+
+        /// <summary>
+        /// Runs one test script in a fresh script engine.
+        /// </summary>
+        private static Test262Response RunTest(Test262Request request)
+        {
+            var engine = new ScriptEngine();
+            var output = new StringBuilder();
+            engine.SetGlobalFunction("print", new Action<object>(value => output.AppendLine(TypeConverter.ToString(value))));
+            engine.Execute("var $262 = { global: this, evalScript: function (source) { return (0, eval)(source); } };");
+
+            try
+            {
+                engine.Execute(request.Script);
+                for (int i = 0; i < MaxEventQueueActions && engine.ExecuteNextEventQueueAction(); i++)
+                {
+                }
+            }
+            catch (JavaScriptException ex)
+            {
+                var errorName = GetErrorName(engine, ex);
+                if (request.NegativeType != null)
+                {
+                    return errorName == request.NegativeType
+                        ? new Test262Response { Passed = true }
+                        : new Test262Response { Message = $"Expected {request.NegativeType} but got {ErrorText(errorName, ex.Message)}" };
+                }
+                return new Test262Response { Message = ErrorText(errorName, ex.Message) };
+            }
+            catch (SyntaxErrorException ex)
+            {
+                return request.NegativeType == "SyntaxError"
+                    ? new Test262Response { Passed = true }
+                    : new Test262Response { Message = $"SyntaxError: {ex.Message}" };
+            }
+            catch (Exception ex)
+            {
+                // An exception that isn't a JavaScript error is always an engine bug.
+                return new Test262Response { Message = $"Internal error {ex.GetType().Name}: {ex.Message}" };
+            }
+
+            if (request.NegativeType != null)
+                return new Test262Response { Message = $"Expected {request.NegativeType} but no error was thrown." };
+            if (request.IsAsync)
+            {
+                var text = output.ToString();
+                if (text.Contains("Test262:AsyncTestComplete", StringComparison.Ordinal))
+                    return new Test262Response { Passed = true };
+                return new Test262Response { Message = text.Length > 0 ? "Async test failed: " + text : "Async test did not call $DONE." };
+            }
+            return new Test262Response { Passed = true };
+        }
+
+        /// <summary>
+        /// Formats an error as "Name: message" without repeating the name when the message
+        /// already starts with it.
+        /// </summary>
+        private static string ErrorText(string errorName, string message)
+        {
+            return message != null && message.StartsWith(errorName + ":", StringComparison.Ordinal) ? message : $"{errorName}: {message}";
+        }
+
+        /// <summary>
+        /// Gets the name of the error type of a JavaScript exception, e.g. "TypeError" or
+        /// "Test262Error".
+        /// </summary>
+        private static string GetErrorName(ScriptEngine engine, JavaScriptException ex)
+        {
+            if (ex.ErrorType != null)
+                return ex.ErrorType.Value.ToString();
+            if (ex.GetErrorObject(engine) is ObjectInstance errorObject)
+            {
+                if (errorObject["constructor"] is FunctionInstance constructor && !string.IsNullOrEmpty(constructor.Name))
+                    return constructor.Name;
+                return TypeConverter.ToString(errorObject["name"]);
+            }
+            return "(non-object thrown)";
+        }
+    }
+}

@@ -20,8 +20,27 @@ namespace Jurassic.TestSuiteRunner
             {
                 case "kangax":
                     return new KangaxTestSuite();
+                case "test262":
+                    return new Test262TestSuite();
             }
             throw new NotSupportedException();
+        }
+
+        /// <summary>
+        /// Finds the directory of the Test Suite Runner project (the directory containing the
+        /// test suite files), starting from the directory of the running assembly.
+        /// </summary>
+        /// <returns> The project directory. </returns>
+        public static string FindProjectDirectory()
+        {
+            var dir = AppContext.BaseDirectory;
+            while (dir != null)
+            {
+                if (System.IO.File.Exists(System.IO.Path.Combine(dir, "Test Suite Runner.csproj")))
+                    return dir;
+                dir = System.IO.Path.GetDirectoryName(dir.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar));
+            }
+            throw new System.IO.DirectoryNotFoundException("Could not find the 'Test Suite Runner' project directory.");
         }
 
         /// <summary>

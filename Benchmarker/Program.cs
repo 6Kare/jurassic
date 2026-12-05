@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Jurassic;
 
 namespace Benchmarker
@@ -81,7 +82,8 @@ namespace Benchmarker
             // 61.3242ms
             var stopWatch = System.Diagnostics.Stopwatch.StartNew();
             var initEngine = new ScriptEngine();
-            Console.WriteLine($"Init took {stopWatch.Elapsed.TotalMilliseconds}ms");
+            double initMs = stopWatch.Elapsed.TotalMilliseconds;
+            Console.WriteLine($"Init took {initMs}ms");
 
             // 144.1342ms.
             stopWatch = System.Diagnostics.Stopwatch.StartNew();
@@ -89,10 +91,12 @@ namespace Benchmarker
             {
                 initEngine = new ScriptEngine();
             }
-            Console.WriteLine($"Init x 1000 took {stopWatch.Elapsed.TotalMilliseconds}ms");
+            double initX1000Ms = stopWatch.Elapsed.TotalMilliseconds;
+            Console.WriteLine($"Init x 1000 took {initX1000Ms}ms");
 
             // Sunspider.
-            var files = Directory.GetFiles(@"..\..\..\Files\sunspider-0.9.1", "*.js");
+            var files = Directory.GetFiles(Path.Combine(FindProjectDirectory(), "Files", "sunspider-0.9.1"), "*.js");
+            Array.Sort(files, StringComparer.Ordinal);
             var results = new Series[files.Length];
             for (int j = 0; j < 5; j++)
             {
@@ -146,6 +150,45 @@ namespace Benchmarker
                     results[i].Mean, results[i].StandardDeviation);
             }
             Console.WriteLine("Total elapsed time: {0:n1}ms", total);
+
+            // Optionally save the results in a machine-readable form, for comparing runs.
+            int jsonIndex = Array.IndexOf(args, "--json");
+            if (jsonIndex >= 0 && jsonIndex + 1 < args.Length)
+            {
+                var report = new
+                {
+                    runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
+                    os = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+                    timestamp = DateTimeOffset.UtcNow,
+                    initMs,
+                    initX1000Ms,
+                    totalMs = total,
+                    tests = files.Select((f, i) => new
+                    {
+                        name = Path.GetFileNameWithoutExtension(f),
+                        meanMs = results[i].Mean,
+                        stdDevMs = results[i].StandardDeviation,
+                    }).ToArray(),
+                };
+                File.WriteAllText(args[jsonIndex + 1], System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                Console.WriteLine("Results written to {0}", Path.GetFullPath(args[jsonIndex + 1]));
+            }
+        }
+
+        /// <summary>
+        /// Finds the Benchmarker project directory (which contains the benchmark files), starting
+        /// from the directory of the running assembly.
+        /// </summary>
+        private static string FindProjectDirectory()
+        {
+            var dir = AppContext.BaseDirectory;
+            while (dir != null)
+            {
+                if (File.Exists(Path.Combine(dir, "Benchmarker.csproj")))
+                    return dir;
+                dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            }
+            throw new DirectoryNotFoundException("Could not find the Benchmarker project directory.");
         }
 
         //private static void SaveAndVerifyDLL(string code, string path = null)
