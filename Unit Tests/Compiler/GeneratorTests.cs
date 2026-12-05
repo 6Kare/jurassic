@@ -86,8 +86,11 @@ namespace UnitTests
             Assert.AreEqual("00,10", Evaluate("function* g() { outer: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { if (j == 1) continue outer; if (i == 2) break outer; yield i + '' + j; } } } Array.from(g()).join()"));
             Assert.AreEqual("one,two/other", Evaluate("function* g(x) { switch (x) { case 1: yield 'one'; case 2: yield 'two'; break; default: yield 'other'; } } Array.from(g(1)).join() + '/' + Array.from(g(3)).join()"));
 
-            // Not supported yet.
-            Assert.AreEqual("SyntaxError", EvaluateExceptionType("function* g() { try { } finally { yield 1; } }"));
+            // "yield" in a finally block.
+            Assert.AreEqual("1,2,3", Evaluate("function* g() { try { yield 1; } finally { yield 2; yield 3; } } Array.from(g()).join()"));
+            Assert.AreEqual("1 cleanup {\"value\":5,\"done\":true} {\"done\":true}", Evaluate("function* g() { try { yield 1; } finally { yield 'cleanup'; } } var it = g(); [it.next().value, it.return(5).value, JSON.stringify(it.next()), JSON.stringify(it.next())].join(' ')"));
+            Assert.AreEqual("1,f|E", Evaluate("var log = []; function* g() { try { throw 'E'; } finally { yield 1; log.push('f'); } } var it = g(); log.push(it.next().value); try { it.next(); } catch (e) { log.push(e); } log.slice(0, 2).join() + '|' + log[2]"));
+            Assert.AreEqual("0,f0,f1", Evaluate("function* g() { for (var i = 0; i < 3; i++) { try { if (i == 1) continue; if (i == 2) break; yield i; } finally { if (i < 2) yield 'f' + i; } } } Array.from(g()).join()"));
         }
 
         [TestMethod]

@@ -35,6 +35,23 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Determines if this node or any of this node's children are of the given type and
+        /// match the given condition.
+        /// </summary>
+        /// <typeparam name="T"> The type of AstNode to search for. </typeparam>
+        /// <param name="predicate"> The condition the node must match. </param>
+        /// <returns> <c>true</c> if a matching node was found; <c>false</c> otherwise. </returns>
+        public bool ContainsNodeOfType<T>(Func<T, bool> predicate) where T : AstNode
+        {
+            if (this is T node && predicate(node))
+                return true;
+            foreach (var child in this.ChildNodes)
+                if (child.ContainsNodeOfType(predicate))
+                    return true;
+            return false;
+        }
+
+        /// <summary>
         /// Generates CIL for the expression.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>

@@ -162,8 +162,13 @@ A second execution engine to maintain; slow; diverging semantics.
 - Locals are saved and restored by two shared blocks emitted after the end of the body (all
   locals are known by then); a suspend point jumps (or leaves) to the save block.
 - A catch block that contains `yield` runs after the try/catch block (the exception is stored in
-  a local), because IL cannot resume inside a handler. `yield` inside a finally block is not
-  supported yet (SyntaxError); it needs a similar rewrite with explicit completion routing.
+  a local), because IL cannot resume inside a handler. A finally block that contains `yield`
+  or `await` is rewritten the same way: the try (and catch) blocks run inside a catch-all
+  exception block, the finally block runs after it, and the completion is routed explicitly.
+  A throw is stored in a local and rethrown after the finally block; `break`, `continue` and
+  `return` out of the try block record a jump index (through the long jump callback) and are
+  dispatched after the finally block. A completion from the finally block itself replaces the
+  stored one.
 - `yield*` is not lowered to a loop in IL: the body suspends once with the iterable, and
   `GeneratorInstance` forwards `next`/`throw`/`return` to the inner iterator, resuming the body
   when the inner iterator completes. Exceptions from the inner iterator are thrown into the body

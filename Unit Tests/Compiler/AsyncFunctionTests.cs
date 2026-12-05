@@ -104,8 +104,30 @@ namespace UnitTests
             // Errors in the parameters reject the promise.
             Assert.AreEqual("ReferenceError", EvaluateResult("async function f(a = missing) { } f().catch(e => result = e.name)"));
 
-            // "await" in a finally block is not supported yet.
-            Assert.AreEqual("SyntaxError", EvaluateExceptionType("async function f() { try { } finally { await 1; } }"));
+            // "await" in a finally block: the completion of the try block resumes afterwards.
+            Assert.AreEqual("t,f1,f2|ret", EvaluateResult(@"
+                var log = [];
+                async function f() { try { log.push('t'); await 1; return 'ret'; } finally { log.push('f1'); await null; log.push('f2'); } }
+                f().then(v => result = log.join() + '|' + v)"));
+            Assert.AreEqual("rejected x", EvaluateResult("async function f() { try { throw 'x'; } finally { await 1; } } f().catch(e => result = 'rejected ' + e)"));
+            Assert.AreEqual("c,fin|done", EvaluateResult(@"
+                var log = [];
+                async function f() { try { throw new Error('E'); } catch (e) { log.push('c'); } finally { await 1; log.push('fin'); } return 'done'; }
+                f().then(v => result = log.join() + '|' + v)"));
+            Assert.AreEqual(2, EvaluateResult("async function f() { try { return 1; } finally { await 0; return 2; } } f().then(v => result = v)"));
+            Assert.AreEqual("0,f0,f1,f2", EvaluateResult(@"
+                var log = [];
+                async function f() { for (var i = 0; i < 3; i++) { try { if (i == 1) continue; if (i == 2) break; log.push(i); } finally { await 0; log.push('f' + i); } } return log.join(); }
+                f().then(v => result = v)"));
+            Assert.AreEqual("inner,outer", EvaluateResult(@"
+                var log = [];
+                async function f() { outer: for (;;) { try { try { break outer; } finally { log.push('inner'); } } finally { await 0; log.push('outer'); } } return log.join(); }
+                f().then(v => result = v)"));
+            Assert.AreEqual("inner", EvaluateResult("async function f() { try { try { return 'inner'; } finally { await 0; } } finally { await 0; } } f().then(v => result = v)"));
+            Assert.AreEqual("q,after", EvaluateResult(@"
+                var log = [];
+                async function f() { try { await 0; } finally { try { await Promise.reject('q'); } catch (e) { log.push(e); } } log.push('after'); return log.join(); }
+                f().then(v => result = v)"));
         }
 
         [TestMethod]

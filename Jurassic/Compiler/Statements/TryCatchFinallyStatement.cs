@@ -65,6 +65,15 @@ namespace Jurassic.Compiler
             var statementLocals = new StatementLocals() { NonDefaultSourceSpanBehavior = true };
             GenerateStartOfStatement(generator, optimizationInfo, statementLocals);
 
+            // A suspendable function cannot resume inside a finally block, so if the finally
+            // block contains a yield or await, it runs after the try/catch block instead.
+            if (optimizationInfo.Suspendable != null && this.FinallyBlock != null && ContainsSuspendPoint(this.FinallyBlock))
+            {
+                GenerateCodeWithLoweredFinally(generator, optimizationInfo);
+                GenerateEndOfStatement(generator, optimizationInfo, statementLocals);
+                return;
+            }
+
             // Unlike in .NET, in javascript there are no restrictions on what can appear inside
             // try, catch and finally blocks.  The one restriction which causes problems is the
             // inability to jump out of .NET finally blocks.  This is required when break, continue
@@ -81,8 +90,7 @@ namespace Jurassic.Compiler
             // catch block contains a yield or await, it runs after the try/catch block instead (inside
             // the try/finally block, if there is a finally block).
             var suspendable = optimizationInfo.Suspendable;
-            bool lowerCatchBlock = suspendable != null && this.CatchBlock != null &&
-                (this.CatchBlock.ContainsNodeOfType<YieldExpression>() || this.CatchBlock.ContainsNodeOfType<AwaitExpression>());
+            bool lowerCatchBlock = suspendable != null && this.CatchBlock != null && ContainsSuspendPoint(this.CatchBlock);
 
             // When we have a finally block, use a temporary variable that stores if the
             // finally block should be skipped. This will be set to true when an exception was
@@ -264,6 +272,11 @@ namespace Jurassic.Compiler
                 // the top of the stack.
                 generator.BeginCatchBlock(typeof(LongJumpException));
 
+                // Reset the state we clobbered.  The jumps below can themselves leave an
+                // enclosing finally block.
+                optimizationInfo.LongJumpStackSizeThreshold = previousStackSize;
+                optimizationInfo.LongJumpCallback = previousCallback;
+
                 if (branches.Count > 0)
                 {
                     // switch (exception.RouteID)
@@ -279,17 +292,13 @@ namespace Jurassic.Compiler
                     for (int i = 0; i < branches.Count; i++)
                     {
                         generator.DefineLabelPosition(switchLabels[i]);
-                        generator.Leave(branches[i]);
+                        optimizationInfo.EmitLongJump(generator, branches[i]);
                     }
                 }
                 else
                 {
                     generator.Pop();
                 }
-
-                // Reset the state we clobbered.
-                optimizationInfo.LongJumpStackSizeThreshold = previousStackSize;
-                optimizationInfo.LongJumpCallback = previousCallback;
             }
 
             // End the exception block (unless the try/catch block has already ended).
@@ -301,6 +310,145 @@ namespace Jurassic.Compiler
 
             // Generate code for the end of the statement.
             GenerateEndOfStatement(generator, optimizationInfo, statementLocals);
+        }
+
+        /// <summary>
+        /// Determines whether a block contains a point where a suspendable function can suspend
+        /// (yield, await or for await).
+        /// </summary>
+        /// <param name="block"> The block to check. </param>
+        /// <returns> <c>true</c> if the block contains a suspend point. </returns>
+        private static bool ContainsSuspendPoint(BlockStatement block)
+        {
+            return block.ContainsNodeOfType<YieldExpression>() || block.ContainsNodeOfType<AwaitExpression>() ||
+                block.ContainsNodeOfType<ForOfStatement>(forOf => forOf.IsAwait);
+        }
+
+        /// <summary>
+        /// Generates CIL for a try statement whose finally block contains a suspend point.  The
+        /// finally block runs after the try/catch block, outside any exception handler:
+        /// <code>
+        /// try {
+        ///   try-and-catch-blocks       // a jump out records the target and leaves
+        /// } catch (ex) {
+        ///   completion = throw(ex)
+        /// }
+        /// finally-block
+        /// if (completion is throw) rethrow; if (completion is jump) jump to the target
+        /// </code>
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        private void GenerateCodeWithLoweredFinally(ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            var suspendable = optimizationInfo.Suspendable;
+
+            // The completion of the try/catch block: 0 = normal, 1 = throw, 2 = jump.
+            var completionType = generator.DeclareVariable(typeof(int), "completionType");
+            var completionException = generator.DeclareVariable(typeof(object), "completionException");
+            var jumpIndex = generator.DeclareVariable(typeof(int), "jumpIndex");
+            generator.LoadInt32(0);
+            generator.StoreVariable(completionType);
+            generator.LoadNull();
+            generator.StoreVariable(completionException);
+            generator.LoadInt32(0);
+            generator.StoreVariable(jumpIndex);
+
+            var previousInsideTryCatchOrFinally = optimizationInfo.InsideTryCatchOrFinally;
+            optimizationInfo.InsideTryCatchOrFinally = true;
+            var finallyStart = generator.CreateLabel();
+
+            // Jumps (break, continue, return) out of the try or catch block run the finally block
+            // first.
+            var jumps = new List<ILLabel>();
+            var previousStackSize = optimizationInfo.LongJumpStackSizeThreshold;
+            var previousCallback = optimizationInfo.LongJumpCallback;
+            optimizationInfo.LongJumpStackSizeThreshold = optimizationInfo.BreakOrContinueStackSize;
+            optimizationInfo.LongJumpCallback = (generator2, label) =>
+            {
+                generator2.LoadInt32(2);
+                generator2.StoreVariable(completionType);
+                generator2.LoadInt32(jumps.Count);
+                generator2.StoreVariable(jumpIndex);
+                generator2.Leave(finallyStart);
+                jumps.Add(label);
+            };
+
+            generator.BeginExceptionBlock();
+            suspendable.BeginRegion(generator);
+
+            // The try and catch blocks.
+            if (this.CatchBlock == null)
+                this.TryBlock.GenerateCode(generator, optimizationInfo);
+            else
+            {
+                var tryCatch = new TryCatchFinallyStatement(new string[0])
+                {
+                    TryBlock = this.TryBlock,
+                    CatchBlock = this.CatchBlock,
+                    CatchVariableName = this.CatchVariableName,
+                };
+                tryCatch.GenerateCode(generator, optimizationInfo);
+            }
+            suspendable.EndRegion(generator);
+
+            // An exception: record it, unless it cannot be caught (then the finally block does
+            // not run either).
+            generator.BeginCatchBlock(typeof(object));
+            suspendable.EnterHandler();
+            var exception = generator.CreateTemporaryVariable(typeof(object));
+            generator.StoreVariable(exception);
+            var catchable = generator.CreateLabel();
+            EmitHelpers.LoadScriptEngine(generator);
+            generator.LoadVariable(exception);
+            generator.Call(ReflectionHelpers.ScriptEngine_CanCatchException);
+            generator.BranchIfTrue(catchable);
+            generator.Rethrow();
+            generator.DefineLabelPosition(catchable);
+            generator.LoadInt32(1);
+            generator.StoreVariable(completionType);
+            generator.LoadVariable(exception);
+            generator.StoreVariable(completionException);
+            generator.ReleaseTemporaryVariable(exception);
+            suspendable.ExitHandler();
+            generator.EndExceptionBlock();
+
+            optimizationInfo.LongJumpStackSizeThreshold = previousStackSize;
+            optimizationInfo.LongJumpCallback = previousCallback;
+            optimizationInfo.InsideTryCatchOrFinally = previousInsideTryCatchOrFinally;
+
+            // The finally block.
+            generator.DefineLabelPosition(finallyStart);
+            this.FinallyBlock.GenerateCode(generator, optimizationInfo);
+
+            // Complete the try statement: rethrow the exception, or make the jump.
+            var notThrow = generator.CreateLabel();
+            generator.LoadVariable(completionType);
+            generator.LoadInt32(1);
+            generator.BranchIfNotEqual(notThrow);
+            generator.LoadVariable(completionException);
+            generator.ReinterpretCast(typeof(Exception));
+            generator.Throw();
+            generator.DefineLabelPosition(notThrow);
+            if (jumps.Count > 0)
+            {
+                var end = generator.CreateLabel();
+                generator.LoadVariable(completionType);
+                generator.LoadInt32(2);
+                generator.BranchIfNotEqual(end);
+                var switchLabels = new ILLabel[jumps.Count];
+                for (int i = 0; i < jumps.Count; i++)
+                    switchLabels[i] = generator.CreateLabel();
+                generator.LoadVariable(jumpIndex);
+                generator.Switch(switchLabels);
+                generator.Branch(end);
+                for (int i = 0; i < jumps.Count; i++)
+                {
+                    generator.DefineLabelPosition(switchLabels[i]);
+                    optimizationInfo.EmitLongJump(generator, jumps[i]);
+                }
+                generator.DefineLabelPosition(end);
+            }
         }
 
         /// <summary>
