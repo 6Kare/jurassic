@@ -180,15 +180,15 @@ namespace Jurassic.Library
             this.isAsync = isAsync;
 
             // The "prototype" property of a generator function is the prototype of the
-            // generator objects it returns; it has no "constructor" property.  An async function
-            // has no "prototype" property.
+            // generator objects it returns; it has no "constructor" property (likewise for async
+            // generator functions).  An async function has no "prototype" property.
             var properties = new List<PropertyNameAndValue>()
             {
                 new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
                 new PropertyNameAndValue("length", argumentNames.Count, PropertyAttributes.Configurable),
             };
             if (isGenerator)
-                properties.Add(new PropertyNameAndValue("prototype", ObjectInstance.CreateRawObject(Engine.GeneratorPrototype), PropertyAttributes.Writable));
+                properties.Add(new PropertyNameAndValue("prototype", ObjectInstance.CreateRawObject(isAsync ? Engine.AsyncGeneratorPrototype : Engine.GeneratorPrototype), PropertyAttributes.Writable));
             InitializeProperties(properties);
         }
 
@@ -321,7 +321,7 @@ namespace Jurassic.Library
             }
 
             if (this.isGenerator)
-                return CallGenerator(thisObject, argumentValues);
+                return this.isAsync ? CallAsyncGenerator(thisObject, argumentValues) : CallGenerator(thisObject, argumentValues);
 
             var context = ExecutionContext.CreateFunctionContext(
                 engine: this.Engine,
@@ -392,6 +392,29 @@ namespace Jurassic.Library
 
             var prototype = this.GetPropertyValue("prototype") as ObjectInstance ?? this.Engine.GeneratorPrototype;
             return new GeneratorInstance(prototype, context, this.body, argumentValues);
+        }
+
+        /// <summary>
+        /// Calls an async generator function: binds the arguments, then returns an async
+        /// generator object that is suspended at the start of the function body.
+        /// </summary>
+        /// <param name="thisObject"> The value of the "this" keyword within the function. </param>
+        /// <param name="argumentValues"> An array of argument values to pass to the function. </param>
+        /// <returns> The async generator object. </returns>
+        private AsyncGeneratorInstance CallAsyncGenerator(object thisObject, object[] argumentValues)
+        {
+            var context = ExecutionContext.CreateFunctionContext(
+                engine: this.Engine,
+                parentScope: this.ParentScope,
+                thisValue: thisObject,
+                executingFunction: this);
+            context.Frame = new SuspendableFrame();
+
+            // Run the function up to the start of the body.
+            this.body(context, argumentValues);
+
+            var prototype = this.GetPropertyValue("prototype") as ObjectInstance ?? this.Engine.AsyncGeneratorPrototype;
+            return new AsyncGeneratorInstance(prototype, context, this.body, argumentValues);
         }
 
         public override string ToString()

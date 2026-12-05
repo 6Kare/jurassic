@@ -178,7 +178,9 @@ namespace Jurassic.Compiler
             // CreateFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
             //   RuntimeScope scope, Func<Scope, object, object[], object> body,
             //   bool strictMode, FunctionInstance container)
-            if (this.context.Kind == FunctionKind.Generator)
+            if (this.context.Kind == FunctionKind.Generator && this.context.IsAsync)
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateAsyncGeneratorFunction);
+            else if (this.context.Kind == FunctionKind.Generator)
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateGeneratorFunction);
             else if (this.context.IsAsync)
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateAsyncFunction);

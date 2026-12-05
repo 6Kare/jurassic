@@ -37,6 +37,10 @@ namespace Jurassic.Compiler
         internal static MethodInfo TypeUtilities_IsPrimitiveOrObject;
         internal static MethodInfo TypeUtilities_VerifyThisObject;
         internal static MethodInfo TypeUtilities_ForOf;
+        internal static MethodInfo AsyncIteration_GetAsyncIterator;
+        internal static MethodInfo AsyncIteration_Next;
+        internal static MethodInfo AsyncIteration_IsDone;
+        internal static MethodInfo AsyncIteration_GetValue;
 
         internal static MethodInfo FunctionInstance_HasInstance;
         internal static MethodInfo FunctionInstance_ConstructWithStackTrace;
@@ -122,6 +126,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo ReflectionHelpers_CreateArrowFunction;
         internal static MethodInfo ReflectionHelpers_CreateGeneratorFunction;
         internal static MethodInfo ReflectionHelpers_CreateAsyncFunction;
+        internal static MethodInfo ReflectionHelpers_CreateAsyncGeneratorFunction;
         internal static MethodInfo ReflectionHelpers_GetFunctionName;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralValue;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralGetter;
@@ -150,6 +155,7 @@ namespace Jurassic.Compiler
         internal static FieldInfo SuspendableFrame_Resuming;
         internal static FieldInfo SuspendableFrame_Suspending;
         internal static FieldInfo SuspendableFrame_Delegating;
+        internal static FieldInfo SuspendableFrame_Awaiting;
         internal static FieldInfo SuspendableFrame_Locals;
         internal static FieldInfo SuspendableFrame_Value;
         internal static MethodInfo SuspendableFrame_CheckResumeMode;
@@ -192,6 +198,10 @@ namespace Jurassic.Compiler
             TypeUtilities_IsPrimitiveOrObject = GetStaticMethod(typeof(TypeUtilities), "IsPrimitiveOrObject", typeof(object));
             TypeUtilities_VerifyThisObject = GetStaticMethod(typeof(TypeUtilities), "VerifyThisObject", typeof(ScriptEngine), typeof(object), typeof(string));
             TypeUtilities_ForOf = GetStaticMethod(typeof(TypeUtilities), "ForOf", typeof(ScriptEngine), typeof(object));
+            AsyncIteration_GetAsyncIterator = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.GetAsyncIterator), typeof(ScriptEngine), typeof(object));
+            AsyncIteration_Next = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.Next), typeof(AsyncIteratorRecord));
+            AsyncIteration_IsDone = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.IsDone), typeof(object));
+            AsyncIteration_GetValue = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.GetValue), typeof(object));
 
             ObjectInstance_Delete = GetInstanceMethod(typeof(ObjectInstance), "Delete", typeof(object), typeof(bool));
             ObjectInstance_DefineProperty = GetInstanceMethod(typeof(ObjectInstance), "DefineProperty", typeof(object), typeof(PropertyDescriptor), typeof(bool));
@@ -282,6 +292,8 @@ namespace Jurassic.Compiler
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
             ReflectionHelpers_CreateAsyncFunction = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateAsyncFunction), typeof(ObjectInstance),
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
+            ReflectionHelpers_CreateAsyncGeneratorFunction = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateAsyncGeneratorFunction), typeof(ObjectInstance),
+                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
 
             // Object literals
             ReflectionHelpers_SetObjectLiteralValue = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralValue", typeof(ObjectInstance), typeof(object), typeof(object));
@@ -319,6 +331,7 @@ namespace Jurassic.Compiler
             SuspendableFrame_Resuming = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Resuming));
             SuspendableFrame_Suspending = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Suspending));
             SuspendableFrame_Delegating = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Delegating));
+            SuspendableFrame_Awaiting = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Awaiting));
             SuspendableFrame_Locals = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Locals));
             SuspendableFrame_Value = GetField(typeof(SuspendableFrame), nameof(SuspendableFrame.Value));
             SuspendableFrame_CheckResumeMode = GetInstanceMethod(typeof(SuspendableFrame), nameof(SuspendableFrame.CheckResumeMode), typeof(int), typeof(string), typeof(string));
@@ -427,6 +440,24 @@ namespace Jurassic.Compiler
             RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
         {
             return new UserDefinedFunction(prototype.Engine.AsyncFunctionPrototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container, isGenerator: false, isAsync: true);
+        }
+
+        /// <summary>
+        /// Creates an async generator function (or async generator method).
+        /// </summary>
+        /// <param name="prototype"> The prototype of Function (used to find the script engine). </param>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="argumentNames"> The names of the arguments. </param>
+        /// <param name="parentScope"> The scope at the point the function is declared. </param>
+        /// <param name="bodyText"> The source code for the function body. </param>
+        /// <param name="generatedMethod"> A delegate which represents the body of the function, plus any dependencies. </param>
+        /// <param name="strictMode"> <c>true</c> if the function body is strict mode; <c>false</c> otherwise. </param>
+        /// <param name="container"> The object that contains the method (used for super), or <c>null</c>. </param>
+        /// <returns> A new async generator function. </returns>
+        internal static UserDefinedFunction CreateAsyncGeneratorFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
+            RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
+        {
+            return new UserDefinedFunction(prototype.Engine.AsyncGeneratorFunctionPrototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container, isGenerator: true, isAsync: true);
         }
 
         /// <summary>

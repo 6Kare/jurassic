@@ -24,6 +24,7 @@ namespace Jurassic.Library
             // Initialize the constructor properties.
             var properties = GetDeclarativeProperties(Engine);
             InitializeConstructorProperties(properties, "Symbol", 0, instancePrototype);
+            properties.Add(new PropertyNameAndValue("asyncIterator", Symbol.AsyncIterator, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("hasInstance", Symbol.HasInstance, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("isConcatSpreadable", Symbol.IsConcatSpreadable, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("iterator", Symbol.Iterator, PropertyAttributes.Sealed));

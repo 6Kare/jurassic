@@ -50,6 +50,12 @@ namespace Jurassic.Compiler
         public Statement Body { get; set; }
 
         /// <summary>
+        /// Gets or sets a value that indicates whether this is a <c>for await</c> statement, which
+        /// iterates over an async iterable in an async function.
+        /// </summary>
+        public bool IsAwait { get; set; }
+
+        /// <summary>
         /// Generates CIL for the statement.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>
@@ -59,6 +65,13 @@ namespace Jurassic.Compiler
             // Generate code for the start of the statement.
             var statementLocals = new StatementLocals() { NonDefaultBreakStatementBehavior = true, NonDefaultSourceSpanBehavior = true };
             GenerateStartOfStatement(generator, optimizationInfo, statementLocals);
+
+            if (this.IsAwait)
+            {
+                GenerateAsyncLoop(generator, optimizationInfo);
+                GenerateEndOfStatement(generator, optimizationInfo, statementLocals);
+                return;
+            }
 
             // Construct a loop expression.
             // var iterator = TypeUtilities.GetIterator(obj);
@@ -118,6 +131,69 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Generates CIL for the loop of a for await statement.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        private void GenerateAsyncLoop(ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            if (optimizationInfo.Suspendable == null)
+                throw new SyntaxErrorException("for await is only valid in async functions.",
+                    optimizationInfo.SourceSpan.StartLine, optimizationInfo.Source.Path, optimizationInfo.FunctionName);
+
+            // var iterator = AsyncIteration.GetAsyncIterator(engine, obj);
+            // while (true) {
+            //   continue-target:
+            //   var result = await AsyncIteration.Next(iterator);
+            //   if (AsyncIteration.IsDone(result))
+            //     goto break-target;
+            //   lhs = AsyncIteration.GetValue(result);
+            //
+            //   <body statements>
+            // }
+            // break-target:
+            optimizationInfo.MarkSequencePoint(generator, this.TargetObjectSourceSpan);
+            EmitHelpers.LoadScriptEngine(generator);
+            this.TargetObject.GenerateCode(generator, optimizationInfo);
+            EmitConversion.ToAny(generator, this.TargetObject.ResultType);
+            generator.Call(ReflectionHelpers.AsyncIteration_GetAsyncIterator);
+            var iterator = generator.DeclareVariable(typeof(Library.AsyncIteratorRecord));
+            generator.StoreVariable(iterator);
+            var result = generator.DeclareVariable(typeof(object));
+
+            var breakTarget = generator.CreateLabel();
+            var continueTarget = generator.DefineLabelPosition();
+
+            // Generate the scope variable if necessary.
+            this.Scope.GenerateScopeCreation(generator, optimizationInfo);
+
+            // var result = await AsyncIteration.Next(iterator);
+            generator.LoadVariable(iterator);
+            generator.Call(ReflectionHelpers.AsyncIteration_Next);
+            optimizationInfo.Suspendable.EmitSuspendPoint(generator, optimizationInfo, isAwait: true);
+            generator.StoreVariable(result);
+
+            // if (AsyncIteration.IsDone(result)) goto break-target;
+            generator.LoadVariable(result);
+            generator.Call(ReflectionHelpers.AsyncIteration_IsDone);
+            generator.BranchIfTrue(breakTarget);
+
+            // lhs = AsyncIteration.GetValue(result);
+            this.Variable.GenerateReference(generator, optimizationInfo);
+            generator.LoadVariable(result);
+            generator.Call(ReflectionHelpers.AsyncIteration_GetValue);
+            this.Variable.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+
+            // Emit the body statement(s).
+            optimizationInfo.PushBreakOrContinueInfo(this.Labels, breakTarget, continueTarget, labelledOnly: false);
+            this.Body.GenerateCode(generator, optimizationInfo);
+            optimizationInfo.PopBreakOrContinueInfo();
+
+            generator.Branch(continueTarget);
+            generator.DefineLabelPosition(breakTarget);
+        }
+
+        /// <summary>
         /// Gets an enumerable list of child nodes in the abstract syntax tree.
         /// </summary>
         public override IEnumerable<AstNode> ChildNodes
@@ -145,7 +221,7 @@ namespace Jurassic.Compiler
         {
             var result = new System.Text.StringBuilder();
             result.Append(new string('\t', indentLevel));
-            result.AppendFormat("for ({0} of {1})",
+            result.AppendFormat(this.IsAwait ? "for await ({0} of {1})" : "for ({0} of {1})",
                 this.Variable.ToString(),
                 this.TargetObject.ToString());
             result.AppendLine();

@@ -1,0 +1,145 @@
+﻿using System.Collections.Generic;
+
+namespace Jurassic.Library
+{
+    /// <summary>
+    /// An iterator used by a <c>for await</c> statement: either an async iterator, or a sync
+    /// iterator whose results are awaited (CreateAsyncFromSyncIterator).
+    /// </summary>
+    internal sealed class AsyncIteratorRecord
+    {
+        /// <summary>
+        /// The iterator object.
+        /// </summary>
+        public ObjectInstance Iterator;
+
+        /// <summary>
+        /// The iterator's next() method.
+        /// </summary>
+        public object NextMethod;
+
+        /// <summary>
+        /// <c>true</c> if the iterator is a sync iterator.
+        /// </summary>
+        public bool IsSync;
+    }
+
+    /// <summary>
+    /// Helper methods for async iteration, called by the code generated for <c>for await</c>.
+    /// </summary>
+    internal static class AsyncIteration
+    {
+        /// <summary>
+        /// Gets the async iterator of an object (GetIterator with hint async): the result of its
+        /// [Symbol.asyncIterator] method, or else its sync iterator.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="iterable"> The object to iterate over. </param>
+        /// <returns> The iterator. </returns>
+        public static AsyncIteratorRecord GetAsyncIterator(ScriptEngine engine, object iterable)
+        {
+            var obj = TypeConverter.ToObject(engine, iterable);
+            var method = obj[Symbol.AsyncIterator];
+            bool isSync = false;
+            if (method == Undefined.Value || method == Null.Value)
+            {
+                method = obj[Symbol.Iterator];
+                isSync = true;
+            }
+            if (!(method is FunctionInstance function))
+                throw new JavaScriptException(ErrorType.TypeError, "The object is not async iterable.");
+            if (!(function.Call(obj) is ObjectInstance iterator))
+                throw new JavaScriptException(ErrorType.TypeError, "Invalid iterator.");
+            return new AsyncIteratorRecord { Iterator = iterator, NextMethod = iterator["next"], IsSync = isSync };
+        }
+
+        /// <summary>
+        /// Calls the next() method of the iterator.  For a sync iterator, returns a promise for
+        /// the iterator result with its value awaited.
+        /// </summary>
+        /// <param name="record"> The iterator. </param>
+        /// <returns> The value to await, which settles to the iterator result. </returns>
+        public static object Next(AsyncIteratorRecord record)
+        {
+            return CallMethod(record, record.NextMethod, "next", null);
+        }
+
+        /// <summary>
+        /// Calls a method (next, throw or return) of the iterator.  For a sync iterator, returns
+        /// a promise for the iterator result with its value awaited.
+        /// </summary>
+        /// <param name="record"> The iterator. </param>
+        /// <param name="method"> The method to call. </param>
+        /// <param name="name"> The name of the method, for error messages. </param>
+        /// <param name="argument"> The argument to pass, or <c>null</c> to pass none. </param>
+        /// <returns> The value to await, which settles to the iterator result. </returns>
+        internal static object CallMethod(AsyncIteratorRecord record, object method, string name, object argument)
+        {
+            if (!(method is FunctionInstance function))
+                throw new JavaScriptException(ErrorType.TypeError, $"The iterator's '{name}' property is not a function.");
+            var result = argument == null ? function.Call(record.Iterator) : function.Call(record.Iterator, argument);
+            if (!record.IsSync)
+                return result;
+
+            // A sync iterator: await the value.
+            if (!(result is ObjectInstance resultObject))
+                throw new JavaScriptException(ErrorType.TypeError, $"The iterator's '{name}' method did not return an object.");
+            var engine = resultObject.Engine;
+            bool done = TypeConverter.ToBoolean(resultObject["done"]);
+            var value = resultObject["value"];
+            var promise = new PromiseInstance(engine.Promise.InstancePrototype);
+            engine.Promise.Resolve(value).PerformPromiseThen(
+                new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
+                {
+                    promise.Resolve(CreateIterResult(e, args.Length >= 1 ? args[0] : Undefined.Value, done));
+                    return Undefined.Value;
+                }),
+                new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
+                {
+                    promise.Reject(args.Length >= 1 ? args[0] : Undefined.Value);
+                    return Undefined.Value;
+                }));
+            return promise;
+        }
+
+        /// <summary>
+        /// Determines whether an iterator result says the iteration is done.
+        /// </summary>
+        /// <param name="result"> The iterator result. </param>
+        /// <returns> The value of its "done" property. </returns>
+        public static bool IsDone(object result)
+        {
+            if (!(result is ObjectInstance resultObject))
+                throw new JavaScriptException(ErrorType.TypeError, "The iterator result is not an object.");
+            return TypeConverter.ToBoolean(resultObject["done"]);
+        }
+
+        /// <summary>
+        /// Gets the value of an iterator result.
+        /// </summary>
+        /// <param name="result"> The iterator result, an object. </param>
+        /// <returns> The value of its "value" property. </returns>
+        public static object GetValue(object result)
+        {
+            return ((ObjectInstance)result)["value"];
+        }
+
+        /// <summary>
+        /// Creates an iterator result object.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="value"> The value. </param>
+        /// <param name="done"> <c>true</c> if the iteration is done. </param>
+        /// <returns> A new object with "value" and "done" properties. </returns>
+        internal static ObjectInstance CreateIterResult(ScriptEngine engine, object value, bool done)
+        {
+            var result = engine.Object.Construct();
+            result.InitializeProperties(new List<PropertyNameAndValue>(2)
+            {
+                new PropertyNameAndValue("value", value, PropertyAttributes.FullAccess),
+                new PropertyNameAndValue("done", done, PropertyAttributes.FullAccess),
+            });
+            return result;
+        }
+    }
+}

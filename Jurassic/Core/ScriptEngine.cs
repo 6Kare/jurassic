@@ -70,6 +70,9 @@ namespace Jurassic
         private ObjectInstance arrayIteratorPrototype;
         private ObjectInstance generatorFunctionPrototype;
         private ObjectInstance asyncFunctionPrototype;
+        private ObjectInstance asyncIteratorPrototype;
+        private ObjectInstance asyncGeneratorFunctionPrototype;
+        private ObjectInstance asyncGeneratorPrototype;
         private ObjectInstance generatorPrototype;
 
         /// <summary>
@@ -362,6 +365,65 @@ namespace Jurassic
                     this.asyncFunctionPrototype = functionPrototype;
                 }
                 return this.asyncFunctionPrototype;
+            }
+        }
+
+        /// <summary>
+        /// The prototype of all async iterators (%AsyncIteratorPrototype%).
+        /// </summary>
+        internal ObjectInstance AsyncIteratorPrototype
+        {
+            get
+            {
+                if (this.asyncIteratorPrototype == null)
+                {
+                    var result = Object.Construct();
+                    result.InitializeProperties(new List<PropertyNameAndValue>(1)
+                    {
+                        new PropertyNameAndValue(Library.Symbol.AsyncIterator, new ClrStubFunction(FunctionInstancePrototype, "[Symbol.asyncIterator]", 0,
+                            (engine, thisObj, args) => thisObj), PropertyAttributes.NonEnumerable),
+                    });
+                    this.asyncIteratorPrototype = result;
+                }
+                return this.asyncIteratorPrototype;
+            }
+        }
+
+        /// <summary>
+        /// The prototype of all async generator functions (%AsyncGeneratorFunction.prototype%).
+        /// </summary>
+        internal ObjectInstance AsyncGeneratorFunctionPrototype
+        {
+            get
+            {
+                if (this.asyncGeneratorFunctionPrototype == null)
+                {
+                    var functionPrototype = ObjectInstance.CreateRawObject(FunctionInstancePrototype);
+                    var generatorPrototype = AsyncGeneratorInstance.CreatePrototype(this);
+                    functionPrototype.InitializeProperties(new List<PropertyNameAndValue>(2)
+                    {
+                        new PropertyNameAndValue("prototype", generatorPrototype, PropertyAttributes.Configurable),
+                        new PropertyNameAndValue(Library.Symbol.ToStringTag, "AsyncGeneratorFunction", PropertyAttributes.Configurable),
+                    });
+                    generatorPrototype.DefineProperty("constructor", new Library.PropertyDescriptor(functionPrototype, PropertyAttributes.Configurable), throwOnError: false);
+                    this.asyncGeneratorPrototype = generatorPrototype;
+                    this.asyncGeneratorFunctionPrototype = functionPrototype;
+                }
+                return this.asyncGeneratorFunctionPrototype;
+            }
+        }
+
+        /// <summary>
+        /// The prototype of the prototype of all async generator objects
+        /// (%AsyncGeneratorPrototype%).
+        /// </summary>
+        internal ObjectInstance AsyncGeneratorPrototype
+        {
+            get
+            {
+                if (this.asyncGeneratorPrototype == null)
+                    _ = AsyncGeneratorFunctionPrototype;
+                return this.asyncGeneratorPrototype;
             }
         }
 

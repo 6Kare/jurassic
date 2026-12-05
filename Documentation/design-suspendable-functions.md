@@ -186,3 +186,17 @@ A second execution engine to maintain; slow; diverging semantics.
   `ExecuteNextEventQueueAction` drain; `ExecuteNextEventQueueAction` runs pending jobs before
   taking the next event, so a host that calls a script function directly and then pumps the
   event queue sees the promise settle.
+
+## Implementation notes (async generators and for await)
+
+- An async generator is compiled like a generator (initial suspend point after parameter
+  binding) and can suspend at both `yield` and `await`; `SuspendableFrame.Awaiting` tells them
+  apart. `AsyncGeneratorInstance` keeps the queue of `next`/`return`/`throw` requests
+  (AsyncGeneratorResumeNext): each request returns a promise, settled when the body reaches the
+  next `yield`, completes or throws. Yielded values, return values and `return(value)` arguments
+  are awaited; a rejected yield operand is thrown at the `yield`.
+- `yield*` in an async generator is forwarded in C# like in sync generators, awaiting each
+  result of the inner async iterator (sync iterables are adapted by awaiting their values).
+- `for await` (`ForOfStatement.IsAwait`) gets the iterator with `AsyncIteration.GetAsyncIterator`
+  (`[Symbol.asyncIterator]`, else the sync iterator), and awaits the result of each `next()` at a
+  suspend point inside the loop.

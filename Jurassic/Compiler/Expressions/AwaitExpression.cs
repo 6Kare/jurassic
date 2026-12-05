@@ -47,7 +47,7 @@
 
             // Suspend; the function resumes when the awaited value settles, with the fulfilled
             // value as the result (or the rejection reason thrown).
-            optimizationInfo.Suspendable.EmitSuspendPoint(generator, optimizationInfo);
+            optimizationInfo.Suspendable.EmitSuspendPoint(generator, optimizationInfo, isAwait: true);
         }
     }
 }

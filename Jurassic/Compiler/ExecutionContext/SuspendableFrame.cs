@@ -52,6 +52,13 @@ namespace Jurassic.Compiler
         public bool Delegating;
 
         /// <summary>
+        /// <c>true</c> if the function suspended at an <c>await</c> expression (rather than a
+        /// <c>yield</c>); <see cref="Value"/> then holds the awaited value.  Only used by async
+        /// generators, which can suspend at both.
+        /// </summary>
+        public bool Awaiting;
+
+        /// <summary>
         /// The values of the IL local variables, saved when the function suspends.
         /// </summary>
         public object[] Locals;

@@ -795,6 +795,14 @@ namespace Jurassic.Compiler
             // Consume the for keyword.
             this.Expect(KeywordToken.For);
 
+            // "for await (x of y)" iterates over an async iterable, in an async function.
+            bool isAwait = false;
+            if (this.isAsync && this.nextToken == IdentifierToken.Await)
+            {
+                this.Consume();
+                isAwait = true;
+            }
+
             // Read the left parenthesis.
             this.Expect(PunctuatorToken.LeftParenthesis);
 
@@ -854,6 +862,9 @@ namespace Jurassic.Compiler
                 }
 
 
+                if (isAwait && this.nextToken != IdentifierToken.Of)
+                    throw new SyntaxErrorException("Expected 'of' in for await statement.", this.LineNumber, this.SourcePath);
+
                 if (this.nextToken == KeywordToken.In)
                 {
                     // for (x in y)
@@ -886,6 +897,7 @@ namespace Jurassic.Compiler
                     // for (var x of y)
                     // for (let x of y)
                     var result = new ForOfStatement(this.labelsForCurrentStatement);
+                    result.IsAwait = isAwait;
                     result.Scope = this.currentScope;
                     result.Variable = forInOfReference;
                     result.VariableSourceSpan = initStatement.SourceSpan;
@@ -1364,8 +1376,6 @@ namespace Jurassic.Compiler
         /// <returns> A function expression. </returns>
         private FunctionExpression ParseFunction(FunctionDeclarationType functionType, Scope parentScope, PropertyName name, SourceCodePosition startPosition, CodeContext codeContext, bool isGenerator = false, bool isAsync = false)
         {
-            if (isGenerator && isAsync)
-                throw new SyntaxErrorException("Async generator functions are not supported.", this.LineNumber, this.SourcePath);
 
             // Read the left parenthesis.
             this.Expect(PunctuatorToken.LeftParenthesis);

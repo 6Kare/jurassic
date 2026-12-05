@@ -51,6 +51,12 @@
         public static readonly Symbol Iterator = new Symbol("Symbol.iterator");
 
         /// <summary>
+        /// Used to override the default async iterator for an object. Used by the for await
+        /// statement.
+        /// </summary>
+        public static readonly Symbol AsyncIterator = new Symbol("Symbol.asyncIterator");
+
+        /// <summary>
         /// A regular expression method that matches the regular expression against a string.
         /// Used by the String.prototype.match method.
         /// </summary>

@@ -152,7 +152,8 @@ namespace Jurassic.Compiler
         /// delegate to. </param>
         /// <param name="isInitial"> <c>true</c> for the implicit suspend point at the start of
         /// the function body, which can only be resumed normally and pushes no value. </param>
-        public void EmitSuspendPoint(ILGenerator generator, OptimizationInfo optimizationInfo, bool isDelegate = false, bool isInitial = false)
+        /// <param name="isAwait"> <c>true</c> for <c>await</c>: the value is the awaited value. </param>
+        public void EmitSuspendPoint(ILGenerator generator, OptimizationInfo optimizationInfo, bool isDelegate = false, bool isInitial = false, bool isAwait = false)
         {
             if (this.handlerDepth > 0)
                 throw new SyntaxErrorException("yield and await are not supported inside a finally block.",
@@ -167,6 +168,9 @@ namespace Jurassic.Compiler
             LoadFrame(generator);
             generator.LoadBoolean(isDelegate);
             generator.StoreField(ReflectionHelpers.SuspendableFrame_Delegating);
+            LoadFrame(generator);
+            generator.LoadBoolean(isAwait);
+            generator.StoreField(ReflectionHelpers.SuspendableFrame_Awaiting);
 
             // Move the values on the stack into local variables (top of the stack first).
             var spilled = new List<ILLocalVariable>();
