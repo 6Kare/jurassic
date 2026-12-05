@@ -1,22 +1,46 @@
 name: Publish
 
-on: [workflow_dispatch]
+# Publishes the AltiKare.Jurassic package to nuget.org.
+# - Push a tag named v<version> (for example v4.0.0-alpha.1): the package version is taken from the tag.
+# - Manual run: the package version is the <Version> in Jurassic/Jurassic.csproj.
+# Requires the NUGET_KEY secret: a nuget.org API key scoped to push AltiKare.Jurassic only.
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
 
 jobs:
-  build:
-
+  publish:
+    if: github.repository == '6Kare/jurassic'
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
-      - name: Setup .NET Core SDK
-        uses: actions/setup-dotnet@v2
+      - uses: actions/checkout@v4
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '10.x'
+          global-json-file: global.json
+      - name: Determine version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "args=-p:Version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "args=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Restore
+        run: dotnet restore
       - name: Build
-        run: |
-          dotnet build "Jurassic" --configuration Release
-      - name: Publish
-        run: |
-          dotnet pack "Jurassic" -c Release
-          dotnet nuget push "Jurassic/**/*.nupkg" -s "https://api.nuget.org/v3/index.json" -k "${{secrets.NUGET_KEY}}"
+        run: dotnet build --configuration Release --no-restore ${{ steps.version.outputs.args }}
+      - name: Test
+        run: dotnet test "Unit Tests/Unit Tests.csproj" --configuration Release --no-build
+      - name: Pack
+        run: dotnet pack Jurassic/Jurassic.csproj --configuration Release --no-build --output artifacts ${{ steps.version.outputs.args }}
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: artifacts/
+      - name: Push to nuget.org
+        run: dotnet nuget push "artifacts/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "${{ secrets.NUGET_KEY }}" --skip-duplicate

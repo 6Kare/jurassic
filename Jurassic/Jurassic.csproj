@@ -2,14 +2,17 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <PackageId>AltiKare.Jurassic</PackageId>
     <Authors>Paul Bartrum</Authors>
     <Company />
-    <Description>A .NET library to parse and execute JavaScript code.</Description>
-    <Version>3.2.9</Version>
+    <Copyright>Copyright (c) 2015 Paul Bartrum</Copyright>
+    <Description>A .NET library to parse and execute JavaScript code. Fork of Jurassic (https://github.com/paulbartrum/jurassic), moving towards current ECMAScript support.</Description>
+    <Version>4.0.0-alpha.1</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <GeneratePackageOnBuild Condition="'$(Configuration)' == 'Release'">true</GeneratePackageOnBuild>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/paulbartrum/jurassic</PackageProjectUrl>
+    <PackageProjectUrl>https://github.com/6Kare/jurassic</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/6Kare/jurassic</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
     <PackageIcon>nuget-logo.png</PackageIcon>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>JavaScript ECMAScript</PackageTags>
@@ -17,6 +20,10 @@
     <DefineConstants Condition="'$(Configuration)' == 'Debug'">$(DefineConstants);DEBUG</DefineConstants>
     <DocumentationFile>bin\$(Configuration)\$(TargetFramework)\Jurassic.xml</DocumentationFile>
     <PackageReleaseNotes>
+v4.0.0-alpha.1 (AltiKare.Jurassic):
+* First release of the fork under the AltiKare.Jurassic package id; the assembly and namespaces are still named Jurassic.
+* Targets net10.0 only (netstandard2.0 dropped); no package dependencies.
+
 v3.2.9: fixed bug in 'with' statement.
       
 v3.2.0:
@@ -29,11 +36,9 @@ v3.2.0:
     <LangVersion>7.3</LangVersion>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <EnablePackageValidation>true</EnablePackageValidation>
   </PropertyGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="1.1.1" PrivateAssets="All"/>
-  </ItemGroup>
 
   <ItemGroup>
     <None Include="..\README.md" Pack="true" PackagePath="\" />

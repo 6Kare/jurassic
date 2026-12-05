@@ -1,6 +1,17 @@
 ![Jurassic](https://raw.githubusercontent.com/wiki/paulbartrum/jurassic/logo.png)
 
-[![Build status](https://github.com/paulbartrum/jurassic/actions/workflows/build.yml/badge.svg)](https://github.com/paulbartrum/jurassic/actions/workflows/build.yml)
+[![Build status](https://github.com/6Kare/jurassic/actions/workflows/build.yml/badge.svg)](https://github.com/6Kare/jurassic/actions/workflows/build.yml)
+
+## About this fork
+
+This repository is a fork of [paulbartrum/jurassic](https://github.com/paulbartrum/jurassic),
+published on NuGet as [AltiKare.Jurassic](https://www.nuget.org/packages/AltiKare.Jurassic/). It aims
+at current ECMAScript support (async/await, generators, arrow functions and later editions),
+verified with test262.
+
+* The package id is `AltiKare.Jurassic`; the assembly and namespaces are still `Jurassic`, so it
+  replaces the original `Jurassic` package and cannot be used side by side with it.
+* Version 4.x targets .NET 10 only.
 
 ## What is Jurassic?
 
@@ -22,7 +33,11 @@ execute JavaScript code.
 
 ## How do I get it?
 
-Install the [NuGet package](https://www.nuget.org/packages/Jurassic/).
+Install the [AltiKare.Jurassic NuGet package](https://www.nuget.org/packages/AltiKare.Jurassic/):
+
+    dotnet add package AltiKare.Jurassic --prerelease
+
+The original package is [Jurassic](https://www.nuget.org/packages/Jurassic/).
 
 ## Usage
 
