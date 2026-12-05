@@ -143,7 +143,7 @@ namespace Jurassic.Library
         {
             // Break the mapping between the array element of this object and the corresponding
             // variable name.
-            if (index < this.mappedArguments.Length && this.mappedArguments[index] == true)
+            if (this.mappedArguments != null && index < this.mappedArguments.Length && this.mappedArguments[index] == true)
             {
                 this.mappedArguments[index] = false;
                 var currentValue = this.bindings.GetValue(this.callee.ArgumentNames[(int)index], 0, null);

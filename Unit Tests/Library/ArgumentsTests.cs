@@ -73,6 +73,11 @@ namespace UnitTests
             Assert.AreEqual("SyntaxError", EvaluateExceptionType("(function(a, b, c) { 'use strict'; arguments ++ })(1, 2, 3)"));
             Assert.AreEqual("SyntaxError", EvaluateExceptionType("(function(a, b, c) { 'use strict'; ++ arguments })(1, 2, 3)"));
             Assert.AreEqual("SyntaxError", EvaluateExceptionType("(function(a, b, c) { 'use strict'; return delete arguments })(1, 2, 3)"));
+
+            // In strict mode the elements of arguments can be deleted.
+            Assert.AreEqual(true, Evaluate("(function(a, b, c) { 'use strict'; return delete arguments[0]; })(1, 2, 3)"));
+            Assert.AreEqual(Undefined.Value, Evaluate("(function(a, b, c) { 'use strict'; delete arguments[0]; return arguments[0]; })(1, 2, 3)"));
+            Assert.AreEqual(1, Evaluate("(function(a, b, c) { 'use strict'; delete arguments[0]; return a; })(1, 2, 3)"));
         }
 
         [TestMethod]
