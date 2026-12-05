@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
 using ErrorType = Jurassic.Library.ErrorType;
@@ -22,48 +23,12 @@ namespace Jurassic.Compiler
         /// <returns> The index of the selected method. </returns>
         public static int ResolveOverloads(RuntimeMethodHandle[] methodHandles, ScriptEngine engine, object thisValue, object[] arguments)
         {
-            object thisUnwrapped = thisValue;
-            if (thisUnwrapped is Library.ClrInstanceWrapper)
-            {
-                thisUnwrapped = (thisUnwrapped as Library.ClrInstanceWrapper).WrappedInstance;
-            }
-            Type unwrappedType;
-            if (thisUnwrapped is Library.ClrStaticTypeWrapper)
-            {
-                unwrappedType = (thisUnwrapped as Library.ClrStaticTypeWrapper).WrappedType;
-            }
-            else if (thisUnwrapped is Library.ClrInstanceTypeWrapper)
-            {
-                unwrappedType = (thisUnwrapped as Library.ClrInstanceTypeWrapper).WrappedType;
-            }
-            else
-            {
-                unwrappedType = thisUnwrapped.GetType();
-            }
+            Type thisType = GetThisType(thisValue);
 
             // Get methods from the handles.
             var methods = new BinderMethod[methodHandles.Length];
             for (int i = 0; i < methodHandles.Length; i++)
-            {
-                if (unwrappedType.IsGenericType)
-                {
-                    // Generic methods. Works for classes which are generic.
-                    methods[i] = new BinderMethod(
-                        MethodBase.GetMethodFromHandle(methodHandles[i], unwrappedType.TypeHandle));
-                }
-                else if (unwrappedType.BaseType != null && unwrappedType.BaseType.IsGenericType)
-                {
-                    // Generic methods. Works for classes which inherit generic type.
-                    // For example: class AlternateViewCollection : Collection<AlternateView> 
-                    methods[i] = new BinderMethod(
-                            MethodBase.GetMethodFromHandle(methodHandles[i],
-                                                            unwrappedType.BaseType.TypeHandle));
-                }
-                else
-                {
-                    methods[i] = new BinderMethod(MethodBase.GetMethodFromHandle(methodHandles[i]));
-                }
-            }
+                methods[i] = new BinderMethod(GetMethodFromHandle(methodHandles[i], thisType));
 
             // Keep a score for each method.  Add one point if a type conversion is required, or
             // a million points if a type conversion cannot be performed.
@@ -115,23 +80,10 @@ namespace Jurassic.Compiler
                         case TypeCode.Single:
                         case TypeCode.Decimal:
                         case TypeCode.Double:
-                            Dictionary<TypeCode, int> offsetDict = new Dictionary<TypeCode, int>() { { TypeCode.SByte, 10 },
-                                { TypeCode.Byte, 9 },
-                                { TypeCode.UInt16, 8 },
-                                { TypeCode.UInt32, 7 },
-                                { TypeCode.UInt64, 6 },
-                                { TypeCode.Int16, 5 },
-                                { TypeCode.Int32, 4 },
-                                { TypeCode.Int64, 3 },
-                                { TypeCode.Single, 2 },
-                                { TypeCode.Decimal, 1 },
-                                { TypeCode.Double, 0 }
-                            };
-
                             // To fix ambiguous methods error when there are method with numeric parameters
                             // double has maximal priority
                             if (TypeUtilities.IsNumeric(input) == true)
-                                demeritPoints[i] += offsetDict[typeCode];
+                                demeritPoints[i] += GetNumericConversionDemerit(typeCode);
                             else
                                 demeritPoints[i] += disqualification;
                             break;
@@ -199,7 +151,7 @@ namespace Jurassic.Compiler
                 for (int i = 0; i < lowestIndices.Count; i++)
                 {
                     int index = lowestIndices[i];
-                    demeritPoints[index] = _CalcMethodDistance(_GetThisType(thisValue), methods[index].DeclaringType);
+                    demeritPoints[index] = _CalcMethodDistance(thisType, methods[index].DeclaringType);
                 }
                 lowestIndices = _LowestIndices(methods, demeritPoints, out lowestScore);
             }
@@ -255,22 +207,81 @@ namespace Jurassic.Compiler
         }
 
 
-        private static Type _GetThisType(object thisValue)
+        /// <summary>
+        /// Gets the CLR type the method is called on: the wrapped type for static calls, the
+        /// type of the wrapped instance for instance calls.
+        /// </summary>
+        private static Type GetThisType(object thisValue)
         {
-            object thisUnwrapped = thisValue;
-            if (thisUnwrapped is Jurassic.Library.ClrInstanceWrapper)
+            switch (thisValue)
             {
-                thisUnwrapped = ((Jurassic.Library.ClrInstanceWrapper)thisUnwrapped).WrappedInstance;
+                case Library.ClrInstanceWrapper instanceWrapper:
+                    return instanceWrapper.WrappedInstance?.GetType();
+                case Library.ClrStaticTypeWrapper staticTypeWrapper:
+                    return staticTypeWrapper.WrappedType;
+                case Library.ClrInstanceTypeWrapper instanceTypeWrapper:
+                    return instanceTypeWrapper.WrappedType;
+                default:
+                    return thisValue?.GetType();
             }
-            else if (thisUnwrapped is Jurassic.Library.ClrInstanceTypeWrapper)
+        }
+
+        private static readonly ConcurrentDictionary<(RuntimeMethodHandle, Type), MethodBase> methodsOfGenericTypes = new();
+
+        /// <summary>
+        /// Gets the method for a method handle. A method of a generic type (or a type with a
+        /// generic base type) can only be resolved together with its constructed declaring type,
+        /// which is looked up in the hierarchy of the type the method is called on.
+        /// </summary>
+        private static MethodBase GetMethodFromHandle(RuntimeMethodHandle handle, Type thisType)
+        {
+            if (!HasGenericTypeInHierarchy(thisType))
+                return MethodBase.GetMethodFromHandle(handle);
+            return methodsOfGenericTypes.GetOrAdd((handle, thisType), static key =>
             {
-                thisUnwrapped = ((Jurassic.Library.ClrInstanceTypeWrapper)thisUnwrapped).WrappedType;
-            }
-            else if (thisUnwrapped is Jurassic.Library.ClrStaticTypeWrapper)
+                // The handle is only compatible with its declaring type or a type derived from it.
+                for (var type = key.Item2; type != null; type = type.BaseType)
+                {
+                    try
+                    {
+                        return MethodBase.GetMethodFromHandle(key.Item1, type.TypeHandle);
+                    }
+                    catch (ArgumentException)
+                    {
+                    }
+                }
+                return MethodBase.GetMethodFromHandle(key.Item1);
+            });
+        }
+
+        private static bool HasGenericTypeInHierarchy(Type type)
+        {
+            for (; type != null; type = type.BaseType)
+                if (type.IsGenericType)
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Gets the demerit points for converting a number to the given numeric type: the
+        /// conversion to double (the type of a JS number) is preferred.
+        /// </summary>
+        private static int GetNumericConversionDemerit(TypeCode typeCode)
+        {
+            switch (typeCode)
             {
-                thisUnwrapped = ((Jurassic.Library.ClrStaticTypeWrapper)thisUnwrapped).WrappedType;
+                case TypeCode.SByte: return 10;
+                case TypeCode.Byte: return 9;
+                case TypeCode.UInt16: return 8;
+                case TypeCode.UInt32: return 7;
+                case TypeCode.UInt64: return 6;
+                case TypeCode.Int16: return 5;
+                case TypeCode.Int32: return 4;
+                case TypeCode.Int64: return 3;
+                case TypeCode.Single: return 2;
+                case TypeCode.Decimal: return 1;
+                default: return 0;
             }
-            return thisUnwrapped.GetType();
         }
 
 
