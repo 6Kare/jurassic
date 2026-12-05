@@ -101,6 +101,9 @@ namespace UnitTests
             Assert.AreEqual(4, Evaluate("Uint32Array.BYTES_PER_ELEMENT"));
             Assert.AreEqual(4, Evaluate("Float32Array.BYTES_PER_ELEMENT"));
             Assert.AreEqual(8, Evaluate("Float64Array.BYTES_PER_ELEMENT"));
+
+            // The element type is visible to the host.
+            Assert.AreEqual(Jurassic.Library.TypedArrayType.Int16Array, ((Jurassic.Library.TypedArrayInstance)Evaluate("new Int16Array(2)")).Type);
         }
 
         [TestMethod]

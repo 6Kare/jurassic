@@ -108,6 +108,9 @@ namespace UnitTests
             Assert.AreEqual("[object Object]",  TypeConverter.ToString(engine.Object.Construct()));
             Assert.AreEqual("",                 TypeConverter.ToString(engine.String.Construct("")));
             Assert.AreEqual("test",             TypeConverter.ToString(engine.String.Construct("test")));
+
+            // Other CLR objects use their ToString() method.
+            Assert.AreEqual("abc",              TypeConverter.ToString(new System.Text.StringBuilder("abc")));
         }
 
         [TestMethod]
