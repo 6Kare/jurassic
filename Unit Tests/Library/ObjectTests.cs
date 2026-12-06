@@ -80,6 +80,7 @@ namespace UnitTests
             // Non-existant properties return "undefined".
             Assert.AreEqual(Undefined.Value, Evaluate("Object.getOwnPropertyDescriptor(Number, 'bunnyEars')"));
             Assert.AreEqual(Undefined.Value, Evaluate("Object.getOwnPropertyDescriptor(Number, 'toString')"));
+            Assert.AreEqual(true, Evaluate("var missing = Object.getOwnPropertyDescriptor({}, undefined); missing === undefined"));
 
             // Otherwise, returns an object containing various properties.
             Evaluate("var descriptor = Object.getOwnPropertyDescriptor(Number, 'MAX_VALUE')");

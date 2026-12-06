@@ -16,7 +16,10 @@ namespace Jurassic.TestSuiteRunner
 {
     /// <summary>
     /// Runs the official ECMAScript conformance test suite.
-    /// Source: https://github.com/tc39/test262 (snapshot in test262-tests-20170825.zip).
+    /// Source: https://github.com/tc39/test262, either the bundled 2017 snapshot
+    /// (test262-tests-20170825.zip, with the harness in the "harness" directory) or, with
+    /// <c>--current</c>, the archive of a pinned commit (<see cref="CurrentCommit"/>), downloaded
+    /// on first use into the git-ignored "cache" directory.
     /// </summary>
     /// <remarks>
     /// Follows https://github.com/tc39/test262/blob/main/INTERPRETING.md where Jurassic allows it:
@@ -30,6 +33,12 @@ namespace Jurassic.TestSuiteRunner
     public class Test262TestSuite : TestSuite
     {
         private const string ZipFileName = "test262-tests-20170825.zip";
+
+        /// <summary>
+        /// The tc39/test262 commit used by <c>--current</c> (main on 2026-12-04).  To update,
+        /// change this value and record the new baseline.
+        /// </summary>
+        public const string CurrentCommit = "b0f0d0972a66d8d35665c16edba725889faef15b";
         private const int MaxEventQueueActions = 100000;
 
         /// <summary>
@@ -75,8 +84,14 @@ namespace Jurassic.TestSuiteRunner
         public string ResultsPath { get; set; }
 
         /// <summary>
+        /// <c>true</c> to run the tests of <see cref="CurrentCommit"/> instead of the 2017
+        /// snapshot.
+        /// </summary>
+        public bool UseCurrent { get; set; }
+
+        /// <summary>
         /// Creates a test suite from command line arguments:
-        /// <c>[--workers N] [--timeout seconds] [--feature name]... [--out file] [path-prefix]...</c>
+        /// <c>[--current] [--workers N] [--timeout seconds] [--feature name]... [--out file] [path-prefix]...</c>
         /// </summary>
         /// <param name="args"> The command line arguments after "test262". </param>
         /// <returns> A configured test suite. </returns>
@@ -98,6 +113,9 @@ namespace Jurassic.TestSuiteRunner
                         break;
                     case "--out":
                         suite.ResultsPath = args[++i];
+                        break;
+                    case "--current":
+                        suite.UseCurrent = true;
                         break;
                     default:
                         if (args[i].StartsWith("--", StringComparison.Ordinal))
@@ -242,23 +260,47 @@ namespace Jurassic.TestSuiteRunner
         public override void Run()
         {
             var testDir = Path.Combine(FindProjectDirectory(), "test262");
-            var harness = Directory.GetFiles(Path.Combine(testDir, "harness"), "*.js")
-                .ToDictionary(f => Path.GetFileName(f), f => File.ReadAllText(f));
+
+            // The 2017 snapshot contains the tests only; the archive of a commit contains the
+            // repository: "test262-<commit>/test/..." and "test262-<commit>/harness/...".
+            string zipPath, testPrefix;
+            Dictionary<string, string> harness;
+            if (UseCurrent)
+            {
+                zipPath = EnsureCurrentArchive(testDir);
+                testPrefix = $"test262-{CurrentCommit}/test/";
+                var harnessPrefix = $"test262-{CurrentCommit}/harness/";
+                using (var zip = ZipFile.OpenRead(zipPath))
+                {
+                    harness = zip.Entries
+                        .Where(e => e.FullName.StartsWith(harnessPrefix, StringComparison.Ordinal) && e.FullName.EndsWith(".js", StringComparison.Ordinal))
+                        .ToDictionary(e => e.FullName.Substring(harnessPrefix.Length), e => ReadEntry(e));
+                }
+                Console.WriteLine($"test262 commit {CurrentCommit}");
+            }
+            else
+            {
+                zipPath = Path.Combine(testDir, ZipFileName);
+                testPrefix = "";
+                harness = Directory.GetFiles(Path.Combine(testDir, "harness"), "*.js")
+                    .ToDictionary(f => Path.GetFileName(f), f => File.ReadAllText(f));
+            }
 
             // Read the tests and expand them into runs.
             var runs = new List<TestRun>();
-            using (var zip = ZipFile.OpenRead(Path.Combine(testDir, ZipFileName)))
+            using (var zip = ZipFile.OpenRead(zipPath))
             {
                 foreach (var entry in zip.Entries)
                 {
                     var path = entry.FullName.Replace('\\', '/');
+                    if (!path.StartsWith(testPrefix, StringComparison.Ordinal))
+                        continue;
+                    path = path.Substring(testPrefix.Length);
                     if (!path.EndsWith(".js", StringComparison.Ordinal) || path.Contains("_FIXTURE", StringComparison.Ordinal))
                         continue;
                     if (PathPrefixes.Count > 0 && !PathPrefixes.Any(p => path.StartsWith(p, StringComparison.Ordinal)))
                         continue;
-                    string source;
-                    using (var reader = new StreamReader(entry.Open(), Encoding.UTF8))
-                        source = reader.ReadToEnd();
+                    var source = ReadEntry(entry);
                     var metadata = ParseMetadata(source);
                     if (Features.Count > 0 && !metadata.Features.Any(Features.Contains))
                         continue;
@@ -306,6 +348,49 @@ namespace Jurassic.TestSuiteRunner
                 Console.WriteLine();
                 Console.WriteLine($"Results written to {Path.GetFullPath(ResultsPath)}");
             }
+        }
+
+        /// <summary>
+        /// Reads a text file from a zip archive.
+        /// </summary>
+        private static string ReadEntry(ZipArchiveEntry entry)
+        {
+            using (var reader = new StreamReader(entry.Open(), Encoding.UTF8))
+                return reader.ReadToEnd();
+        }
+
+        /// <summary>
+        /// Returns the path of the archive of <see cref="CurrentCommit"/>, downloading it from
+        /// GitHub into the "cache" directory if it is not there yet.
+        /// </summary>
+        /// <param name="testDir"> The test262 directory of the project. </param>
+        /// <returns> The path of the zip archive. </returns>
+        private static string EnsureCurrentArchive(string testDir)
+        {
+            var cacheDir = Path.Combine(testDir, "cache");
+            var zipPath = Path.Combine(cacheDir, $"test262-{CurrentCommit}.zip");
+            if (File.Exists(zipPath))
+                return zipPath;
+
+            Directory.CreateDirectory(cacheDir);
+            var url = $"https://codeload.github.com/tc39/test262/zip/{CurrentCommit}";
+            Console.WriteLine($"Downloading {url}...");
+            var tempPath = zipPath + ".download";
+            using (var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) })
+            using (var response = client.GetAsync(url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+            {
+                response.EnsureSuccessStatusCode();
+                using (var input = response.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                using (var output = File.Create(tempPath))
+                    input.CopyTo(output);
+            }
+
+            // Check that the archive is readable before keeping it.
+            using (ZipFile.OpenRead(tempPath))
+            {
+            }
+            File.Move(tempPath, zipPath);
+            return zipPath;
         }
 
         /// <summary>

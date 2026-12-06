@@ -227,3 +227,6 @@ Baconit/_pkginfo.txt
 /graft/
 .trail
 .claude
+
+# test262 archives downloaded by the Test Suite Runner (test262 --current)
+/Test Suite Runner/test262/cache/

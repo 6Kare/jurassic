@@ -37,10 +37,11 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// Creates the TypedArray prototype object.
+        /// Creates the %TypedArray% prototype object, shared by the prototypes of all the typed
+        /// array constructors.
         /// </summary>
         /// <param name="engine"> The script environment. </param>
-        /// <param name="constructor"> A reference to the constructor that owns the prototype. </param>
+        /// <param name="constructor"> A reference to the %TypedArray% constructor. </param>
         /// <param name="declarativeProperties"> The result of calling <see cref="GetDeclarativeProperties(ScriptEngine)"/>. </param>
         internal static ObjectInstance CreatePrototype(ScriptEngine engine, TypedArrayConstructor constructor, List<PropertyNameAndValue> declarativeProperties)
         {
@@ -56,6 +57,13 @@ namespace Jurassic.Library
             if (valuesProperty == null)
                 throw new InvalidOperationException("Expected values property.");
             properties.Add(new PropertyNameAndValue(Symbol.Iterator, valuesProperty.Value, PropertyAttributes.NonEnumerable));
+
+            // get %TypedArray%.prototype [ @@toStringTag ] returns undefined, rather than
+            // throwing, if the this value is not a typed array.
+            properties.Add(new PropertyNameAndValue(Symbol.ToStringTag, new PropertyDescriptor(
+                new ClrStubFunction(engine, "get [Symbol.toStringTag]", 0,
+                    (e, thisObj, args) => thisObj is TypedArrayInstance typedArray ? (object)typedArray.type.ToString() : Undefined.Value),
+                null, PropertyAttributes.Configurable)));
 
             result.InitializeProperties(properties);
             return result;
@@ -276,17 +284,6 @@ namespace Jurassic.Library
         {
             get { return this.length; }
         }
-
-        /// <summary>
-        /// The length (in elements) of the typed array.
-        /// </summary>
-        [JSProperty(Name = "@@toStringTag")]
-        internal string ToStringTag
-        {
-            get { return this.type.ToString(); }
-        }
-
-
 
         //     OVERRIDES
         //_________________________________________________________________________________________

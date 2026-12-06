@@ -68,6 +68,11 @@ namespace UnitTests
             // Functions are writable and configurable.
             Assert.AreEqual(PropertyAttributes.NonEnumerable, EvaluateAccessibility("this", "decodeURI"));
 
+            // globalThis is the global object; writable and configurable but not enumerable.
+            Assert.AreEqual(true, Evaluate("globalThis === this"));
+            Assert.AreEqual(true, Evaluate("(function () { return globalThis.Array === Array; })()"));
+            Assert.AreEqual(PropertyAttributes.NonEnumerable, EvaluateAccessibility("this", "globalThis"));
+
             // length is sealed.
             Assert.AreEqual(PropertyAttributes.Configurable, EvaluateAccessibility("this.decodeURI", "length"));
         }

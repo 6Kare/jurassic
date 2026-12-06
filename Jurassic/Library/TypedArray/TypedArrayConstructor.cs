@@ -4,30 +4,61 @@ using System.Collections.Generic;
 namespace Jurassic.Library
 {
     /// <summary>
-    /// Represents the built-in javascript String object.
+    /// Represents a built-in typed array constructor (e.g. Int8Array), or the abstract
+    /// %TypedArray% constructor they all inherit from.
     /// </summary>
     public partial class TypedArrayConstructor : ClrStubFunction
     {
-        private TypedArrayType type;
+        // The element type, or null for the abstract %TypedArray% constructor.
+        private TypedArrayType? type;
 
 
         //     INITIALIZATION
         //_________________________________________________________________________________________
 
         /// <summary>
-        /// Creates a new typed array constructor.
+        /// Creates the abstract %TypedArray% constructor, which holds the properties shared by
+        /// all the typed array constructors and, through its prototype, by all typed arrays.
         /// </summary>
         /// <param name="prototype"> The next object in the prototype chain. </param>
-        /// <param name="type"> Defines the element type and behaviour of the typed array. </param>
         /// <param name="declarativeProperties"> The result of calling <see cref="TypedArrayInstance.GetDeclarativeProperties(ScriptEngine)"/>. </param>
-        internal TypedArrayConstructor(ObjectInstance prototype, TypedArrayType type, List<PropertyNameAndValue> declarativeProperties)
+        internal TypedArrayConstructor(ObjectInstance prototype, List<PropertyNameAndValue> declarativeProperties)
             : base(prototype, __STUB__Construct, __STUB__Call)
+        {
+            // Initialize the constructor properties.
+            var properties = GetDeclarativeProperties(Engine);
+            InitializeConstructorProperties(properties, "TypedArray", 0, TypedArrayInstance.CreatePrototype(Engine, this, declarativeProperties));
+
+            // get %TypedArray% [ @@species ] returns the this value, whatever it is.
+            properties.Add(new PropertyNameAndValue(Symbol.Species, new PropertyDescriptor(
+                new ClrStubFunction(Engine, "get [Symbol.species]", 0, (engine, thisObj, args) => thisObj),
+                null, PropertyAttributes.Configurable)));
+            InitializeProperties(properties);
+        }
+
+        /// <summary>
+        /// Creates a new typed array constructor.
+        /// </summary>
+        /// <param name="typedArray"> The abstract %TypedArray% constructor, which is the next
+        /// object in the prototype chain. </param>
+        /// <param name="type"> Defines the element type and behaviour of the typed array. </param>
+        internal TypedArrayConstructor(TypedArrayConstructor typedArray, TypedArrayType type)
+            : base(typedArray, __STUB__Construct, __STUB__Call)
         {
             this.type = type;
 
-            // Initialize the constructor properties.
-            var properties = GetDeclarativeProperties(Engine);
-            InitializeConstructorProperties(properties, type.ToString(), 3, TypedArrayInstance.CreatePrototype(Engine, this, declarativeProperties));
+            // The prototype inherits from %TypedArray%.prototype.
+            var instancePrototype = CreateRawObject(typedArray.InstancePrototype);
+            instancePrototype.InitializeProperties(new List<PropertyNameAndValue>(2)
+            {
+                new PropertyNameAndValue("constructor", this, PropertyAttributes.NonEnumerable),
+                new PropertyNameAndValue("BYTES_PER_ELEMENT", BytesPerElement, PropertyAttributes.Sealed),
+            });
+
+            // Initialize the constructor properties.  The other functions (from, of and
+            // @@species) are inherited from %TypedArray%.
+            var properties = new List<PropertyNameAndValue>(4);
+            InitializeConstructorProperties(properties, type.ToString(), 3, instancePrototype);
             properties.Add(new PropertyNameAndValue("BYTES_PER_ELEMENT", BytesPerElement, PropertyAttributes.Sealed));
             InitializeProperties(properties);
         }
@@ -38,13 +69,26 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
+        /// The element type.  Throws a TypeError for the abstract %TypedArray% constructor.
+        /// </summary>
+        private TypedArrayType ElementType
+        {
+            get
+            {
+                if (this.type == null)
+                    throw new JavaScriptException(ErrorType.TypeError, "Abstract class TypedArray not directly constructable");
+                return this.type.Value;
+            }
+        }
+
+        /// <summary>
         /// The data storage size, in bytes, of each array element.
         /// </summary>
         private int BytesPerElement
         {
             get
             {
-                switch (type)
+                switch (ElementType)
                 {
                     case TypedArrayType.Int8Array:
                     case TypedArrayType.Uint8Array:
@@ -79,7 +123,7 @@ namespace Jurassic.Library
         {
             if (source == null)
                 throw new ArgumentNullException(nameof(source));
-            var result = new TypedArrayInstance(this.InstancePrototype, this.type,
+            var result = new TypedArrayInstance(this.InstancePrototype, ElementType,
                 Engine.ArrayBuffer.Construct(source.Length * BytesPerElement), 0, source.Length);
             for (int i = 0; i < source.Length; i ++)
             {
@@ -90,13 +134,13 @@ namespace Jurassic.Library
 
 
 
-        //     JAVASCRIPT PROPERTIES
+        //     .NET PROPERTIES
         //_________________________________________________________________________________________
 
         /// <summary>
         /// A reference to the constructor function that is used to create derived objects.
+        /// The script-visible @@species getter is defined on %TypedArray%.
         /// </summary>
-        [JSProperty(Name = "@@species")]
         public FunctionInstance Species
         {
             get { return this; }
@@ -114,6 +158,8 @@ namespace Jurassic.Library
         [JSCallFunction]
         public object Call()
         {
+            if (this.type == null)
+                throw new JavaScriptException(ErrorType.TypeError, "Abstract class TypedArray not directly constructable");
             throw new JavaScriptException(ErrorType.TypeError, $"Constructor {this["name"]} requires 'new'");
         }
 
@@ -124,7 +170,7 @@ namespace Jurassic.Library
         [JSConstructorFunction]
         public TypedArrayInstance Construct()
         {
-            return new TypedArrayInstance(this.InstancePrototype, this.type, Engine.ArrayBuffer.Construct(0), 0, 0);
+            return new TypedArrayInstance(this.InstancePrototype, ElementType, Engine.ArrayBuffer.Construct(0), 0, 0);
         }
 
         /// <summary>
@@ -151,7 +197,7 @@ namespace Jurassic.Library
                 var typedArray = (TypedArrayInstance)arg;
 
                 // Copy the items one by one.
-                var result = new TypedArrayInstance(this.InstancePrototype, this.type,
+                var result = new TypedArrayInstance(this.InstancePrototype, ElementType,
                     Engine.ArrayBuffer.Construct(typedArray.Length * BytesPerElement), 0, typedArray.Length);
                 for (int i = 0; i < typedArray.Length; i++)
                 {
@@ -183,7 +229,7 @@ namespace Jurassic.Library
                     if (byteOffset + actualLength * bytesPerElement > buffer.ByteLength)
                         throw new JavaScriptException(ErrorType.RangeError, "Invalid typed array length");
                 }
-                return new TypedArrayInstance(this.InstancePrototype, this.type, buffer, byteOffset, actualLength);
+                return new TypedArrayInstance(this.InstancePrototype, ElementType, buffer, byteOffset, actualLength);
             }
             else if (arg is ObjectInstance)
             {
@@ -196,7 +242,7 @@ namespace Jurassic.Library
                 if (TypeUtilities.IsUndefined(arg))
                     throw new JavaScriptException(ErrorType.TypeError, "Argument cannot be undefined");
                 int argLength = TypeConverter.ToInteger(arg);
-                return new TypedArrayInstance(this.InstancePrototype, this.type, Engine.ArrayBuffer.Construct(argLength * BytesPerElement), 0, argLength);
+                return new TypedArrayInstance(this.InstancePrototype, ElementType, Engine.ArrayBuffer.Construct(argLength * BytesPerElement), 0, argLength);
             }
         }
 
@@ -229,7 +275,7 @@ namespace Jurassic.Library
                 }
 
                 // Convert the values into a typed array instance.
-                var result = new TypedArrayInstance(this.InstancePrototype, this.type,
+                var result = new TypedArrayInstance(this.InstancePrototype, ElementType,
                     Engine.ArrayBuffer.Construct(values.Count * BytesPerElement), 0, values.Count);
                 for (int i = 0; i < values.Count; i++)
                 {
@@ -244,7 +290,7 @@ namespace Jurassic.Library
             {
                 // There was no iterator symbol value, so fall back on the alternate method.
                 int length = TypeConverter.ToInt32(items["length"]);
-                var result = new TypedArrayInstance(this.InstancePrototype, this.type, Engine.ArrayBuffer.Construct(length * BytesPerElement), 0, length);
+                var result = new TypedArrayInstance(this.InstancePrototype, ElementType, Engine.ArrayBuffer.Construct(length * BytesPerElement), 0, length);
                 for (int i = 0; i < length; i++)
                 {
                     if (mapFn != null)
@@ -265,7 +311,7 @@ namespace Jurassic.Library
         public TypedArrayInstance Of(params object[] elements)
         {
             int length = elements.Length;
-            var result = new TypedArrayInstance(this.InstancePrototype, this.type, Engine.ArrayBuffer.Construct(length * BytesPerElement), 0, length);
+            var result = new TypedArrayInstance(this.InstancePrototype, ElementType, Engine.ArrayBuffer.Construct(length * BytesPerElement), 0, length);
             for (int i = 0; i < length; i++)
             {
                 result[i] = elements[i];

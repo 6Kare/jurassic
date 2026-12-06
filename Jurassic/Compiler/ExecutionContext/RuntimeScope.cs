@@ -361,8 +361,10 @@ namespace Jurassic.Compiler
         {
             if (variableName == null)
                 throw new ArgumentNullException(nameof(variableName));
+            // Native functions can return null for undefined (e.g. getOwnPropertyDescriptor).  A
+            // null value in the scope means the binding is uninitialized, so store undefined.
             if (value == null)
-                throw new ArgumentNullException(nameof(value));
+                value = Undefined.Value;
             var scope = this;
             do
             {

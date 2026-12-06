@@ -33,6 +33,8 @@ namespace Jurassic.Library
             properties.Add(new PropertyNameAndValue("Infinity", double.PositiveInfinity, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("NaN", double.NaN, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("undefined", Undefined.Value, PropertyAttributes.Sealed));
+            // globalThis (ES2020) is writable and configurable.
+            properties.Add(new PropertyNameAndValue("globalThis", this, PropertyAttributes.NonEnumerable));
             // parseFloat and parseInt are defined in NumberConstructor.cs and then added to the global
             // object in ScriptEngine.cs.
             return properties;

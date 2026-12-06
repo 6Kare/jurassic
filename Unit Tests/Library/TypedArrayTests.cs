@@ -86,6 +86,51 @@ namespace UnitTests
             // All the typed array constructors are different but share the same prototype functions.
             Assert.AreEqual(false, Evaluate("Int8Array.prototype === Float64Array.prototype"));
             Assert.AreEqual(true, Evaluate("Int8Array.prototype.map === Float64Array.prototype.map"));
+
+            // BYTES_PER_ELEMENT is on both the constructor and its prototype.
+            Assert.AreEqual(2, Evaluate("Int16Array.BYTES_PER_ELEMENT"));
+            Assert.AreEqual(8, Evaluate("Float64Array.prototype.BYTES_PER_ELEMENT"));
+            Assert.AreEqual(Jurassic.Library.PropertyAttributes.Sealed, EvaluateAccessibility("Int16Array.prototype", "BYTES_PER_ELEMENT"));
+            Assert.AreEqual(true, Evaluate("Uint8Array.prototype.constructor === Uint8Array"));
+        }
+
+        [TestMethod]
+        public void AbstractTypedArray()
+        {
+            // %TypedArray% is not a global.
+            Assert.AreEqual("undefined", Evaluate("typeof TypedArray"));
+
+            // The constructors and their prototypes inherit from %TypedArray% and %TypedArray%.prototype.
+            Execute("var TypedArray = Object.getPrototypeOf(Int8Array);");
+            Assert.AreEqual("TypedArray", Evaluate("TypedArray.name"));
+            Assert.AreEqual(0, Evaluate("TypedArray.length"));
+            Assert.AreEqual(true, Evaluate("Object.getPrototypeOf(TypedArray) === Function.prototype"));
+            Assert.AreEqual(true, Evaluate("Object.getPrototypeOf(Float64Array) === TypedArray"));
+            Assert.AreEqual(true, Evaluate("Object.getPrototypeOf(Float64Array.prototype) === TypedArray.prototype"));
+            Assert.AreEqual(true, Evaluate("TypedArray.prototype.constructor === TypedArray"));
+            Assert.AreEqual(true, Evaluate("new Int8Array(1) instanceof TypedArray"));
+
+            // It cannot be called or constructed.
+            Assert.AreEqual("TypeError", EvaluateExceptionType("TypedArray()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("new TypedArray()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("TypedArray.of(1)"));
+
+            // from, of and @@species are inherited.
+            Assert.AreEqual(false, Evaluate("Int8Array.hasOwnProperty('from')"));
+            Assert.AreEqual(true, Evaluate("Int8Array.from === TypedArray.from"));
+            Assert.AreEqual(true, Evaluate("Int8Array.of === TypedArray.of"));
+            Assert.AreEqual(5, Evaluate("Object.getOwnPropertyDescriptor(TypedArray, Symbol.species).get.call(5)"));
+
+            // The shared prototype holds the methods and accessors.
+            Assert.AreEqual(false, Evaluate("Int8Array.prototype.hasOwnProperty('map')"));
+            Assert.AreEqual(true, Evaluate("TypedArray.prototype.hasOwnProperty('map')"));
+            Assert.AreEqual(4, Evaluate("Object.getOwnPropertyDescriptor(TypedArray.prototype, 'byteLength').get.call(new Int16Array(2))"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("TypedArray.prototype.byteLength"));
+
+            // @@toStringTag returns undefined for anything other than a typed array.
+            Assert.AreEqual("[object Uint8Array]", Evaluate("Object.prototype.toString.call(new Uint8Array(1))"));
+            Assert.AreEqual("[object Object]", Evaluate("Object.prototype.toString.call(Uint8Array.prototype)"));
+            Assert.AreEqual(Undefined.Value, Evaluate("Object.getOwnPropertyDescriptor(TypedArray.prototype, Symbol.toStringTag).get.call({})"));
         }
 
         [TestMethod]
