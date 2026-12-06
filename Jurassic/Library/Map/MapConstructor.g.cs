@@ -12,9 +12,10 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(4)
+			return new List<PropertyNameAndValue>(5)
 			{
 				new PropertyNameAndValue(Symbol.Species, new PropertyDescriptor(new ClrStubFunction(engine, "get [Symbol.species]", 0, __GETTER__Species), null, PropertyAttributes.Configurable)),
+				new PropertyNameAndValue("groupBy", new ClrStubFunction(engine, "groupBy", 2, __STUB__GroupBy), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -43,6 +44,19 @@ namespace Jurassic.Library
 			if (!(thisObj is MapConstructor))
 				throw new JavaScriptException(ErrorType.TypeError, "The method 'get [Symbol.species]' is not generic.");
 			return ((MapConstructor)thisObj).Species;
+		}
+
+		private static object __STUB__GroupBy(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					return GroupBy(engine, Undefined.Value, Undefined.Value);
+				case 1:
+					return GroupBy(engine, args[0], Undefined.Value);
+				default:
+					return GroupBy(engine, args[0], args[1]);
+			}
 		}
 	}
 

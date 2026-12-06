@@ -18,7 +18,8 @@
         internal ErrorInstance(ObjectInstance prototype, string message)
             : base(prototype)
         {
-            FastSetProperty("message", message, PropertyAttributes.NonEnumerable);
+            if (message != null)
+                FastSetProperty("message", message, PropertyAttributes.NonEnumerable);
         }
 
         /// <summary>

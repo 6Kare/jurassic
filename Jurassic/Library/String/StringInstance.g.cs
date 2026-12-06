@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(50)
+			return new List<PropertyNameAndValue>(57)
 			{
 				new PropertyNameAndValue("charAt", new ClrStubFunction(engine, "charAt", 1, __STUB__CharAt), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("charCodeAt", new ClrStubFunction(engine, "charCodeAt", 1, __STUB__CharCodeAt), PropertyAttributes.NonEnumerable),
@@ -60,6 +60,13 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("strike", new ClrStubFunction(engine, "strike", 0, __STUB__Strike), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("sub", new ClrStubFunction(engine, "sub", 0, __STUB__Sub), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("sup", new ClrStubFunction(engine, "sup", 0, __STUB__Sup), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("at", new ClrStubFunction(engine, "at", 1, __STUB__At), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("padStart", new ClrStubFunction(engine, "padStart", 1, __STUB__PadStart), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("padEnd", new ClrStubFunction(engine, "padEnd", 1, __STUB__PadEnd), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("replaceAll", new ClrStubFunction(engine, "replaceAll", 2, __STUB__ReplaceAll), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("isWellFormed", new ClrStubFunction(engine, "isWellFormed", 0, __STUB__IsWellFormed), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("toWellFormed", new ClrStubFunction(engine, "toWellFormed", 0, __STUB__ToWellFormed), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("matchAll", new ClrStubFunction(engine, "matchAll", 1, __STUB__MatchAll), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -542,6 +549,87 @@ namespace Jurassic.Library
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			return Sup(TypeConverter.ToString(thisObj));
+		}
+
+		private static object __STUB__At(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return At(TypeConverter.ToString(thisObj), Undefined.Value);
+				default:
+					return At(TypeConverter.ToString(thisObj), args[0]);
+			}
+		}
+
+		private static object __STUB__PadStart(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return PadStart(TypeConverter.ToString(thisObj), Undefined.Value, null);
+				case 1:
+					return PadStart(TypeConverter.ToString(thisObj), args[0], null);
+				default:
+					return PadStart(TypeConverter.ToString(thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+			}
+		}
+
+		private static object __STUB__PadEnd(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return PadEnd(TypeConverter.ToString(thisObj), Undefined.Value, null);
+				case 1:
+					return PadEnd(TypeConverter.ToString(thisObj), args[0], null);
+				default:
+					return PadEnd(TypeConverter.ToString(thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+			}
+		}
+
+		private static object __STUB__ReplaceAll(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					return ReplaceAll(engine, thisObj, Undefined.Value, Undefined.Value);
+				case 1:
+					return ReplaceAll(engine, thisObj, args[0], Undefined.Value);
+				default:
+					return ReplaceAll(engine, thisObj, args[0], args[1]);
+			}
+		}
+
+		private static object __STUB__IsWellFormed(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			return IsWellFormed(TypeConverter.ToString(thisObj));
+		}
+
+		private static object __STUB__ToWellFormed(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			return ToWellFormed(TypeConverter.ToString(thisObj));
+		}
+
+		private static object __STUB__MatchAll(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					return MatchAll(engine, thisObj, Undefined.Value);
+				default:
+					return MatchAll(engine, thisObj, args[0]);
+			}
 		}
 	}
 

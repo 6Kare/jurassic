@@ -846,28 +846,7 @@ namespace Jurassic.Library
             if (comparisonFunction == null)
             {
                 // Default comparer.
-                comparer = (a, b) =>
-                {
-                    if (a is BigIntValue bigIntA && b is BigIntValue bigIntB)
-                        return bigIntA.CompareTo(bigIntB);
-                    double x = TypeConverter.ToNumber(a);
-                    double y = TypeConverter.ToNumber(b);
-                    if (x < y)
-                        return -1;
-                    if (x > y)
-                        return 1;
-                    if (double.IsNaN(x) && double.IsNaN(y))
-                        return 0;
-                    if (double.IsNaN(x))
-                        return 1;
-                    if (double.IsNaN(y))
-                        return -1;
-                    if (TypeUtilities.IsNegativeZero(x) && TypeUtilities.IsPositiveZero(y))
-                        return -1;
-                    if (TypeUtilities.IsPositiveZero(x) && TypeUtilities.IsNegativeZero(y))
-                        return 1;
-                    return 0;
-                };
+                comparer = DefaultComparison;
             }
             else
             {
@@ -882,6 +861,157 @@ namespace Jurassic.Library
             }
 
             return (TypedArrayInstance)new TypedArrayAdapter(this).Sort(comparer);
+        }
+
+        /// <summary>
+        /// Compares two elements of a typed array numerically (-0 before +0, NaN last).
+        /// </summary>
+        private static int DefaultComparison(object a, object b)
+        {
+            if (a is BigIntValue bigIntA && b is BigIntValue bigIntB)
+                return bigIntA.CompareTo(bigIntB);
+            double x = TypeConverter.ToNumber(a);
+            double y = TypeConverter.ToNumber(b);
+            if (x < y)
+                return -1;
+            if (x > y)
+                return 1;
+            if (double.IsNaN(x) && double.IsNaN(y))
+                return 0;
+            if (double.IsNaN(x))
+                return 1;
+            if (double.IsNaN(y))
+                return -1;
+            if (TypeUtilities.IsNegativeZero(x) && TypeUtilities.IsPositiveZero(y))
+                return -1;
+            if (TypeUtilities.IsPositiveZero(x) && TypeUtilities.IsNegativeZero(y))
+                return 1;
+            return 0;
+        }
+
+        /// <summary>
+        /// Returns the element at the given index.  A negative index counts back from the end of
+        /// the array.
+        /// </summary>
+        /// <param name="index"> The index of the element. </param>
+        /// <returns> The element, or <c>undefined</c> if the index is out of range. </returns>
+        [JSInternalFunction(Name = "at", Length = 1)]
+        public object At(object index)
+        {
+            double relativeIndex = ArrayInstance.ToIntegerOrInfinity(index);
+            double k = relativeIndex >= 0 ? relativeIndex : this.length + relativeIndex;
+            if (k < 0 || k >= this.length)
+                return Undefined.Value;
+            return this[(int)k];
+        }
+
+        /// <summary>
+        /// Returns the last element in the typed array that passes the test implemented by the
+        /// given function.
+        /// </summary>
+        /// <param name="callbackFunction"> A function that is called for each element, starting
+        /// with the last, with three arguments: the value of the element, the index of the
+        /// element, and the typed array. </param>
+        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
+        /// <returns> The last element that results in the callback returning <c>true</c>. </returns>
+        [JSInternalFunction(Name = "findLast", Length = 1)]
+        public object FindLast(object callbackFunction, object context = null)
+        {
+            int index = FindLastIndexCore(callbackFunction, context, "findLast", out object value);
+            return index >= 0 ? value : Undefined.Value;
+        }
+
+        /// <summary>
+        /// Returns the index of the last element in the typed array that passes the test
+        /// implemented by the given function.
+        /// </summary>
+        /// <param name="callbackFunction"> A function that is called for each element, starting
+        /// with the last, with three arguments: the value of the element, the index of the
+        /// element, and the typed array. </param>
+        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
+        /// <returns> The index of the last element that results in the callback returning
+        /// <c>true</c>, or <c>-1</c>. </returns>
+        [JSInternalFunction(Name = "findLastIndex", Length = 1)]
+        public int FindLastIndex(object callbackFunction, object context = null)
+        {
+            return FindLastIndexCore(callbackFunction, context, "findLastIndex", out _);
+        }
+
+        /// <summary>
+        /// Implements findLast and findLastIndex.
+        /// </summary>
+        private int FindLastIndexCore(object callbackFunction, object context, string methodName, out object value)
+        {
+            int length = this.length;
+            var callback = ArrayInstance.GetCallback(callbackFunction, methodName);
+            context = context ?? Undefined.Value;
+            for (int k = length - 1; k >= 0; k--)
+            {
+                value = this[k];
+                if (TypeConverter.ToBoolean(callback.CallFromNative(methodName, context, value, k, this)))
+                    return k;
+            }
+            value = Undefined.Value;
+            return -1;
+        }
+
+        /// <summary>
+        /// Returns a new typed array with the elements of this array in reverse order.
+        /// </summary>
+        /// <returns> A new typed array of the same type. </returns>
+        [JSInternalFunction(Name = "toReversed")]
+        public ObjectInstance ToReversed()
+        {
+            var values = new object[this.length];
+            for (int k = 0; k < values.Length; k++)
+                values[k] = this[values.Length - k - 1];
+            return new TypedArrayAdapter(this).ConstructArray(values);
+        }
+
+        /// <summary>
+        /// Returns a new typed array with the elements of this array in sorted order.
+        /// </summary>
+        /// <param name="comparisonFunction"> A function which determines the order of the
+        /// elements, or <c>undefined</c> to sort numerically. </param>
+        /// <returns> A new typed array of the same type. </returns>
+        [JSInternalFunction(Name = "toSorted", Length = 1)]
+        public ObjectInstance ToSorted(object comparisonFunction = null)
+        {
+            var comparer = ArrayInstance.GetComparisonFunction(comparisonFunction, "toSorted");
+            var items = new List<object>(this.length);
+            for (int k = 0; k < this.length; k++)
+                items.Add(this[k]);
+            Comparison<object> comparison = DefaultComparison;
+            if (comparer != null)
+                comparison = (a, b) =>
+                {
+                    double v = TypeConverter.ToNumber(comparer.CallFromNative("toSorted", Undefined.Value, a, b));
+                    return v < 0 ? -1 : (v > 0 ? 1 : 0);
+                };
+            return new TypedArrayAdapter(this).ConstructArray(ArrayInstance.MergeSort(items, comparison).ToArray());
+        }
+
+        /// <summary>
+        /// Returns a new typed array with the element at the given index replaced with the given
+        /// value.
+        /// </summary>
+        /// <param name="index"> The index of the element to replace.  A negative index counts
+        /// back from the end of the array. </param>
+        /// <param name="value"> The new value. </param>
+        /// <returns> A new typed array of the same type. </returns>
+        [JSInternalFunction(Name = "with")]
+        public ObjectInstance With(object index, object value)
+        {
+            int length = this.length;
+            double relativeIndex = ArrayInstance.ToIntegerOrInfinity(index);
+            double actualIndex = relativeIndex >= 0 ? relativeIndex : length + relativeIndex;
+            object numericValue = IsBigIntType(this.type) ? (object)TypeConverter.ToBigInt(value) : TypeConverter.ToNumber(value);
+            if (actualIndex < 0 || actualIndex >= this.length)
+                throw new JavaScriptException(ErrorType.RangeError, "Invalid typed array index.");
+            var values = new object[length];
+            for (int k = 0; k < length; k++)
+                values[k] = k == actualIndex ? numericValue : this[k];
+            return new TypedArrayAdapter(this).ConstructArray(values);
         }
 
         /// <summary>

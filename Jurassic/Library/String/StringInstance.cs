@@ -442,10 +442,10 @@ namespace Jurassic.Library
                 return thisObject;
             int end = start + substr.Length;
 
-            // Replace only the first match.
+            // Replace only the first match ($ patterns in the replacement text are expanded).
             var result = new StringBuilder(thisObject.Length + (replaceText.Length - substr.Length));
             result.Append(thisObject, 0, start);
-            result.Append(replaceText);
+            AppendSubstitution(result, substr, thisObject, start, replaceText);
             result.Append(thisObject, end, thisObject.Length - end);
             return result.ToString();
         }
@@ -467,7 +467,7 @@ namespace Jurassic.Library
             int end = start + substr.Length;
 
             // Get the replacement text from the provided function.
-            var replaceText = TypeConverter.ToString(replaceFunction.CallFromNative("replace", null, substr, start, thisObject));
+            var replaceText = TypeConverter.ToString(replaceFunction.CallFromNative("replace", Undefined.Value, substr, start, thisObject));
 
             // Replace only the first match.
             var result = new StringBuilder(thisObject.Length + (replaceText.Length - substr.Length));
@@ -1008,6 +1008,303 @@ namespace Jurassic.Library
 
         //     HELPER METHODS
         //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Returns the character (UTF-16 code unit) at the given index.  A negative index counts
+        /// back from the end of the string.
+        /// </summary>
+        /// <param name="thisObject"> The string that is being operated on. </param>
+        /// <param name="index"> The index of the character. </param>
+        /// <returns> A string containing the character, or <c>undefined</c> if the index is out
+        /// of range. </returns>
+        [JSInternalFunction(Name = "at", Flags = JSFunctionFlags.HasThisObject)]
+        public static object At(string thisObject, object index)
+        {
+            double relativeIndex = ArrayInstance.ToIntegerOrInfinity(index);
+            double k = relativeIndex >= 0 ? relativeIndex : thisObject.Length + relativeIndex;
+            if (k < 0 || k >= thisObject.Length)
+                return Undefined.Value;
+            return thisObject[(int)k].ToString();
+        }
+
+        /// <summary>
+        /// Pads the start of the string with another string until it reaches the given length.
+        /// </summary>
+        /// <param name="thisObject"> The string that is being operated on. </param>
+        /// <param name="maxLength"> The length of the resulting string. </param>
+        /// <param name="fillString"> The string to pad with.  Defaults to a space. </param>
+        /// <returns> The padded string. </returns>
+        [JSInternalFunction(Name = "padStart", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static string PadStart(string thisObject, object maxLength, object fillString = null)
+        {
+            return Pad(thisObject, maxLength, fillString, atStart: true);
+        }
+
+        /// <summary>
+        /// Pads the end of the string with another string until it reaches the given length.
+        /// </summary>
+        /// <param name="thisObject"> The string that is being operated on. </param>
+        /// <param name="maxLength"> The length of the resulting string. </param>
+        /// <param name="fillString"> The string to pad with.  Defaults to a space. </param>
+        /// <returns> The padded string. </returns>
+        [JSInternalFunction(Name = "padEnd", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static string PadEnd(string thisObject, object maxLength, object fillString = null)
+        {
+            return Pad(thisObject, maxLength, fillString, atStart: false);
+        }
+
+        /// <summary>
+        /// Implements the StringPad abstract operation.
+        /// </summary>
+        private static string Pad(string thisObject, object maxLength, object fillString, bool atStart)
+        {
+            double intMaxLength = ArrayInstance.ToLength(maxLength);
+            if (intMaxLength <= thisObject.Length)
+                return thisObject;
+            string filler = fillString == null || fillString == Undefined.Value ? " " : TypeConverter.ToString(fillString);
+            if (filler.Length == 0)
+                return thisObject;
+            if (intMaxLength > MaxStringLength)
+                throw new JavaScriptException(ErrorType.RangeError, "Invalid string length.");
+            int fillLength = (int)intMaxLength - thisObject.Length;
+            var result = new StringBuilder((int)intMaxLength);
+            if (!atStart)
+                result.Append(thisObject);
+            while (fillLength > 0)
+            {
+                int count = Math.Min(fillLength, filler.Length);
+                result.Append(filler, 0, count);
+                fillLength -= count;
+            }
+            if (atStart)
+                result.Append(thisObject);
+            return result.ToString();
+        }
+
+        /// <summary>
+        /// The maximum length of a string.
+        /// </summary>
+        private const int MaxStringLength = 0x3FFFFFDF;
+
+        /// <summary>
+        /// Returns a copy of this string with all matches of a string or global regular
+        /// expression replaced.
+        /// </summary>
+        /// <param name="engine"> The current script environment. </param>
+        /// <param name="thisObject"> The string that is being operated on. </param>
+        /// <param name="searchValue"> The text or global regular expression to search for. </param>
+        /// <param name="replaceValue"> The replacement text (which may contain $ patterns) or a
+        /// function that returns the replacement text. </param>
+        /// <returns> A copy of this string with text replaced. </returns>
+        [JSInternalFunction(Name = "replaceAll", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object ReplaceAll(ScriptEngine engine, object thisObject, object searchValue, object replaceValue)
+        {
+            if (thisObject == Null.Value || thisObject == Undefined.Value)
+                throw new JavaScriptException(ErrorType.TypeError, "String.prototype.replaceAll called on null or undefined.");
+            if (searchValue != Null.Value && searchValue != Undefined.Value)
+            {
+                if (IsRegExp(searchValue))
+                {
+                    var flags = ((ObjectInstance)searchValue)["flags"];
+                    if (flags == Null.Value || flags == Undefined.Value)
+                        throw new JavaScriptException(ErrorType.TypeError, "The flags of the regular expression are null or undefined.");
+                    if (TypeConverter.ToString(flags).IndexOf('g') < 0)
+                        throw new JavaScriptException(ErrorType.TypeError, "replaceAll must be called with a global regular expression.");
+                }
+                var replacer = TypeConverter.ToObject(engine, searchValue)[Symbol.Replace];
+                if (replacer != Undefined.Value && replacer != Null.Value)
+                {
+                    if (replacer is FunctionInstance replaceFunction)
+                        return replaceFunction.CallLateBound(searchValue, thisObject, replaceValue);
+                    throw new JavaScriptException(ErrorType.TypeError, "Symbol.replace value is not a function.");
+                }
+            }
+
+            string input = TypeConverter.ToString(thisObject);
+            string searchString = TypeConverter.ToString(searchValue);
+            var replaceFunctionValue = replaceValue as FunctionInstance;
+            string replaceText = replaceFunctionValue == null ? TypeConverter.ToString(replaceValue) : null;
+
+            // Find all the matches first.
+            var positions = new List<int>();
+            int advanceBy = Math.Max(1, searchString.Length);
+            int position = StringIndexOf(input, searchString, 0);
+            while (position >= 0)
+            {
+                positions.Add(position);
+                position = StringIndexOf(input, searchString, position + advanceBy);
+            }
+
+            int endOfLastMatch = 0;
+            var result = new StringBuilder();
+            foreach (int p in positions)
+            {
+                result.Append(input, endOfLastMatch, p - endOfLastMatch);
+                if (replaceFunctionValue != null)
+                    result.Append(TypeConverter.ToString(replaceFunctionValue.CallFromNative("replaceAll", Undefined.Value, searchString, p, input)));
+                else
+                    AppendSubstitution(result, searchString, input, p, replaceText);
+                endOfLastMatch = p + searchString.Length;
+            }
+            if (endOfLastMatch < input.Length)
+                result.Append(input, endOfLastMatch, input.Length - endOfLastMatch);
+            return result.ToString();
+        }
+
+        /// <summary>
+        /// Implements the StringIndexOf abstract operation.
+        /// </summary>
+        private static int StringIndexOf(string input, string searchValue, int fromIndex)
+        {
+            if (fromIndex > input.Length)
+                return -1;
+            return input.IndexOf(searchValue, fromIndex, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Implements the GetSubstitution abstract operation for a string pattern (no captures):
+        /// appends the replacement text with $$, $&amp;, $` and $' expanded.
+        /// </summary>
+        /// <param name="result"> The string builder to append to. </param>
+        /// <param name="matched"> The matched text. </param>
+        /// <param name="input"> The string that was searched. </param>
+        /// <param name="position"> The position of the match. </param>
+        /// <param name="replaceText"> The replacement template. </param>
+        private static void AppendSubstitution(StringBuilder result, string matched, string input, int position, string replaceText)
+        {
+            int dollar = replaceText.IndexOf('$');
+            if (dollar < 0)
+            {
+                result.Append(replaceText);
+                return;
+            }
+            result.Append(replaceText, 0, dollar);
+            for (int i = dollar; i < replaceText.Length; i++)
+            {
+                char c = replaceText[i];
+                if (c == '$' && i + 1 < replaceText.Length)
+                {
+                    char next = replaceText[i + 1];
+                    if (next == '$')
+                    {
+                        result.Append('$');
+                        i++;
+                        continue;
+                    }
+                    if (next == '&')
+                    {
+                        result.Append(matched);
+                        i++;
+                        continue;
+                    }
+                    if (next == '`')
+                    {
+                        result.Append(input, 0, position);
+                        i++;
+                        continue;
+                    }
+                    if (next == '\'')
+                    {
+                        int tailPosition = Math.Min(position + matched.Length, input.Length);
+                        result.Append(input, tailPosition, input.Length - tailPosition);
+                        i++;
+                        continue;
+                    }
+                }
+                result.Append(c);
+            }
+        }
+
+        /// <summary>
+        /// Determines whether the string contains no lone surrogates.
+        /// </summary>
+        /// <param name="thisObject"> The string that is being operated on. </param>
+        /// <returns> <c>true</c> if the string is well-formed UTF-16. </returns>
+        [JSInternalFunction(Name = "isWellFormed", Flags = JSFunctionFlags.HasThisObject)]
+        public static bool IsWellFormed(string thisObject)
+        {
+            return FindLoneSurrogate(thisObject, 0) < 0;
+        }
+
+        /// <summary>
+        /// Returns a copy of the string with each lone surrogate replaced with U+FFFD.
+        /// </summary>
+        /// <param name="thisObject"> The string that is being operated on. </param>
+        /// <returns> A well-formed string. </returns>
+        [JSInternalFunction(Name = "toWellFormed", Flags = JSFunctionFlags.HasThisObject)]
+        public static string ToWellFormed(string thisObject)
+        {
+            int index = FindLoneSurrogate(thisObject, 0);
+            if (index < 0)
+                return thisObject;
+            var chars = thisObject.ToCharArray();
+            while (index >= 0)
+            {
+                chars[index] = '�';
+                index = FindLoneSurrogate(thisObject, index + 1);
+            }
+            return new string(chars);
+        }
+
+        /// <summary>
+        /// Finds the next lone surrogate in a string.
+        /// </summary>
+        /// <returns> The index of the lone surrogate, or <c>-1</c>. </returns>
+        private static int FindLoneSurrogate(string value, int startIndex)
+        {
+            for (int i = startIndex; i < value.Length; i++)
+            {
+                char c = value[i];
+                if (char.IsHighSurrogate(c))
+                {
+                    if (i + 1 < value.Length && char.IsLowSurrogate(value[i + 1]))
+                        i++;
+                    else
+                        return i;
+                }
+                else if (char.IsLowSurrogate(c))
+                    return i;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// Returns an iterator of all the matches of a global regular expression.
+        /// </summary>
+        /// <param name="engine"> The current script environment. </param>
+        /// <param name="thisObject"> The string that is being operated on. </param>
+        /// <param name="regexp"> A global regular expression, or a value that is converted to one. </param>
+        /// <returns> An iterator of match arrays. </returns>
+        [JSInternalFunction(Name = "matchAll", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object MatchAll(ScriptEngine engine, object thisObject, object regexp)
+        {
+            if (thisObject == Null.Value || thisObject == Undefined.Value)
+                throw new JavaScriptException(ErrorType.TypeError, "String.prototype.matchAll called on null or undefined.");
+            if (regexp != Null.Value && regexp != Undefined.Value)
+            {
+                if (IsRegExp(regexp))
+                {
+                    var flags = ((ObjectInstance)regexp)["flags"];
+                    if (flags == Null.Value || flags == Undefined.Value)
+                        throw new JavaScriptException(ErrorType.TypeError, "The flags of the regular expression are null or undefined.");
+                    if (TypeConverter.ToString(flags).IndexOf('g') < 0)
+                        throw new JavaScriptException(ErrorType.TypeError, "matchAll must be called with a global regular expression.");
+                }
+                var matcher = TypeConverter.ToObject(engine, regexp)[Symbol.MatchAll];
+                if (matcher != Undefined.Value && matcher != Null.Value)
+                {
+                    if (matcher is FunctionInstance matcherFunction)
+                        return matcherFunction.CallLateBound(regexp, thisObject);
+                    throw new JavaScriptException(ErrorType.TypeError, "Symbol.matchAll value is not a function.");
+                }
+            }
+            string input = TypeConverter.ToString(thisObject);
+            var rx = engine.RegExp.Construct(regexp == Undefined.Value ? "" : TypeConverter.ToString(regexp), "g");
+            var method = rx[Symbol.MatchAll] as FunctionInstance;
+            if (method == null)
+                throw new JavaScriptException(ErrorType.TypeError, "Symbol.matchAll value is not a function.");
+            return method.CallLateBound(rx, input);
+        }
 
         /// <summary>
         /// Determines if the given object can be considered a RegExp-like object.

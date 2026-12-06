@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(38)
+			return new List<PropertyNameAndValue>(45)
 			{
 				new PropertyNameAndValue("concat", new ClrStubFunction(engine, "concat", 1, __STUB__Concat), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("pop", new ClrStubFunction(engine, "pop", 0, __STUB__Pop), PropertyAttributes.NonEnumerable),
@@ -45,6 +45,13 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("keys", new ClrStubFunction(engine, "keys", 0, __STUB__Keys), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("values", new ClrStubFunction(engine, "values", 0, __STUB__Values), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("includes", new ClrStubFunction(engine, "includes", 1, __STUB__Includes), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("at", new ClrStubFunction(engine, "at", 1, __STUB__At), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("findLast", new ClrStubFunction(engine, "findLast", 1, __STUB__FindLast), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("findLastIndex", new ClrStubFunction(engine, "findLastIndex", 1, __STUB__FindLastIndex), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("toReversed", new ClrStubFunction(engine, "toReversed", 0, __STUB__ToReversed), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("toSorted", new ClrStubFunction(engine, "toSorted", 1, __STUB__ToSorted), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("toSpliced", new ClrStubFunction(engine, "toSpliced", 2, __STUB__ToSpliced), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("with", new ClrStubFunction(engine, "with", 2, __STUB__With), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -443,6 +450,97 @@ namespace Jurassic.Library
 					return Includes(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
 					return Includes(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+			}
+		}
+
+		private static object __STUB__At(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return At(TypeConverter.ToObject(engine, thisObj), Undefined.Value);
+				default:
+					return At(TypeConverter.ToObject(engine, thisObj), args[0]);
+			}
+		}
+
+		private static object __STUB__FindLast(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return FindLast(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
+				case 1:
+					return FindLast(TypeConverter.ToObject(engine, thisObj), args[0], null);
+				default:
+					return FindLast(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+			}
+		}
+
+		private static object __STUB__FindLastIndex(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return FindLastIndex(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
+				case 1:
+					return FindLastIndex(TypeConverter.ToObject(engine, thisObj), args[0], null);
+				default:
+					return FindLastIndex(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+			}
+		}
+
+		private static object __STUB__ToReversed(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			return ToReversed(TypeConverter.ToObject(engine, thisObj));
+		}
+
+		private static object __STUB__ToSorted(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return ToSorted(TypeConverter.ToObject(engine, thisObj), null);
+				default:
+					return ToSorted(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0]);
+			}
+		}
+
+		private static object __STUB__ToSpliced(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return ToSpliced(TypeConverter.ToObject(engine, thisObj), new object[0]);
+				default:
+					return ToSpliced(TypeConverter.ToObject(engine, thisObj), args);
+			}
+		}
+
+		private static object __STUB__With(ScriptEngine engine, object thisObj, object[] args)
+		{
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			switch (args.Length)
+			{
+				case 0:
+					return With(TypeConverter.ToObject(engine, thisObj), Undefined.Value, Undefined.Value);
+				case 1:
+					return With(TypeConverter.ToObject(engine, thisObj), args[0], Undefined.Value);
+				default:
+					return With(TypeConverter.ToObject(engine, thisObj), args[0], args[1]);
 			}
 		}
 	}

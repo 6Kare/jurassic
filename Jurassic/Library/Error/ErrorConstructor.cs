@@ -24,6 +24,9 @@ namespace Jurassic.Library
             // Initialize the constructor properties.
             var properties = new List<PropertyNameAndValue>(3);
             InitializeConstructorProperties(properties, type.ToString(), 1, ErrorInstance.CreatePrototype(Engine, this, type));
+            if (type == ErrorType.Error)
+                properties.Add(new PropertyNameAndValue("isError", new ClrStubFunction(Engine, "isError", 1,
+                    (engine, thisObj, args) => args.Length > 0 && args[0] is ErrorInstance), PropertyAttributes.NonEnumerable));
             InitializeProperties(properties);
         }
 
@@ -37,20 +40,38 @@ namespace Jurassic.Library
         /// Creates a new derived error instance with the given message.
         /// </summary>
         /// <param name="message"> A description of the error. </param>
+        /// <param name="options"> An object with an optional <c>cause</c> property. </param>
         [JSCallFunction]
-        public ErrorInstance Call(string message = "")
+        public ErrorInstance Call(string message = "", object options = null)
         {
-            return new ErrorInstance(this.InstancePrototype, message);
+            return Construct(message, options);
         }
 
         /// <summary>
         /// Creates a new derived error instance with the given message.
         /// </summary>
         /// <param name="message"> A description of the error. </param>
+        /// <param name="options"> An object with an optional <c>cause</c> property. </param>
         [JSConstructorFunction]
-        public ErrorInstance Construct(string message = "")
+        public ErrorInstance Construct(string message = "", object options = null)
         {
-            return new ErrorInstance(this.InstancePrototype, message);
+            var result = new ErrorInstance(this.InstancePrototype, message);
+            InstallErrorCause(result, options);
+            return result;
+        }
+
+        /// <summary>
+        /// Implements the InstallErrorCause abstract operation.
+        /// </summary>
+        /// <param name="error"> The new error object. </param>
+        /// <param name="options"> The options argument of the constructor. </param>
+        internal static void InstallErrorCause(ObjectInstance error, object options)
+        {
+            if (options is ObjectInstance optionsObject && optionsObject.HasProperty("cause"))
+            {
+                var cause = optionsObject["cause"];
+                error.DefineProperty("cause", new PropertyDescriptor(cause, PropertyAttributes.NonEnumerable), throwOnError: true);
+            }
         }
 
     }

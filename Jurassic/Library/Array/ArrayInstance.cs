@@ -120,16 +120,22 @@ namespace Jurassic.Library
             properties.Add(new PropertyNameAndValue(Symbol.Iterator, valuesProperty.Value, PropertyAttributes.NonEnumerable));
 
             // Create the @@unscopables data property.
-            var unscopables = engine.Object.Construct();
+            var unscopables = CreateRootObject(engine);
+            unscopables["at"] = true;
             unscopables["copyWithin"] = true;
             unscopables["entries"] = true;
             unscopables["fill"] = true;
             unscopables["find"] = true;
             unscopables["findIndex"] = true;
+            unscopables["findLast"] = true;
+            unscopables["findLastIndex"] = true;
             unscopables["flat"] = true;
             unscopables["flatMap"] = true;
             unscopables["includes"] = true;
             unscopables["keys"] = true;
+            unscopables["toReversed"] = true;
+            unscopables["toSorted"] = true;
+            unscopables["toSpliced"] = true;
             unscopables["values"] = true;
             properties.Add(new PropertyNameAndValue(Symbol.Unscopables, unscopables, PropertyAttributes.Configurable));
 
@@ -1487,13 +1493,7 @@ namespace Jurassic.Library
         public static ObjectInstance Sort(ObjectInstance thisObj, object comparisonFunction = null)
         {
             // The comparison function is checked before the length is read.
-            FunctionInstance comparer = null;
-            if (comparisonFunction != null && comparisonFunction != Undefined.Value)
-            {
-                comparer = comparisonFunction as FunctionInstance;
-                if (comparer == null)
-                    throw new JavaScriptException(ErrorType.TypeError, "The comparison function passed to Array.prototype.sort must be a function.");
-            }
+            var comparer = GetComparisonFunction(comparisonFunction, "sort");
             double length = GetLengthOfArrayLike(thisObj);
 
             // Read the elements, skipping holes.  Undefined values are sorted to the end.
@@ -1511,16 +1511,7 @@ namespace Jurassic.Library
             }
 
             // Sort the defined values (the sort is stable).
-            Comparison<object> comparison;
-            if (comparer == null)
-                comparison = (a, b) => string.CompareOrdinal(TypeConverter.ToString(a), TypeConverter.ToString(b));
-            else
-                comparison = (a, b) =>
-                {
-                    double v = TypeConverter.ToNumber(comparer.CallFromNative("sort", Undefined.Value, a, b));
-                    return v < 0 ? -1 : (v > 0 ? 1 : 0);
-                };
-            var sorted = MergeSort(items, comparison);
+            var sorted = MergeSort(items, GetSortComparison(comparer));
 
             // Write the sorted values back, followed by the undefined values, then delete the
             // indices that were holes.
@@ -1540,12 +1531,43 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Checks the comparison function of sort and toSorted.
+        /// </summary>
+        /// <param name="comparisonFunction"> The comparison function argument. </param>
+        /// <param name="methodName"> The name of the method, for the error message. </param>
+        /// <returns> The comparison function, or <c>null</c> if it is undefined. </returns>
+        internal static FunctionInstance GetComparisonFunction(object comparisonFunction, string methodName)
+        {
+            if (comparisonFunction == null || comparisonFunction == Undefined.Value)
+                return null;
+            if (comparisonFunction is FunctionInstance function)
+                return function;
+            throw new JavaScriptException(ErrorType.TypeError, $"The comparison function passed to Array.prototype.{methodName} must be a function.");
+        }
+
+        /// <summary>
+        /// Gets the SortCompare comparison for values that are not undefined.
+        /// </summary>
+        /// <param name="comparer"> The comparison function, or <c>null</c> to compare string values. </param>
+        /// <returns> The comparison. </returns>
+        private static Comparison<object> GetSortComparison(FunctionInstance comparer)
+        {
+            if (comparer == null)
+                return (a, b) => string.CompareOrdinal(TypeConverter.ToString(a), TypeConverter.ToString(b));
+            return (a, b) =>
+            {
+                double v = TypeConverter.ToNumber(comparer.CallFromNative("sort", Undefined.Value, a, b));
+                return v < 0 ? -1 : (v > 0 ? 1 : 0);
+            };
+        }
+
+        /// <summary>
         /// Sorts a list using a stable merge sort.
         /// </summary>
         /// <param name="items"> The items to sort. </param>
         /// <param name="comparison"> The comparison function. </param>
         /// <returns> The sorted items (which may be the same list). </returns>
-        private static List<object> MergeSort(List<object> items, Comparison<object> comparison)
+        internal static List<object> MergeSort(List<object> items, Comparison<object> comparison)
         {
             int count = items.Count;
             if (count <= 1)
@@ -2061,6 +2083,183 @@ namespace Jurassic.Library
             return false;
         }
 
+        /// <summary>
+        /// Returns the element at the given index.  A negative index counts back from the end of
+        /// the array.
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="index"> The index of the element. </param>
+        /// <returns> The element, or <c>undefined</c> if the index is out of range. </returns>
+        [JSInternalFunction(Name = "at", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static object At(ObjectInstance thisObj, object index)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            double relativeIndex = ToIntegerOrInfinity(index);
+            double k = relativeIndex >= 0 ? relativeIndex : length + relativeIndex;
+            if (k < 0 || k >= length)
+                return Undefined.Value;
+            return GetElement(thisObj, k);
+        }
+
+        /// <summary>
+        /// Returns the last element in the array that passes the test implemented by the given
+        /// function.
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="callbackFunction"> A user-defined function that is called for each element
+        /// in the array, starting with the last element.  This function is called with three
+        /// arguments: the value of the element, the index of the element, and the array that is
+        /// being operated on. </param>
+        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
+        /// <returns> The last element that results in the callback returning <c>true</c>. </returns>
+        [JSInternalFunction(Name = "findLast", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static object FindLast(ObjectInstance thisObj, object callbackFunction, object context = null)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "findLast");
+            context = context ?? Undefined.Value;
+            for (double k = length - 1; k >= 0; k--)
+            {
+                object element = GetElement(thisObj, k);
+                if (TypeConverter.ToBoolean(callback.CallFromNative("findLast", context, element, IndexToValue(k), thisObj)))
+                    return element;
+            }
+            return Undefined.Value;
+        }
+
+        /// <summary>
+        /// Returns the index of the last element in the array that passes the test implemented by
+        /// the given function.
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="callbackFunction"> A user-defined function that is called for each element
+        /// in the array, starting with the last element.  This function is called with three
+        /// arguments: the value of the element, the index of the element, and the array that is
+        /// being operated on. </param>
+        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
+        /// <returns> The index of the last element that results in the callback returning
+        /// <c>true</c>, or <c>-1</c>. </returns>
+        [JSInternalFunction(Name = "findLastIndex", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static double FindLastIndex(ObjectInstance thisObj, object callbackFunction, object context = null)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "findLastIndex");
+            context = context ?? Undefined.Value;
+            for (double k = length - 1; k >= 0; k--)
+            {
+                object element = GetElement(thisObj, k);
+                if (TypeConverter.ToBoolean(callback.CallFromNative("findLastIndex", context, element, IndexToValue(k), thisObj)))
+                    return k;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// Returns a new array with the elements of this array in reverse order.
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <returns> A new array. </returns>
+        [JSInternalFunction(Name = "toReversed", Flags = JSFunctionFlags.HasThisObject)]
+        public static ArrayInstance ToReversed(ObjectInstance thisObj)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            var result = ArrayCreate(thisObj.Engine, length);
+            for (double k = 0; k < length; k++)
+                result.StoreElement((uint)k, GetElement(thisObj, length - k - 1));
+            return result;
+        }
+
+        /// <summary>
+        /// Returns a new array with the elements of this array in sorted order.
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="comparisonFunction"> A function which determines the order of the
+        /// elements, or <c>undefined</c> to sort by string value. </param>
+        /// <returns> A new array. </returns>
+        [JSInternalFunction(Name = "toSorted", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static ArrayInstance ToSorted(ObjectInstance thisObj, object comparisonFunction = null)
+        {
+            var comparer = GetComparisonFunction(comparisonFunction, "toSorted");
+            double length = GetLengthOfArrayLike(thisObj);
+            var result = ArrayCreate(thisObj.Engine, length);
+
+            // Holes are read as undefined.
+            var items = new List<object>();
+            int undefinedCount = 0;
+            for (double k = 0; k < length; k++)
+            {
+                object element = GetElement(thisObj, k);
+                if (element == Undefined.Value)
+                    undefinedCount++;
+                else
+                    items.Add(element);
+            }
+            uint index = 0;
+            foreach (var item in MergeSort(items, GetSortComparison(comparer)))
+                result.StoreElement(index++, item);
+            for (int i = 0; i < undefinedCount; i++)
+                result.StoreElement(index++, Undefined.Value);
+            return result;
+        }
+
+        /// <summary>
+        /// Returns a new array with some elements removed and/or replaced at a given index.
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="arguments"> The start index, the number of elements to remove and the
+        /// elements to insert. </param>
+        /// <returns> A new array. </returns>
+        [JSInternalFunction(Name = "toSpliced", Flags = JSFunctionFlags.HasThisObject, Length = 2)]
+        public static ArrayInstance ToSpliced(ObjectInstance thisObj, params object[] arguments)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            double relativeStart = ToIntegerOrInfinity(arguments.Length > 0 ? arguments[0] : Undefined.Value);
+            double actualStart = relativeStart < 0 ? Math.Max(length + relativeStart, 0) : Math.Min(relativeStart, length);
+            int insertCount = Math.Max(arguments.Length - 2, 0);
+            double skipCount;
+            if (arguments.Length == 0)
+                skipCount = 0;
+            else if (arguments.Length == 1)
+                skipCount = length - actualStart;
+            else
+                skipCount = Math.Min(Math.Max(ToIntegerOrInfinity(arguments[1]), 0), length - actualStart);
+            double newLength = length + insertCount - skipCount;
+            if (newLength > MaxArrayLikeLength)
+                throw new JavaScriptException(ErrorType.TypeError, "The new array would be too long.");
+            var result = ArrayCreate(thisObj.Engine, newLength);
+            uint i = 0;
+            double r = actualStart + skipCount;
+            for (; i < actualStart; i++)
+                result.StoreElement(i, GetElement(thisObj, i));
+            for (int j = 0; j < insertCount; j++)
+                result.StoreElement(i++, arguments[j + 2] ?? Undefined.Value);
+            for (; i < newLength; i++, r++)
+                result.StoreElement(i, GetElement(thisObj, r));
+            return result;
+        }
+
+        /// <summary>
+        /// Returns a new array with the element at the given index replaced with the given value.
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="index"> The index of the element to replace.  A negative index counts
+        /// back from the end of the array. </param>
+        /// <param name="value"> The new value. </param>
+        /// <returns> A new array. </returns>
+        [JSInternalFunction(Name = "with", Flags = JSFunctionFlags.HasThisObject)]
+        public static ArrayInstance With(ObjectInstance thisObj, object index, object value)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            double relativeIndex = ToIntegerOrInfinity(index);
+            double actualIndex = relativeIndex >= 0 ? relativeIndex : length + relativeIndex;
+            if (actualIndex >= length || actualIndex < 0)
+                throw new JavaScriptException(ErrorType.RangeError, "Invalid index.");
+            var result = ArrayCreate(thisObj.Engine, length);
+            for (double k = 0; k < length; k++)
+                result.StoreElement((uint)k, k == actualIndex ? value ?? Undefined.Value : GetElement(thisObj, k));
+            return result;
+        }
+
 
 
         //     PRIVATE IMPLEMENTATION METHODS
@@ -2126,7 +2325,7 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="index"> The array index. </param>
         /// <returns> The index as a boxed integer, if it fits, or a boxed double. </returns>
-        private static object IndexToValue(double index)
+        internal static object IndexToValue(double index)
         {
             if (index <= int.MaxValue)
                 return (int)index;
@@ -2149,7 +2348,7 @@ namespace Jurassic.Library
         /// <param name="callbackFunction"> The value to check. </param>
         /// <param name="methodName"> The name of the method, for the error message. </param>
         /// <returns> The callback function. </returns>
-        private static FunctionInstance GetCallback(object callbackFunction, string methodName)
+        internal static FunctionInstance GetCallback(object callbackFunction, string methodName)
         {
             if (callbackFunction is FunctionInstance function)
                 return function;

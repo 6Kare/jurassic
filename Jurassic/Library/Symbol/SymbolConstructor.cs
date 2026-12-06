@@ -29,7 +29,7 @@ namespace Jurassic.Library
             properties.Add(new PropertyNameAndValue("isConcatSpreadable", Symbol.IsConcatSpreadable, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("iterator", Symbol.Iterator, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("match", Symbol.Match, PropertyAttributes.Sealed));
-            //properties.Add(new PropertyNameAndValue("matchAll", Symbol.MatchAll, PropertyAttributes.Sealed));
+            properties.Add(new PropertyNameAndValue("matchAll", Symbol.MatchAll, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("replace", Symbol.Replace, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("search", Symbol.Search, PropertyAttributes.Sealed));
             properties.Add(new PropertyNameAndValue("species", Symbol.Species, PropertyAttributes.Sealed));

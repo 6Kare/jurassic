@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(29)
+			return new List<PropertyNameAndValue>(35)
 			{
 				new PropertyNameAndValue("buffer", new PropertyDescriptor(new ClrStubFunction(engine, "get buffer", 0, __GETTER__Buffer), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("byteOffset", new PropertyDescriptor(new ClrStubFunction(engine, "get byteOffset", 0, __GETTER__ByteOffset), null, PropertyAttributes.Configurable)),
@@ -40,6 +40,12 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("slice", new ClrStubFunction(engine, "slice", 2, __STUB__Slice), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("some", new ClrStubFunction(engine, "some", 1, __STUB__Some), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("sort", new ClrStubFunction(engine, "sort", 1, __STUB__Sort), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("at", new ClrStubFunction(engine, "at", 1, __STUB__At), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("findLast", new ClrStubFunction(engine, "findLast", 1, __STUB__FindLast), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("findLastIndex", new ClrStubFunction(engine, "findLastIndex", 1, __STUB__FindLastIndex), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("toReversed", new ClrStubFunction(engine, "toReversed", 0, __STUB__ToReversed), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("toSorted", new ClrStubFunction(engine, "toSorted", 1, __STUB__ToSorted), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("with", new ClrStubFunction(engine, "with", 2, __STUB__With), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toLocaleString", new ClrStubFunction(engine, "toLocaleString", 0, __STUB__ToLocaleString), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toString", new ClrStubFunction(engine, "toString", 0, __STUB__ToString), PropertyAttributes.NonEnumerable),
 			};
@@ -394,6 +400,90 @@ namespace Jurassic.Library
 					return ((TypedArrayInstance)thisObj).Sort(null);
 				default:
 					return ((TypedArrayInstance)thisObj).Sort(TypeUtilities.IsUndefined(args[0]) ? null : TypeConverter.ToObject<FunctionInstance>(engine, args[0]));
+			}
+		}
+
+		private static object __STUB__At(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is TypedArrayInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'at' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((TypedArrayInstance)thisObj).At(Undefined.Value);
+				default:
+					return ((TypedArrayInstance)thisObj).At(args[0]);
+			}
+		}
+
+		private static object __STUB__FindLast(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is TypedArrayInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'findLast' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((TypedArrayInstance)thisObj).FindLast(Undefined.Value, null);
+				case 1:
+					return ((TypedArrayInstance)thisObj).FindLast(args[0], null);
+				default:
+					return ((TypedArrayInstance)thisObj).FindLast(args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+			}
+		}
+
+		private static object __STUB__FindLastIndex(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is TypedArrayInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'findLastIndex' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((TypedArrayInstance)thisObj).FindLastIndex(Undefined.Value, null);
+				case 1:
+					return ((TypedArrayInstance)thisObj).FindLastIndex(args[0], null);
+				default:
+					return ((TypedArrayInstance)thisObj).FindLastIndex(args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+			}
+		}
+
+		private static object __STUB__ToReversed(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is TypedArrayInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'toReversed' is not generic.");
+			return ((TypedArrayInstance)thisObj).ToReversed();
+		}
+
+		private static object __STUB__ToSorted(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is TypedArrayInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'toSorted' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((TypedArrayInstance)thisObj).ToSorted(null);
+				default:
+					return ((TypedArrayInstance)thisObj).ToSorted(TypeUtilities.IsUndefined(args[0]) ? null : args[0]);
+			}
+		}
+
+		private static object __STUB__With(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is TypedArrayInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'with' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((TypedArrayInstance)thisObj).With(Undefined.Value, Undefined.Value);
+				case 1:
+					return ((TypedArrayInstance)thisObj).With(args[0], Undefined.Value);
+				default:
+					return ((TypedArrayInstance)thisObj).With(args[0], args[1]);
 			}
 		}
 

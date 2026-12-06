@@ -49,6 +49,7 @@ namespace Jurassic
         private ErrorConstructor uriErrorConstructor;
         private ErrorConstructor evalErrorConstructor;
         private ErrorConstructor referenceErrorConstructor;
+        private AggregateErrorConstructor aggregateErrorConstructor;
 
         // The built-in typed array objects.
         private ArrayBufferConstructor arrayBufferConstructor;
@@ -130,6 +131,7 @@ namespace Jurassic
             this.uriErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.URIError);
             this.evalErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.EvalError);
             this.referenceErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.ReferenceError);
+            this.aggregateErrorConstructor = new AggregateErrorConstructor(this.errorConstructor);
 
             // Create the typed array functions.
             this.arrayBufferConstructor = new ArrayBufferConstructor(baseFunction);
@@ -180,6 +182,7 @@ namespace Jurassic
             globalProperties.Add(new PropertyNameAndValue("URIError", this.uriErrorConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("EvalError", this.evalErrorConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("ReferenceError", this.referenceErrorConstructor, PropertyAttributes.NonEnumerable));
+            globalProperties.Add(new PropertyNameAndValue("AggregateError", this.aggregateErrorConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("ArrayBuffer", this.arrayBufferConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("DataView", this.dataViewConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("Int8Array", this.int8ArrayConstructor, PropertyAttributes.NonEnumerable));
@@ -716,6 +719,14 @@ namespace Jurassic
         public ErrorConstructor ReferenceError
         {
             get { return this.referenceErrorConstructor; }
+        }
+
+        /// <summary>
+        /// Gets the built-in AggregateError object.
+        /// </summary>
+        public AggregateErrorConstructor AggregateError
+        {
+            get { return this.aggregateErrorConstructor; }
         }
 
         /// <summary>

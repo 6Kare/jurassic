@@ -91,5 +91,23 @@ namespace Jurassic.Library
             return result;
         }
 
+        /// <summary>
+        /// Groups the values of an iterable into a Map, using the keys returned by the callback
+        /// function.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="items"> The values to group. </param>
+        /// <param name="callbackFunction"> A function that returns the group key of a value.  It
+        /// is called with two arguments: the value and its index. </param>
+        /// <returns> A Map that maps each key to an array of values. </returns>
+        [JSInternalFunction(Name = "groupBy", Flags = JSFunctionFlags.HasEngineParameter)]
+        public static MapInstance GroupBy(ScriptEngine engine, object items, object callbackFunction)
+        {
+            var groups = ObjectConstructor.GroupByCore(engine, items, callbackFunction, isPropertyKey: false);
+            var result = new MapInstance(engine.Map.InstancePrototype);
+            foreach (var group in groups)
+                result.Set(group.Key, engine.Array.New(group.Value.ToArray()));
+            return result;
+        }
     }
 }

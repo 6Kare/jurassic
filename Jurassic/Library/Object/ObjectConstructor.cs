@@ -441,5 +441,187 @@ namespace Jurassic.Library
             }
             return result;
         }
+
+        /// <summary>
+        /// Creates an array containing the values of the enumerable string-keyed properties of
+        /// an object.
+        /// </summary>
+        /// <param name="obj"> The object to retrieve the property values for. </param>
+        /// <returns> An array containing the property values. </returns>
+        [JSInternalFunction(Name = "values")]
+        public static ArrayInstance Values(ObjectInstance obj)
+        {
+            var result = obj.Engine.Array.New();
+            foreach (var key in GetOrderedOwnKeys(obj))
+            {
+                if (key is string)
+                {
+                    var descriptor = obj.GetOwnPropertyDescriptor(key);
+                    if (descriptor.Exists && descriptor.IsEnumerable)
+                        result.Push(obj.GetPropertyValue(key) ?? Undefined.Value);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Creates an array containing the [key, value] pairs of the enumerable string-keyed
+        /// properties of an object.
+        /// </summary>
+        /// <param name="obj"> The object to retrieve the properties for. </param>
+        /// <returns> An array containing [key, value] arrays. </returns>
+        [JSInternalFunction(Name = "entries")]
+        public static ArrayInstance Entries(ObjectInstance obj)
+        {
+            var engine = obj.Engine;
+            var result = engine.Array.New();
+            foreach (var key in GetOrderedOwnKeys(obj))
+            {
+                if (key is string)
+                {
+                    var descriptor = obj.GetOwnPropertyDescriptor(key);
+                    if (descriptor.Exists && descriptor.IsEnumerable)
+                        result.Push(engine.Array.New(new object[] { key, obj.GetPropertyValue(key) ?? Undefined.Value }));
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Determines whether an object has an own property with the given key.
+        /// </summary>
+        /// <param name="obj"> The object to check. </param>
+        /// <param name="key"> The property key. </param>
+        /// <returns> <c>true</c> if the object has an own property with the given key. </returns>
+        [JSInternalFunction(Name = "hasOwn")]
+        public static bool HasOwn(ObjectInstance obj, object key)
+        {
+            return obj.GetOwnPropertyDescriptor(TypeConverter.ToPropertyKey(key)).Exists;
+        }
+
+        /// <summary>
+        /// Creates an object containing the descriptors of all the own properties of an object.
+        /// </summary>
+        /// <param name="obj"> The object to retrieve the property descriptors for. </param>
+        /// <returns> An object that maps each property key to a property descriptor object. </returns>
+        [JSInternalFunction(Name = "getOwnPropertyDescriptors")]
+        public static ObjectInstance GetOwnPropertyDescriptors(ObjectInstance obj)
+        {
+            var result = obj.Engine.Object.Construct();
+            foreach (var key in GetOrderedOwnKeys(obj))
+            {
+                var descriptor = obj.GetOwnPropertyDescriptor(key);
+                if (descriptor.Exists)
+                    result.DefineProperty(key, new PropertyDescriptor(descriptor.ToObject(obj.Engine), PropertyAttributes.FullAccess), throwOnError: true);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Groups the values of an iterable into an object, using the property keys returned by
+        /// the callback function.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="items"> The values to group. </param>
+        /// <param name="callbackFunction"> A function that returns the group key of a value.  It
+        /// is called with two arguments: the value and its index. </param>
+        /// <returns> An object with a null prototype that maps each key to an array of values. </returns>
+        [JSInternalFunction(Name = "groupBy", Flags = JSFunctionFlags.HasEngineParameter)]
+        public static ObjectInstance GroupBy(ScriptEngine engine, object items, object callbackFunction)
+        {
+            var groups = GroupByCore(engine, items, callbackFunction, isPropertyKey: true);
+            var result = CreateRootObject(engine);
+            foreach (var group in groups)
+                result.DefineProperty(group.Key, new PropertyDescriptor(engine.Array.New(group.Value.ToArray()), PropertyAttributes.FullAccess), throwOnError: true);
+            return result;
+        }
+
+        /// <summary>
+        /// Implements the GroupBy abstract operation.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="items"> The values to group. </param>
+        /// <param name="callbackFunction"> A function that returns the group key of a value. </param>
+        /// <param name="isPropertyKey"> <c>true</c> to convert keys with ToPropertyKey;
+        /// <c>false</c> to keep them (with -0 normalized to +0). </param>
+        /// <returns> The groups, in the order their keys were first seen. </returns>
+        internal static List<KeyValuePair<object, List<object>>> GroupByCore(ScriptEngine engine, object items, object callbackFunction, bool isPropertyKey)
+        {
+            if (items == null || items == Undefined.Value || items == Null.Value)
+                throw new JavaScriptException(ErrorType.TypeError, "groupBy cannot be called on null or undefined.");
+            if (!(callbackFunction is FunctionInstance callback))
+                throw new JavaScriptException(ErrorType.TypeError, "The callback passed to groupBy is not a function.");
+            var groups = new List<KeyValuePair<object, List<object>>>();
+            var iterator = IteratorRecord.ForOf(engine, items);
+            double k = 0;
+            while (iterator.MoveNext())
+            {
+                object value = iterator.Current;
+                object key;
+                try
+                {
+                    key = callback.CallFromNative("groupBy", Undefined.Value, value, k);
+                    if (isPropertyKey)
+                        key = TypeConverter.ToPropertyKey(key);
+                    else if (key is double number && number == 0)
+                        key = 0.0;
+                }
+                catch (JavaScriptException)
+                {
+                    iterator.CloseOnThrow();
+                    throw;
+                }
+                k++;
+                int index = groups.FindIndex(g => isPropertyKey ? Equals(g.Key, key) : TypeComparer.SameValueZero(g.Key, key));
+                if (index < 0)
+                    groups.Add(new KeyValuePair<object, List<object>>(key, new List<object> { value }));
+                else
+                    groups[index].Value.Add(value);
+            }
+            return groups;
+        }
+
+        /// <summary>
+        /// Gets the own property keys of an object in the order defined by
+        /// OrdinaryOwnPropertyKeys: array indices in ascending order, then strings and symbols
+        /// in insertion order.  The keys of a proxy are returned in the order of its trap.
+        /// </summary>
+        /// <param name="obj"> The object. </param>
+        /// <returns> The own property keys. </returns>
+        internal static List<object> GetOrderedOwnKeys(ObjectInstance obj)
+        {
+            var keys = new List<object>(obj.OwnKeys);
+            if (obj is IProxyInstance)
+                return keys;
+            var indexes = new List<uint>();
+            foreach (var key in keys)
+                if (key is string keyStr && ArrayInstance.ParseArrayIndex(keyStr) is uint index && index != uint.MaxValue)
+                    indexes.Add(index);
+            if (indexes.Count == 0)
+                return OrderStringsBeforeSymbols(keys);
+            indexes.Sort();
+            var result = new List<object>(keys.Count);
+            foreach (uint index in indexes)
+                result.Add(index.ToString());
+            foreach (var key in OrderStringsBeforeSymbols(keys))
+                if (!(key is string keyStr) || ArrayInstance.ParseArrayIndex(keyStr) == uint.MaxValue)
+                    result.Add(key);
+            return result;
+        }
+
+        /// <summary>
+        /// Moves symbol keys after string keys, keeping their relative order.
+        /// </summary>
+        private static List<object> OrderStringsBeforeSymbols(List<object> keys)
+        {
+            var result = new List<object>(keys.Count);
+            foreach (var key in keys)
+                if (!(key is Symbol))
+                    result.Add(key);
+            foreach (var key in keys)
+                if (key is Symbol)
+                    result.Add(key);
+            return result;
+        }
     }
 }

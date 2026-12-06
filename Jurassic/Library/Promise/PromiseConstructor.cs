@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using static Jurassic.Library.PromiseInstance;
@@ -304,6 +305,174 @@ namespace Jurassic.Library
             }
 
             return promise;
+        }
+
+        /// <summary>
+        /// Returns a promise that is fulfilled, once every promise in the iterable has settled,
+        /// with an array of objects that describe the outcome of each promise.
+        /// </summary>
+        /// <param name="iterable"> An iterable of promises or values. </param>
+        /// <returns> A new promise. </returns>
+        [JSInternalFunction(Name = "allSettled")]
+        public PromiseInstance AllSettled(object iterable)
+        {
+            return PerformCombinator(iterable, isAny: false);
+        }
+
+        /// <summary>
+        /// Returns a promise that is fulfilled with the value of the first promise in the
+        /// iterable to fulfil, or rejected with an AggregateError if all of them are rejected.
+        /// </summary>
+        /// <param name="iterable"> An iterable of promises or values. </param>
+        /// <returns> A new promise. </returns>
+        [JSInternalFunction(Name = "any")]
+        public PromiseInstance Any(object iterable)
+        {
+            return PerformCombinator(iterable, isAny: true);
+        }
+
+        /// <summary>
+        /// Creates a new promise and returns it with its resolve and reject functions.
+        /// </summary>
+        /// <returns> An object with the properties promise, resolve and reject. </returns>
+        [JSInternalFunction(Name = "withResolvers")]
+        public ObjectInstance WithResolvers()
+        {
+            var promise = new PromiseInstance(this.InstancePrototype);
+            var result = Engine.Object.Construct();
+            result["promise"] = promise;
+            result["resolve"] = promise.ResolveFunction;
+            result["reject"] = promise.RejectFunction;
+            return result;
+        }
+
+        /// <summary>
+        /// Calls a function and returns a promise that is resolved with its result, or rejected
+        /// with the exception it throws.
+        /// </summary>
+        /// <param name="callbackFunction"> The function to call. </param>
+        /// <param name="arguments"> The arguments to pass to the function. </param>
+        /// <returns> A new promise. </returns>
+        [JSInternalFunction(Name = "try", Length = 1)]
+        public PromiseInstance Try(object callbackFunction, params object[] arguments)
+        {
+            var promise = new PromiseInstance(this.InstancePrototype);
+            try
+            {
+                if (!(callbackFunction is FunctionInstance function))
+                    throw new JavaScriptException(ErrorType.TypeError, "The argument of Promise.try is not a function.");
+                promise.Resolve(function.CallLateBound(Undefined.Value, arguments));
+            }
+            catch (JavaScriptException ex)
+            {
+                promise.Reject(ex.GetErrorObject(Engine));
+            }
+            return promise;
+        }
+
+        /// <summary>
+        /// Implements Promise.allSettled and Promise.any.
+        /// </summary>
+        /// <param name="iterable"> An iterable of promises or values. </param>
+        /// <param name="isAny"> <c>true</c> for Promise.any, <c>false</c> for Promise.allSettled. </param>
+        /// <returns> A new promise. </returns>
+        private PromiseInstance PerformCombinator(object iterable, bool isAny)
+        {
+            var promise = new PromiseInstance(this.InstancePrototype);
+            IteratorRecord iterator = null;
+            bool iteratorDone = false;
+            var values = new List<object>();
+            int remaining = 1;
+            try
+            {
+                if (!(this["resolve"] is FunctionInstance resolveFunction))
+                    throw new JavaScriptException(ErrorType.TypeError, "Promise resolve is not a function.");
+                iterator = IteratorRecord.ForOf(Engine, iterable);
+                while (true)
+                {
+                    bool hasNext;
+                    try
+                    {
+                        hasNext = iterator.MoveNext();
+                    }
+                    catch (JavaScriptException)
+                    {
+                        iteratorDone = true;
+                        throw;
+                    }
+                    if (!hasNext)
+                    {
+                        iteratorDone = true;
+                        break;
+                    }
+
+                    int index = values.Count;
+                    values.Add(Undefined.Value);
+                    var nextPromise = TypeConverter.ToObject(Engine, resolveFunction.CallLateBound(this, iterator.Current));
+                    bool alreadyCalled = false;
+                    FunctionInstance onFulfilled, onRejected;
+                    if (isAny)
+                    {
+                        onFulfilled = promise.ResolveFunction;
+                        onRejected = new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
+                        {
+                            if (alreadyCalled)
+                                return Undefined.Value;
+                            alreadyCalled = true;
+                            values[index] = args.Length > 0 ? args[0] : Undefined.Value;
+                            if (--remaining == 0)
+                                promise.Reject(engine.AggregateError.Create(values, "All promises were rejected"));
+                            return Undefined.Value;
+                        });
+                    }
+                    else
+                    {
+                        onFulfilled = CreateSettledFunction(promise, values, index, () => alreadyCalled, () => alreadyCalled = true, () => --remaining, "fulfilled", "value");
+                        onRejected = CreateSettledFunction(promise, values, index, () => alreadyCalled, () => alreadyCalled = true, () => --remaining, "rejected", "reason");
+                    }
+                    remaining++;
+                    if (!(nextPromise["then"] is FunctionInstance then))
+                        throw new JavaScriptException(ErrorType.TypeError, "The 'then' property is not a function.");
+                    then.CallLateBound(nextPromise, onFulfilled, onRejected);
+                }
+            }
+            catch (JavaScriptException ex)
+            {
+                if (iterator != null && !iteratorDone)
+                    iterator.CloseOnThrow();
+                promise.Reject(ex.GetErrorObject(Engine));
+                return promise;
+            }
+
+            if (--remaining == 0)
+            {
+                if (isAny)
+                    promise.Reject(Engine.AggregateError.Create(values, "All promises were rejected"));
+                else
+                    promise.Resolve(Engine.Array.New(values.ToArray()));
+            }
+            return promise;
+        }
+
+        /// <summary>
+        /// Creates a resolve or reject element function for Promise.allSettled.
+        /// </summary>
+        private ClrStubFunction CreateSettledFunction(PromiseInstance promise, List<object> values, int index,
+            Func<bool> getAlreadyCalled, Action setAlreadyCalled, Func<int> decrementRemaining, string status, string valueKey)
+        {
+            return new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
+            {
+                if (getAlreadyCalled())
+                    return Undefined.Value;
+                setAlreadyCalled();
+                var result = engine.Object.Construct();
+                result["status"] = status;
+                result[valueKey] = args.Length > 0 ? args[0] : Undefined.Value;
+                values[index] = result;
+                if (decrementRemaining() == 0)
+                    promise.Resolve(engine.Array.New(values.ToArray()));
+                return Undefined.Value;
+            });
         }
     }
 }

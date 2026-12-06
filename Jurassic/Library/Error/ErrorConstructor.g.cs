@@ -19,9 +19,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((ErrorConstructor)thisObj).Call("");
+					return ((ErrorConstructor)thisObj).Call("", null);
+				case 1:
+					return ((ErrorConstructor)thisObj).Call(TypeUtilities.IsUndefined(args[0]) ? "" : TypeConverter.ToString(args[0]), null);
 				default:
-					return ((ErrorConstructor)thisObj).Call(TypeUtilities.IsUndefined(args[0]) ? "" : TypeConverter.ToString(args[0]));
+					return ((ErrorConstructor)thisObj).Call(TypeUtilities.IsUndefined(args[0]) ? "" : TypeConverter.ToString(args[0]), TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
@@ -30,9 +32,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((ErrorConstructor)thisObj).Construct("");
+					return ((ErrorConstructor)thisObj).Construct("", null);
+				case 1:
+					return ((ErrorConstructor)thisObj).Construct(TypeUtilities.IsUndefined(args[0]) ? "" : TypeConverter.ToString(args[0]), null);
 				default:
-					return ((ErrorConstructor)thisObj).Construct(TypeUtilities.IsUndefined(args[0]) ? "" : TypeConverter.ToString(args[0]));
+					return ((ErrorConstructor)thisObj).Construct(TypeUtilities.IsUndefined(args[0]) ? "" : TypeConverter.ToString(args[0]), TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 	}

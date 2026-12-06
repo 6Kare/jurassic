@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(22)
+			return new List<PropertyNameAndValue>(27)
 			{
 				new PropertyNameAndValue("getPrototypeOf", new ClrStubFunction(engine, "getPrototypeOf", 1, __STUB__GetPrototypeOf), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("setPrototypeOf", new ClrStubFunction(engine, "setPrototypeOf", 2, __STUB__SetPrototypeOf), PropertyAttributes.NonEnumerable),
@@ -32,6 +32,11 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("keys", new ClrStubFunction(engine, "keys", 1, __STUB__Keys), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("is", new ClrStubFunction(engine, "is", 2, __STUB__Is), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("fromEntries", new ClrStubFunction(engine, "fromEntries", 1, __STUB__FromEntries), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("values", new ClrStubFunction(engine, "values", 1, __STUB__Values), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("entries", new ClrStubFunction(engine, "entries", 1, __STUB__Entries), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("hasOwn", new ClrStubFunction(engine, "hasOwn", 2, __STUB__HasOwn), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("getOwnPropertyDescriptors", new ClrStubFunction(engine, "getOwnPropertyDescriptors", 1, __STUB__GetOwnPropertyDescriptors), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("groupBy", new ClrStubFunction(engine, "groupBy", 2, __STUB__GroupBy), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -271,6 +276,65 @@ namespace Jurassic.Library
 					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
 				default:
 					return FromEntries(TypeConverter.ToObject(engine, args[0]));
+			}
+		}
+
+		private static object __STUB__Values(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+				default:
+					return Values(TypeConverter.ToObject(engine, args[0]));
+			}
+		}
+
+		private static object __STUB__Entries(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+				default:
+					return Entries(TypeConverter.ToObject(engine, args[0]));
+			}
+		}
+
+		private static object __STUB__HasOwn(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+				case 1:
+					return HasOwn(TypeConverter.ToObject(engine, args[0]), Undefined.Value);
+				default:
+					return HasOwn(TypeConverter.ToObject(engine, args[0]), args[1]);
+			}
+		}
+
+		private static object __STUB__GetOwnPropertyDescriptors(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+				default:
+					return GetOwnPropertyDescriptors(TypeConverter.ToObject(engine, args[0]));
+			}
+		}
+
+		private static object __STUB__GroupBy(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					return GroupBy(engine, Undefined.Value, Undefined.Value);
+				case 1:
+					return GroupBy(engine, args[0], Undefined.Value);
+				default:
+					return GroupBy(engine, args[0], args[1]);
 			}
 		}
 	}

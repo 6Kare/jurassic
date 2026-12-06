@@ -9,7 +9,9 @@ namespace Jurassic.Library
     /// </summary>
     internal partial class StringIterator : ObjectInstance
     {
-        private TextElementEnumerator enumerator;
+        private readonly string iteratedString;
+        private int nextIndex;
+        private string current;
         private bool done;
 
 
@@ -24,7 +26,7 @@ namespace Jurassic.Library
         internal StringIterator(ObjectInstance prototype, string iteratedString)
             : base(prototype)
         {
-            this.enumerator = StringInfo.GetTextElementEnumerator(iteratedString);
+            this.iteratedString = iteratedString;
         }
 
         /// <summary>
@@ -67,16 +69,19 @@ namespace Jurassic.Library
         {
             object value;
 
-            if (this.enumerator.MoveNext())
+            if (!this.done && this.nextIndex < this.iteratedString.Length)
             {
-                // Return the text element.
-                value = this.enumerator.Current;
-                this.done = false;
+                // Return the next code point (a surrogate pair or a single code unit).
+                int length = char.IsSurrogatePair(this.iteratedString, this.nextIndex) ? 2 : 1;
+                this.current = this.iteratedString.Substring(this.nextIndex, length);
+                this.nextIndex += length;
+                value = this.current;
             }
             else
             {
                 // We've reached the end of the string.
                 value = Undefined.Value;
+                this.current = null;
                 this.done = true;
             }
 
@@ -108,18 +113,7 @@ namespace Jurassic.Library
         /// </summary>
         internal int IteratorIndex
         {
-            get
-            {
-                try
-                {
-                    return this.enumerator.ElementIndex;
-                }
-                catch (Exception)
-                {
-                    return 0;
-                }
-            }
-
+            get { return this.current == null ? 0 : this.nextIndex - this.current.Length; }
         }
 
         /// <summary>
@@ -127,17 +121,7 @@ namespace Jurassic.Library
         /// </summary>
         public string Current
         {
-            get
-            {
-                try
-                {
-                    return this.enumerator.Current as string;
-                }
-                catch (Exception)
-                {
-                    return null;
-                }
-            }
+            get { return this.current; }
         }
     }
 }

@@ -306,6 +306,87 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Returns an iterator of all the matches of the regular expression within the given
+        /// string (RegExp.prototype[@@matchAll]).
+        /// </summary>
+        /// <param name="engine"> The current script environment. </param>
+        /// <param name="thisObject"> The regular expression. </param>
+        /// <param name="input"> The string on which to perform the search. </param>
+        /// <returns> An iterator of match arrays. </returns>
+        [JSInternalFunction(Name = "@@matchAll", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static ObjectInstance MatchAll(ScriptEngine engine, object thisObject, object input)
+        {
+            if (!(thisObject is ObjectInstance regExp))
+                throw new JavaScriptException(ErrorType.TypeError, "RegExp.prototype[Symbol.matchAll] called on a non-object.");
+            string inputString = TypeConverter.ToString(input);
+            var constructor = TypeUtilities.GetSpeciesConstructor(regExp, engine.RegExp);
+            string flags = TypeConverter.ToString(regExp["flags"]);
+            var matcher = constructor.ConstructLateBound(constructor, regExp, flags);
+            double lastIndex = ArrayInstance.ToLength(regExp["lastIndex"]);
+            matcher.SetPropertyValue("lastIndex", lastIndex, matcher, throwOnError: true);
+            bool global = flags.IndexOf('g') >= 0;
+            bool fullUnicode = flags.IndexOf('u') >= 0 || flags.IndexOf('v') >= 0;
+            return TypeUtilities.CreateIterator(engine, EnumerateMatches(matcher, inputString, global, fullUnicode));
+        }
+
+        /// <summary>
+        /// Yields the matches of a RegExp String Iterator.
+        /// </summary>
+        private static IEnumerable<object> EnumerateMatches(ObjectInstance matcher, string input, bool global, bool fullUnicode)
+        {
+            while (true)
+            {
+                var match = RegExpExec(matcher, input);
+                if (match == Null.Value)
+                    yield break;
+                if (!global)
+                {
+                    yield return match;
+                    yield break;
+                }
+                if (TypeConverter.ToString(((ObjectInstance)match)[0]).Length == 0)
+                {
+                    double thisIndex = ArrayInstance.ToLength(matcher["lastIndex"]);
+                    matcher.SetPropertyValue("lastIndex", AdvanceStringIndex(input, thisIndex, fullUnicode), matcher, throwOnError: true);
+                }
+                yield return match;
+            }
+        }
+
+        /// <summary>
+        /// Implements the RegExpExec abstract operation: calls the exec method of the object.
+        /// </summary>
+        /// <param name="regExp"> The regular expression object. </param>
+        /// <param name="input"> The string on which to perform the search. </param>
+        /// <returns> The match result object, or <c>null</c>. </returns>
+        internal static object RegExpExec(ObjectInstance regExp, string input)
+        {
+            if (regExp["exec"] is FunctionInstance exec)
+            {
+                var result = exec.CallLateBound(regExp, input);
+                if (!(result is ObjectInstance) && result != Null.Value)
+                    throw new JavaScriptException(ErrorType.TypeError, "The result of RegExp exec must be an object or null.");
+                return result;
+            }
+            if (regExp is RegExpInstance instance)
+                return instance.Exec(input);
+            throw new JavaScriptException(ErrorType.TypeError, "RegExp exec method called on an incompatible object.");
+        }
+
+        /// <summary>
+        /// Implements the AdvanceStringIndex abstract operation.
+        /// </summary>
+        private static double AdvanceStringIndex(string input, double index, bool fullUnicode)
+        {
+            if (!fullUnicode || index + 1 >= input.Length)
+                return index + 1;
+            int i = (int)index;
+            if (char.IsHighSurrogate(input[i]) && char.IsLowSurrogate(input[i + 1]))
+                return index + 2;
+            return index + 1;
+        }
+
+        /// <summary>
         /// Returns a copy of the given string with text replaced using a regular expression.
         /// </summary>
         /// <param name="input"> The string on which to perform the search. </param>

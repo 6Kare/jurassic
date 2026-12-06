@@ -62,11 +62,11 @@
         /// </summary>
         public static readonly Symbol Match = new Symbol("Symbol.match");
 
-        ///// <summary>
-        ///// A regular expression method that returns an iterator, that yields matches of the
-        ///// regular expression against a string. Used by the String.prototype.matchAll method.
-        ///// </summary>
-        //public static readonly Symbol MatchAll = new Symbol("Symbol.matchAll");
+        /// <summary>
+        /// A regular expression method that returns an iterator, that yields matches of the
+        /// regular expression against a string. Used by the String.prototype.matchAll method.
+        /// </summary>
+        public static readonly Symbol MatchAll = new Symbol("Symbol.matchAll");
 
         /// <summary>
         /// A regular expression method that replaces matched substrings of a string. Used by the
