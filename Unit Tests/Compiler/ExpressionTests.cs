@@ -1135,6 +1135,29 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void TrailingCommas()
+        {
+            // Trailing commas in parameter lists and argument lists (ES2017).
+            Assert.AreEqual("3,2", Evaluate("function f(a, b,) { return a + b; } [f(1, 2,), f.length].join()"));
+            Assert.AreEqual(5, Evaluate("Math.max(1, 5, 2,)"));
+            Assert.AreEqual(2020, Evaluate("new Date(2020, 0,).getFullYear()"));
+            Assert.AreEqual(12, Evaluate("((a, b,) => a * b)(3, 4,)"));
+            Assert.AreEqual(1, Evaluate("(async (a,) => a).length"));
+            Assert.AreEqual(1, Evaluate("(function (a = 1,) { return a; })()"));
+            Assert.AreEqual(7, Evaluate("({ m(a,) { return a; } }).m(7,)"));
+            Assert.AreEqual(5, Evaluate("function B(a) { this.a = a; } class C extends B { constructor() { super(5,); } } new C().a"));
+            Assert.AreEqual(9, Evaluate("new Function('a,', 'return a')(9)"));
+
+            // Only after an item, and not in a setter parameter or a parenthesized expression.
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("f(,)"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("f(1,,)"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("function g(,) { }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("({ set x(a,) { } })"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("var x = (1,);"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("(a,) + 1"));
+        }
+
+        [TestMethod]
         public void New()
         {
             Assert.AreEqual("five", Evaluate("(new String('five')).toString()"));

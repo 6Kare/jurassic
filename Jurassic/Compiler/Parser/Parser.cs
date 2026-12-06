@@ -1427,7 +1427,7 @@ namespace Jurassic.Compiler
             var originalIsAsync = this.isAsync;
             this.isGenerator = false;
             this.isAsync = false;
-            var arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis);
+            var arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis, allowTrailingComma: !name.IsSetter);
             this.isGenerator = originalIsGenerator;
             this.isAsync = originalIsAsync;
 
@@ -1517,8 +1517,10 @@ namespace Jurassic.Compiler
         /// Parses a comma-separated list of function arguments.
         /// </summary>
         /// <param name="endToken"> The token that ends parsing. </param>
+        /// <param name="allowTrailingComma"> <c>false</c> if a comma cannot follow the last
+        /// argument (the parameter of a setter). </param>
         /// <returns> A list of parsed arguments. </returns>
-        internal List<FunctionArgument> ParseFunctionArguments(Token endToken)
+        internal List<FunctionArgument> ParseFunctionArguments(Token endToken, bool allowTrailingComma = true)
         {
             var arguments = new List<FunctionArgument>();
             if (this.nextToken != endToken)
@@ -1549,8 +1551,11 @@ namespace Jurassic.Compiler
 
                     if (this.nextToken == PunctuatorToken.Comma)
                     {
-                        // Consume the comma.
+                        // Consume the comma.  A trailing comma is allowed, except in the
+                        // parameter of a setter.
                         this.Consume();
+                        if (this.nextToken == endToken && allowTrailingComma)
+                            break;
                     }
                     else if (this.nextToken == endToken)
                         break;
@@ -2023,6 +2028,17 @@ namespace Jurassic.Compiler
                             if (Array.IndexOf(endTokens, PunctuatorToken.Semicolon) >= 0 && this.consumedLineTerminator == true)
                                 break;
                             throw new SyntaxErrorException("Mismatched closing token in expression.", this.LineNumber, this.SourcePath);
+                        }
+
+                        // A trailing comma in an argument list, e.g. "f(a, b,)": the comma
+                        // operator has no right operand, so replace it with its left operand.
+                        if (parentExpression.OperatorType == OperatorType.FunctionCall &&
+                            unboundOperator is ListExpression trailingComma &&
+                            trailingComma.OperandCount == 1 &&
+                            parentExpression.RightBranch == trailingComma)
+                        {
+                            parentExpression.Pop();
+                            parentExpression.Push(trailingComma.GetRawOperand(0));
                         }
 
                         // Mark that we have seen the closing token.
@@ -2628,6 +2644,10 @@ namespace Jurassic.Compiler
                     if (token != PunctuatorToken.Comma)
                         return false;
                     token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
+
+                    // A trailing comma.
+                    if (token == PunctuatorToken.RightParenthesis)
+                        break;
                 }
             }
             token = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
