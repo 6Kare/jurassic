@@ -218,6 +218,11 @@ namespace Jurassic.Compiler
                     throw new JavaScriptException(ErrorType.ReferenceError, "Super constructor may only be called once.");
                 ThisBindingStatus = BindingStatus.Initialized;
                 thisValue = result;
+
+                // The fields of the derived class are defined once the base class has created
+                // the object.
+                if (FunctionContainer is ClassFunction classFunction)
+                    classFunction.InitializeInstanceElements(result);
                 return result;
             }
             else

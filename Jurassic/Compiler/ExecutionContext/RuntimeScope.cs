@@ -242,6 +242,22 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Determines whether a class body that encloses this scope declares the given private
+        /// name (used to check the private names in direct eval code).
+        /// </summary>
+        /// <param name="name"> The private name, including the '#'. </param>
+        /// <returns> <c>true</c> if the private name is declared. </returns>
+        internal bool HasPrivateName(string name)
+        {
+            for (var scope = this; scope != null; scope = scope.Parent)
+            {
+                if (scope.values != null && scope.values.ContainsKey(name))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Returns the value of the given variable. Returns <c>null</c> if the variable doesn't
         /// exist.
         /// </summary>

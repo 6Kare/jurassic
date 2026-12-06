@@ -1095,5 +1095,182 @@ namespace UnitTests
             Assert.AreEqual(0, Evaluate(@"var x = class C {}; x.length"));
             Assert.AreEqual(1, Evaluate(@"var x = class C { constructor(a) { } }; x.length"));
         }
+
+        [TestMethod]
+        public void ClassFields()
+        {
+            // Instance fields are defined in order, before the constructor body runs.
+            Assert.AreEqual("1,2,3", Evaluate(@"
+                class A { x = 1; y = this.x + 1; constructor() { this.z = this.y + 1; } }
+                var a = new A(); [a.x, a.y, a.z].join()"));
+            Assert.AreEqual("x,y", Evaluate(@"class A { x; y = 2 } Object.keys(new A()).join()"));
+            Assert.AreEqual(Undefined.Value, Evaluate(@"class A { x } new A().x"));
+            Assert.AreEqual(true, Evaluate(@"
+                class A { x = 1 }
+                var d = Object.getOwnPropertyDescriptor(new A(), 'x');
+                d.writable && d.enumerable && d.configurable"));
+
+            // In a derived class, fields are defined when super() returns.
+            Assert.AreEqual("1,2,2", Evaluate(@"
+                class B { constructor() { this.b = 1; } }
+                class D extends B { d = this.b + 1; constructor() { super(); this.e = this.d; } }
+                var d = new D(); [d.b, d.d, d.e].join()"));
+            Assert.AreEqual(2, Evaluate(@"
+                class B { constructor() { this.b = 1; } }
+                class D extends B { d = this.b + 1 }
+                new D().d"));
+
+            // Each instance gets its own value.
+            Assert.AreEqual(false, Evaluate(@"class A { o = {} } new A().o === new A().o"));
+
+            // Computed keys are evaluated once, when the class is defined.
+            Assert.AreEqual("1,x1", Evaluate(@"
+                var n = 0;
+                class A { [(n++, 'x' + n)] = 1 }
+                new A(); new A();
+                n + ',' + Object.keys(new A()).join()"));
+            Assert.AreEqual(1, Evaluate(@"var n = 0; class A { [(n++, 'm')]() {} } n"));
+            Assert.AreEqual(1, Evaluate(@"var n = 0; var o = { [(n++, 'm')]() {} }; n"));
+
+            // Static fields are defined on the class, in order, after the class name is bound.
+            Assert.AreEqual("1,2", Evaluate(@"class A { static x = 1; static y = A.x + 1 } [A.x, A.y].join()"));
+            Assert.AreEqual(true, Evaluate(@"class A { static self = this } A.self === A"));
+
+            // Anonymous functions are named after the field.
+            Assert.AreEqual("f,g", Evaluate(@"class A { f = function () {}; static g = () => 1 } [new A().f.name, A.g.name].join()"));
+            Assert.AreEqual("h", Evaluate(@"var k = 'h'; class A { [k] = function () {} } new A().h.name"));
+
+            // 'this' and 'super' in initializers.
+            Assert.AreEqual(5, Evaluate(@"class A { f = () => this.v; v = 5 } new A().f()"));
+            Assert.AreEqual("base", Evaluate(@"
+                class B { m() { return 'base'; } }
+                class D extends B { x = super.m() }
+                new D().x"));
+
+            // Automatic semicolon insertion.
+            Assert.AreEqual("1,2", Evaluate(@"
+                class A {
+                    a = 1
+                    b = 2
+                }
+                var a = new A(); [a.a, a.b].join()"));
+            Assert.AreEqual("get,async,a", Evaluate(@"
+                class A {
+                    get;
+                    async
+                    a
+                }
+                Object.keys(new A()).join()"));
+            Assert.AreEqual("x", Evaluate(@"
+                class A {
+                    static
+                    x
+                }
+                Object.keys(A).join()"));
+
+            // Early errors.
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { constructor = 1 }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { static prototype = 1 }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { x = arguments }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { x = () => arguments }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class B {} class A extends B { x = super() }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { x = 1 y = 2 }"));
+            Assert.AreEqual(1, Evaluate("class A { x = function () { return arguments.length; } } new A().x(5)"));
+        }
+
+        [TestMethod]
+        public void ClassStaticBlocks()
+        {
+            Assert.AreEqual("1,2", Evaluate(@"
+                var log = [];
+                class A { static x = 1; static { log.push(this.x); A.y = 2; } }
+                log.push(A.y); log.join()"));
+            Assert.AreEqual(3, Evaluate(@"class A { static { var x = 3; A.x = x; } } A.x"));
+            Assert.AreEqual("base", Evaluate(@"
+                class B { static m() { return 'base'; } }
+                class D extends B { static { D.r = super.m(); } }
+                D.r"));
+            Assert.AreEqual(Undefined.Value, Evaluate(@"var x; class A { static { var x = 1; } } x"));
+
+            // Early errors.
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { static { return; } }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { static { arguments; } }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { static { await; } }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("x: while (true) { class A { static { break x; } } }"));
+        }
+
+        [TestMethod]
+        public void ClassPrivateMembers()
+        {
+            // Private fields.
+            Assert.AreEqual(5, Evaluate(@"
+                class A { #x = 10; get() { return this.#x; } set(v) { this.#x = v; } }
+                var a = new A(); a.set(5); a.get()"));
+            Assert.AreEqual(0, Evaluate(@"class A { #x = 1 } Object.getOwnPropertyNames(new A()).length"));
+            Assert.AreEqual(4, Evaluate(@"
+                class A { #x = 1; m(o) { o.#x++; o.#x += 2; return o.#x; } }
+                new A().m(new A())"));
+
+            // Private methods and accessors.
+            Assert.AreEqual(49, Evaluate(@"
+                class A {
+                    #m() { return 42; }
+                    get #p() { return this.#m(); }
+                    set #p(v) { this.v = v; }
+                    t() { this.#p = 7; return this.#p + this.v; }
+                }
+                new A().t()"));
+            Assert.AreEqual("#m", Evaluate(@"class A { #m() {} n() { return this.#m.name; } } new A().n()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType(@"class A { #m() {} n() { this.#m = 1; } } new A().n()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType(@"class A { get #p() { return 1; } n() { this.#p = 1; } } new A().n()"));
+
+            // Static private members.
+            Assert.AreEqual(3, Evaluate(@"
+                class A { static #c = 0; static #inc() { return ++A.#c; } static { A.#inc(); A.#inc(); } static n() { return A.#inc(); } }
+                A.n()"));
+
+            // Brand checks.
+            Assert.AreEqual("TypeError", EvaluateExceptionType(@"class A { #x; static g(o) { return o.#x; } } A.g({})"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType(@"class A { #x; static g(o) { return o.#x; } } A.g(1)"));
+            Assert.AreEqual("true,false", Evaluate(@"class A { #x; static has(o) { return #x in o; } } [A.has(new A()), A.has({})].join()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType(@"class A { #x; static has(o) { return #x in o; } } A.has(1)"));
+
+            // Each evaluation of a class creates new private names.
+            Assert.AreEqual("true,false", Evaluate(@"
+                function make() { return class { #x = 1; static get(o) { return o.#x; } }; }
+                var A = make(), B = make();
+                var ok = A.get(new A()) === 1;
+                var failed = false;
+                try { A.get(new B()); } catch (e) { failed = e instanceof TypeError; }
+                [ok, !failed].join()"));
+
+            // Nested classes can use the private names of the enclosing class.
+            Assert.AreEqual(1, Evaluate(@"
+                class A { #x = 1; static f(o) { return new (class { g() { return o.#x; } })().g(); } }
+                A.f(new A())"));
+
+            // Optional chaining and direct eval.
+            Assert.AreEqual(Undefined.Value, Evaluate(@"class A { #x = 1; static g(o) { return o?.#x; } } A.g(null)"));
+            Assert.AreEqual(1, Evaluate(@"class A { #x = 1; g() { return eval('this.#x'); } } new A().g()"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType(@"class A { #x = 1; g() { return eval('this.#y'); } } new A().g()"));
+
+            // Fields are initialized once per object.
+            Assert.AreEqual("TypeError", EvaluateExceptionType(@"
+                class B { constructor(o) { return o; } }
+                class A extends B { #x = 1; constructor(o) { super(o); } }
+                var o = {}; new A(o); new A(o);"));
+
+            // Early errors.
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { m() { return this.#x; } }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("this.#x"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { #x; #x; }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { get #x() {} static set #x(v) {} }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { #constructor() {} }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { #x; m() { delete this.#x; } }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { #x; m() { return #x; } }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class A { #x; m() { return { #x: 1 }; } }"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class B { #x; } class A extends B { m() { return super.#x; } }"));
+            Assert.AreEqual(1, Evaluate("class A { get #x() { return 1; } set #x(v) {} m() { return this.#x; } } new A().m()"));
+        }
     }
 }

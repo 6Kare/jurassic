@@ -5,6 +5,78 @@ using System.Collections.Generic;
 namespace Jurassic.Compiler
 {
     /// <summary>
+    /// The kind of a class element.
+    /// </summary>
+    internal enum ClassElementKind
+    {
+        /// <summary>
+        /// A method, getter or setter, e.g. "m() {}" or "get #x() {}".
+        /// </summary>
+        Method,
+
+        /// <summary>
+        /// A field, e.g. "x = 1" or "static #y;".
+        /// </summary>
+        Field,
+
+        /// <summary>
+        /// A static block, e.g. "static { init(); }".
+        /// </summary>
+        StaticBlock,
+    }
+
+    /// <summary>
+    /// Represents an element of a class body, other than the constructor.
+    /// </summary>
+    internal sealed class ClassElement
+    {
+        /// <summary>
+        /// Creates a new class element.
+        /// </summary>
+        /// <param name="kind"> The kind of element. </param>
+        /// <param name="name"> The name (unused for a static block). </param>
+        /// <param name="function"> The method, the initializer of a field (<c>null</c> if it has
+        /// none), or the body of a static block. </param>
+        public ClassElement(ClassElementKind kind, PropertyName name, FunctionExpression function)
+        {
+            this.Kind = kind;
+            this.Name = name;
+            this.Function = function;
+        }
+
+        /// <summary>
+        /// Gets the kind of element.
+        /// </summary>
+        public ClassElementKind Kind { get; }
+
+        /// <summary>
+        /// Gets the name of the method or field.
+        /// </summary>
+        public PropertyName Name { get; }
+
+        /// <summary>
+        /// Gets the method, the initializer of a field (<c>null</c> if it has none), or the body
+        /// of a static block.
+        /// </summary>
+        public FunctionExpression Function { get; }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the initializer of a field with a computed
+        /// key is an anonymous function definition, which is named after the key.
+        /// </summary>
+        public bool NameFunctionAfterKey { get; set; }
+
+        /// <summary>
+        /// Gets a value that indicates whether the element is evaluated at the end of the class
+        /// definition: a static field, static block, or static private method.
+        /// </summary>
+        internal bool IsStaticInitialization
+        {
+            get { return this.Kind == ClassElementKind.StaticBlock || (this.Name.IsStatic && (this.Kind == ClassElementKind.Field || this.Name.IsPrivate)); }
+        }
+    }
+
+    /// <summary>
     /// Represents a class expression.
     /// </summary>
     internal sealed class ClassExpression : Expression
@@ -17,18 +89,20 @@ namespace Jurassic.Compiler
         /// <param name="extends"> The base class, or <c>null</c> if this class doesn't inherit
         /// from another class. </param>
         /// <param name="constructor"> The constructor, or <c>null</c> if the class doesn't have one. </param>
-        /// <param name="members"> A list of class members. </param>
-        public ClassExpression(Scope scope, string name, Expression extends, FunctionExpression constructor, List<FunctionExpression> members)
+        /// <param name="members"> A list of class elements. </param>
+        /// <param name="privateNames"> The private names the class body declares. </param>
+        public ClassExpression(Scope scope, string name, Expression extends, FunctionExpression constructor, List<ClassElement> members, IReadOnlyList<string> privateNames)
         {
             this.Scope = scope ?? throw new ArgumentNullException(nameof(scope));
             this.Name = name;
             this.Extends = extends;
             this.Constructor = constructor;
             this.Members = members ?? throw new ArgumentNullException(nameof(members));
+            this.PrivateNames = privateNames ?? throw new ArgumentNullException(nameof(privateNames));
         }
 
         /// <summary>
-        /// The scope that contains the class.
+        /// The scope of the class body, which holds the class name and the private names.
         /// </summary>
         public Scope Scope { get; private set; }
 
@@ -54,9 +128,14 @@ namespace Jurassic.Compiler
         public FunctionExpression Constructor { get; private set; }
 
         /// <summary>
-        /// Gets the list of class members, exluding the constructor.
+        /// Gets the list of class elements, exluding the constructor.
         /// </summary>
-        public IReadOnlyList<FunctionExpression> Members { get; private set; }
+        public IReadOnlyList<ClassElement> Members { get; private set; }
+
+        /// <summary>
+        /// Gets the private names the class body declares, including the '#'.
+        /// </summary>
+        public IReadOnlyList<string> PrivateNames { get; private set; }
 
         /// <summary>
         /// Gets the type that results from evaluating this expression.
@@ -73,9 +152,16 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         public override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
-            // If the class was named, then we need to create a new scope to hold the name.
-            if (Name != null)
-                Scope.GenerateScopeCreation(generator, optimizationInfo);
+            // Create the scope that holds the class name and the private names.
+            Scope.GenerateScopeCreation(generator, optimizationInfo);
+
+            // Each evaluation of the class body creates new private names.
+            foreach (var privateName in this.PrivateNames)
+            {
+                generator.LoadString(privateName);
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreatePrivateName);
+                new NameExpression(Scope, privateName) { IsInitialization = true }.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+            }
 
             // engine
             EmitHelpers.LoadScriptEngine(generator);
@@ -103,33 +189,77 @@ namespace Jurassic.Compiler
 
             // Create a variable to hold the container instance value.
             var containerVariable = generator.CreateTemporaryVariable(typeof(ObjectInstance));
+            ILLocalVariable computedKey = null;
+            bool hasStaticInitialization = false;
 
             foreach (var member in this.Members)
             {
+                hasStaticInitialization |= member.IsStaticInitialization;
+
+                // Fields, static blocks and private methods are registered with the class, which
+                // is kept on the stack.
+                if (member.Kind != ClassElementKind.Method || member.Name.IsPrivate)
+                    generator.Duplicate();
+
                 // class.InstancePrototype
                 generator.Duplicate();
-                if (!member.Name.IsStatic)
+                if (!member.Name.IsStatic && member.Kind != ClassElementKind.StaticBlock)
                     generator.Call(ReflectionHelpers.FunctionInstance_InstancePrototype);
 
                 // Store this in a variable so that FunctionExpression.GenerateCode can retrieve it.
-                generator.Duplicate();
+                if (member.Kind == ClassElementKind.Method && !member.Name.IsPrivate)
+                    generator.Duplicate();
                 generator.StoreVariable(containerVariable);
 
-                // The key can be a property name or an expression that evaluates to a name.
-                if (member.Name.HasStaticName)
+                if (member.Kind == ClassElementKind.StaticBlock)
+                {
+                    // AddClassStaticBlock(FunctionInstance classFunction, UserDefinedFunction body)
+                    GenerateFunction(generator, optimizationInfo, member.Function, containerVariable, null);
+                    generator.CallStatic(ReflectionHelpers.ReflectionHelpers_AddClassStaticBlock);
+                    continue;
+                }
+
+                // The key can be a property name, a private name or an expression that evaluates
+                // to a name.  A computed key is evaluated once, and used to name the method.
+                ILLocalVariable keyVariable = null;
+                if (member.Name.IsPrivate)
+                    new PrivateNameExpression(Scope, member.Name.StaticName).GenerateCode(generator, optimizationInfo);
+                else if (member.Name.HasStaticName)
                     generator.LoadString(member.Name.StaticName);
                 else
                 {
                     member.Name.ComputedName.GenerateCode(generator, optimizationInfo);
                     EmitConversion.ToPropertyKey(generator, member.Name.ComputedName.ResultType);
+                    if (member.Kind == ClassElementKind.Method)
+                    {
+                        if (computedKey == null)
+                            computedKey = generator.CreateTemporaryVariable(typeof(object));
+                        keyVariable = computedKey;
+                        generator.Duplicate();
+                        generator.StoreVariable(keyVariable);
+                    }
                 }
 
                 // Emit the function value.
-                member.ContainerVariable = containerVariable;
-                member.GenerateCode(generator, optimizationInfo);
-                member.ContainerVariable = null;
+                GenerateFunction(generator, optimizationInfo, member.Function, containerVariable, keyVariable);
 
-                if (member.Name.IsGetter)
+                if (member.Kind == ClassElementKind.Field)
+                {
+                    // AddClassField(FunctionInstance classFunction, object key,
+                    //   UserDefinedFunction initializer, bool isStatic, bool nameFunctionAfterKey)
+                    generator.LoadBoolean(member.Name.IsStatic);
+                    generator.LoadBoolean(member.NameFunctionAfterKey);
+                    generator.CallStatic(ReflectionHelpers.ReflectionHelpers_AddClassField);
+                }
+                else if (member.Name.IsPrivate)
+                {
+                    // AddClassPrivateMethod(FunctionInstance classFunction, object name,
+                    //   UserDefinedFunction function, int kind, bool isStatic)
+                    generator.LoadInt32(member.Name.IsGetter ? 1 : member.Name.IsSetter ? 2 : 0);
+                    generator.LoadBoolean(member.Name.IsStatic);
+                    generator.CallStatic(ReflectionHelpers.ReflectionHelpers_AddClassPrivateMethod);
+                }
+                else if (member.Name.IsGetter)
                 {
                     // Add a getter to the object.
                     generator.Call(ReflectionHelpers.ReflectionHelpers_SetClassGetter);
@@ -146,8 +276,10 @@ namespace Jurassic.Compiler
                 }
             }
 
-            // Release the variable that we created above.
+            // Release the variables that we created above.
             generator.ReleaseTemporaryVariable(containerVariable);
+            if (computedKey != null)
+                generator.ReleaseTemporaryVariable(computedKey);
 
             // Store the class name in the scope.
             if (Name != null)
@@ -155,6 +287,38 @@ namespace Jurassic.Compiler
                 generator.Duplicate();
                 new NameExpression(Scope, Name) { IsInitialization = true }.GenerateSet(generator, optimizationInfo, PrimitiveType.Object);
             }
+
+            // Define the static fields and run the static blocks, now that the class name is
+            // initialized.
+            if (hasStaticInitialization)
+            {
+                generator.Duplicate();
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_InitializeStaticElements);
+            }
+        }
+
+        /// <summary>
+        /// Generates a method, field initializer or static block function, or <c>null</c> if
+        /// there is none.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="function"> The function, or <c>null</c>. </param>
+        /// <param name="containerVariable"> The variable that holds the home object. </param>
+        /// <param name="keyVariable"> The variable that holds the computed key, or <c>null</c>. </param>
+        private static void GenerateFunction(ILGenerator generator, OptimizationInfo optimizationInfo, FunctionExpression function,
+            ILLocalVariable containerVariable, ILLocalVariable keyVariable)
+        {
+            if (function == null)
+            {
+                generator.LoadNull();
+                return;
+            }
+            function.ContainerVariable = containerVariable;
+            function.ComputedNameVariable = keyVariable;
+            function.GenerateCode(generator, optimizationInfo);
+            function.ContainerVariable = null;
+            function.ComputedNameVariable = null;
         }
 
         /// <summary>
@@ -180,7 +344,7 @@ namespace Jurassic.Compiler
             foreach (var member in this.Members)
             {
                 result.Append("    ");
-                result.Append(member);
+                result.Append(member.Function);
             }
             result.Append("}");
             return result.ToString();

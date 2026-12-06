@@ -69,7 +69,18 @@ namespace Jurassic.Compiler
         /// <returns> A new IdentifierToken instance. </returns>
         public static IdentifierToken CreateEscaped(string name)
         {
-            return new IdentifierToken(name);
+            return new IdentifierToken(name) { IsEscaped = true };
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether the identifier contains an escape sequence, so
+        /// that it cannot be a contextual keyword, e.g. "g\u0065t".  Only set for contextual
+        /// keywords.
+        /// </summary>
+        public bool IsEscaped
+        {
+            get;
+            private set;
         }
     }
 

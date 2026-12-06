@@ -76,6 +76,13 @@ namespace Jurassic.Compiler
         public ILLocalVariable ContainerVariable { get; set; }
 
         /// <summary>
+        /// A variable that contains the computed key of a method, which has already been
+        /// evaluated, or <c>null</c> to evaluate the computed name here.  Used when generating
+        /// code.
+        /// </summary>
+        public ILLocalVariable ComputedNameVariable { get; set; }
+
+        /// <summary>
         /// Generates CIL for the expression.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>
@@ -123,8 +130,13 @@ namespace Jurassic.Compiler
                 // Compute the name at runtime.
                 if (prefix != null)
                     generator.LoadString(prefix);
-                Name.ComputedName.GenerateCode(generator, optimizationInfo);
-                EmitConversion.ToAny(generator, Name.ComputedName.ResultType);
+                if (ComputedNameVariable != null)
+                    generator.LoadVariable(ComputedNameVariable);
+                else
+                {
+                    Name.ComputedName.GenerateCode(generator, optimizationInfo);
+                    EmitConversion.ToAny(generator, Name.ComputedName.ResultType);
+                }
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_GetFunctionName);
                 if (prefix != null)
                     generator.CallStatic(ReflectionHelpers.String_Concat_String_String);
@@ -198,6 +210,14 @@ namespace Jurassic.Compiler
         public bool IsAnonymous
         {
             get { return this.Name.HasStaticName && this.Name.StaticName.Length == 0 && !this.Name.IsGetter && !this.Name.IsSetter; }
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether this is an arrow function.
+        /// </summary>
+        public bool IsArrowFunction
+        {
+            get { return this.context.Kind == FunctionKind.Arrow; }
         }
 
         /// <summary>

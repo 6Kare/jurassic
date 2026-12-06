@@ -156,6 +156,14 @@ namespace Jurassic.Compiler
         internal static MethodInfo ReflectionHelpers_SetClassValue;
         internal static MethodInfo ReflectionHelpers_SetClassGetter;
         internal static MethodInfo ReflectionHelpers_SetClassSetter;
+        internal static MethodInfo ReflectionHelpers_CreatePrivateName;
+        internal static MethodInfo ReflectionHelpers_AddClassField;
+        internal static MethodInfo ReflectionHelpers_AddClassPrivateMethod;
+        internal static MethodInfo ReflectionHelpers_AddClassStaticBlock;
+        internal static MethodInfo ReflectionHelpers_InitializeStaticElements;
+        internal static MethodInfo ReflectionHelpers_PrivateGet;
+        internal static MethodInfo ReflectionHelpers_PrivateSet;
+        internal static MethodInfo ReflectionHelpers_PrivateIn;
         internal static MethodInfo ReflectionHelpers_GetCachedTemplateStringsArray;
         internal static MethodInfo ReflectionHelpers_CreateTemplateStringsArray;
         internal static MethodInfo ReflectionHelpers_InstanceOf;
@@ -356,6 +364,14 @@ namespace Jurassic.Compiler
             ReflectionHelpers_SetClassValue = GetStaticMethod(typeof(ReflectionHelpers), "SetClassValue", typeof(ObjectInstance), typeof(object), typeof(object));
             ReflectionHelpers_SetClassGetter = GetStaticMethod(typeof(ReflectionHelpers), "SetClassGetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
             ReflectionHelpers_SetClassSetter = GetStaticMethod(typeof(ReflectionHelpers), "SetClassSetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
+            ReflectionHelpers_CreatePrivateName = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreatePrivateName), typeof(string));
+            ReflectionHelpers_AddClassField = GetStaticMethod(typeof(ReflectionHelpers), nameof(AddClassField), typeof(FunctionInstance), typeof(object), typeof(UserDefinedFunction), typeof(bool), typeof(bool));
+            ReflectionHelpers_AddClassPrivateMethod = GetStaticMethod(typeof(ReflectionHelpers), nameof(AddClassPrivateMethod), typeof(FunctionInstance), typeof(object), typeof(UserDefinedFunction), typeof(int), typeof(bool));
+            ReflectionHelpers_AddClassStaticBlock = GetStaticMethod(typeof(ReflectionHelpers), nameof(AddClassStaticBlock), typeof(FunctionInstance), typeof(UserDefinedFunction));
+            ReflectionHelpers_InitializeStaticElements = GetStaticMethod(typeof(ReflectionHelpers), nameof(InitializeStaticElements), typeof(FunctionInstance));
+            ReflectionHelpers_PrivateGet = GetStaticMethod(typeof(ReflectionHelpers), nameof(PrivateGet), typeof(object), typeof(object));
+            ReflectionHelpers_PrivateSet = GetStaticMethod(typeof(ReflectionHelpers), nameof(PrivateSet), typeof(object), typeof(object), typeof(object));
+            ReflectionHelpers_PrivateIn = GetStaticMethod(typeof(ReflectionHelpers), nameof(PrivateIn), typeof(object), typeof(object));
 
             // Template literals
             ReflectionHelpers_GetCachedTemplateStringsArray = GetStaticMethod(typeof(ReflectionHelpers), nameof(GetCachedTemplateStringsArray), typeof(ScriptEngine), typeof(int));
@@ -809,6 +825,124 @@ namespace Jurassic.Compiler
                 obj.DefineProperty(key, new PropertyDescriptor(null, setter, Library.PropertyAttributes.NonEnumerable), throwOnError: false);
             else
                 obj.DefineProperty(key, new PropertyDescriptor(descriptor.Getter, setter, Library.PropertyAttributes.NonEnumerable), throwOnError: false);
+        }
+
+        /// <summary>
+        /// Creates a new private name, for a private name declared in a class body.
+        /// </summary>
+        /// <param name="description"> The private name, including the '#'. </param>
+        /// <returns> A new private name. </returns>
+        public static object CreatePrivateName(string description)
+        {
+            return new PrivateName(description);
+        }
+
+        /// <summary>
+        /// Adds a field to a class.
+        /// </summary>
+        /// <param name="classFunction"> The class. </param>
+        /// <param name="key"> The property key, or the private name. </param>
+        /// <param name="initializer"> The initializer, or <c>null</c> if the field has none. </param>
+        /// <param name="isStatic"> <c>true</c> for a static field. </param>
+        /// <param name="nameFunctionAfterKey"> <c>true</c> if the initializer is an anonymous
+        /// function definition which is named after the computed key. </param>
+        public static void AddClassField(FunctionInstance classFunction, object key, UserDefinedFunction initializer, bool isStatic, bool nameFunctionAfterKey)
+        {
+            ((ClassFunction)classFunction).AddField(key, initializer, isStatic, nameFunctionAfterKey);
+        }
+
+        /// <summary>
+        /// Adds a private method, getter or setter to a class.
+        /// </summary>
+        /// <param name="classFunction"> The class. </param>
+        /// <param name="name"> The private name. </param>
+        /// <param name="function"> The method, getter or setter. </param>
+        /// <param name="kind"> 0 for a method, 1 for a getter, 2 for a setter. </param>
+        /// <param name="isStatic"> <c>true</c> for a static method. </param>
+        public static void AddClassPrivateMethod(FunctionInstance classFunction, object name, UserDefinedFunction function, int kind, bool isStatic)
+        {
+            ((ClassFunction)classFunction).AddPrivateMethod((PrivateName)name, function, kind, isStatic);
+        }
+
+        /// <summary>
+        /// Adds a static block to a class.
+        /// </summary>
+        /// <param name="classFunction"> The class. </param>
+        /// <param name="body"> The body of the static block. </param>
+        public static void AddClassStaticBlock(FunctionInstance classFunction, UserDefinedFunction body)
+        {
+            ((ClassFunction)classFunction).AddStaticBlock(body);
+        }
+
+        /// <summary>
+        /// Adds the static private methods to a class, then defines its static fields and runs
+        /// its static blocks.
+        /// </summary>
+        /// <param name="classFunction"> The class. </param>
+        public static void InitializeStaticElements(FunctionInstance classFunction)
+        {
+            ((ClassFunction)classFunction).InitializeStaticElements();
+        }
+
+        /// <summary>
+        /// Finds the private element of an object, or throws a TypeError if the object does not
+        /// have it.
+        /// </summary>
+        private static PrivateElement FindPrivateElement(object obj, PrivateName name)
+        {
+            if (obj is ObjectInstance instance && instance.PrivateElements != null &&
+                instance.PrivateElements.TryGetValue(name, out var element))
+                return element;
+            throw new JavaScriptException(ErrorType.TypeError, $"Cannot access private member {name} from an object whose class did not declare it.");
+        }
+
+        /// <summary>
+        /// Gets the value of a private field, method or accessor, e.g. "obj.#x" (PrivateGet).
+        /// </summary>
+        /// <param name="obj"> The object. </param>
+        /// <param name="name"> The private name. </param>
+        /// <returns> The value. </returns>
+        public static object PrivateGet(object obj, object name)
+        {
+            var element = FindPrivateElement(obj, (PrivateName)name);
+            if (element.Kind != PrivateElementKind.Accessor)
+                return element.Value;
+            if (element.Getter == null)
+                throw new JavaScriptException(ErrorType.TypeError, $"'{name}' was defined without a getter.");
+            return element.Getter.CallLateBound(obj);
+        }
+
+        /// <summary>
+        /// Sets the value of a private field, or calls a private setter, e.g. "obj.#x = value"
+        /// (PrivateSet).
+        /// </summary>
+        /// <param name="obj"> The object. </param>
+        /// <param name="name"> The private name. </param>
+        /// <param name="value"> The value to set. </param>
+        public static void PrivateSet(object obj, object name, object value)
+        {
+            var element = FindPrivateElement(obj, (PrivateName)name);
+            if (element.Kind == PrivateElementKind.Field)
+                element.Value = value;
+            else if (element.Kind == PrivateElementKind.Method)
+                throw new JavaScriptException(ErrorType.TypeError, $"Private method {name} is not writable.");
+            else if (element.Setter == null)
+                throw new JavaScriptException(ErrorType.TypeError, $"'{name}' was defined without a setter.");
+            else
+                element.Setter.CallLateBound(obj, value);
+        }
+
+        /// <summary>
+        /// Implements "#x in obj".
+        /// </summary>
+        /// <param name="name"> The private name. </param>
+        /// <param name="obj"> The right-hand side value. </param>
+        /// <returns> <c>true</c> if the object has the private element. </returns>
+        public static bool PrivateIn(object name, object obj)
+        {
+            if (!(obj is ObjectInstance instance))
+                throw new JavaScriptException(ErrorType.TypeError, $"Cannot use 'in' operator to search for '{name}' in {TypeConverter.ToString(obj)}.");
+            return instance.PrivateElements != null && instance.PrivateElements.ContainsKey((PrivateName)name);
         }
 
         /// <summary>

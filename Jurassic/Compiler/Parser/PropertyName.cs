@@ -14,6 +14,7 @@ namespace Jurassic.Compiler
         Static = 4,
         Generator = 8,
         Async = 16,
+        Private = 32,
     }
 
     /// <summary>
@@ -83,6 +84,15 @@ namespace Jurassic.Compiler
         public bool IsAsync
         {
             get { return flags.HasFlag(PropertyNameFlags.Async); }
+        }
+
+        /// <summary>
+        /// Indicates whether the name is a private name, e.g. "#x".  The static name includes
+        /// the '#'.
+        /// </summary>
+        public bool IsPrivate
+        {
+            get { return flags.HasFlag(PropertyNameFlags.Private); }
         }
 
         /// <summary>

@@ -29,6 +29,40 @@ namespace Jurassic.Compiler
         private bool isAsync;
         private bool generatorDeclarationNotAllowed;
         private bool functionDeclarationIsIfStatementBody;
+        private bool argumentsNotAllowed;
+        private bool isStaticBlock;
+        private PrivateNameScope privateNameScope;
+
+        /// <summary>
+        /// The private names declared in a class body, and those used in it, which must be
+        /// declared in the class body or in an enclosing one.
+        /// </summary>
+        private sealed class PrivateNameScope
+        {
+            public PrivateNameScope(PrivateNameScope outer)
+            {
+                this.Outer = outer;
+            }
+
+            /// <summary>
+            /// The private names of the enclosing class body, or <c>null</c>.
+            /// </summary>
+            public PrivateNameScope Outer { get; }
+
+            /// <summary>
+            /// The declared names, in order, with what they are: a combination of
+            /// <see cref="PropertyNameFlags.Get"/>, <see cref="PropertyNameFlags.Set"/> and
+            /// <see cref="PropertyNameFlags.Static"/>, or <see cref="PropertyNameFlags.None"/>
+            /// for a field or method.
+            /// </summary>
+            public readonly Dictionary<string, PropertyNameFlags> Declared = new Dictionary<string, PropertyNameFlags>();
+            public readonly List<string> DeclaredNames = new List<string>();
+
+            /// <summary>
+            /// The names used, with the line number of the first use.
+            /// </summary>
+            public readonly List<KeyValuePair<string, int>> References = new List<KeyValuePair<string, int>>();
+        }
 
 
 
@@ -75,6 +109,8 @@ namespace Jurassic.Compiler
             result.hasNonSimpleParameters = false;
             result.isGenerator = false;
             result.isAsync = false;
+            result.argumentsNotAllowed = false;
+            result.isStaticBlock = false;
             return result;
         }
 
@@ -129,6 +165,13 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets a function that determines whether the code that calls a direct eval is
+        /// in a class body that declares a given private name, for parsing the eval code.  Can
+        /// be <c>null</c>.
+        /// </summary>
+        internal Func<string, bool> EvalPrivateNameResolver { get; set; }
+
+        /// <summary>
         /// The top-level scope.
         /// </summary>
         public Scope BaseScope
@@ -179,6 +222,10 @@ namespace Jurassic.Compiler
             // In an async function, "await" is a keyword.
             if (this.isAsync && name == "await")
                 throw new SyntaxErrorException("The variable name cannot be 'await' in an async function.", this.LineNumber, this.SourcePath);
+
+            // In a class static block, "await" is reserved.
+            if (this.isStaticBlock && name == "await")
+                throw new SyntaxErrorException("The variable name cannot be 'await' in a class static block.", this.LineNumber, this.SourcePath);
 
             // Record each occurance of a variable name.
             this.methodOptimizationHints.EncounteredVariable(name);
@@ -833,6 +880,8 @@ namespace Jurassic.Compiler
                 // "key: target" or the shorthand "name".
                 var keyToken = this.nextToken;
                 element.Key = ReadPropertyName(PropertyNameContext.AfterGetOrSet);
+                if (element.Key.IsPrivate)
+                    throw new SyntaxErrorException("Private names are only allowed in class bodies.", this.LineNumber, this.SourcePath);
                 if (this.nextToken == PunctuatorToken.Colon)
                 {
                     this.Consume();
@@ -1288,7 +1337,7 @@ namespace Jurassic.Compiler
         /// <returns> A return statement. </returns>
         private ReturnStatement ParseReturn()
         {
-            if (!IsInFunctionContext)
+            if (!IsInFunctionContext || this.isStaticBlock)
                 throw new SyntaxErrorException("Return statements are only allowed inside functions", this.LineNumber, this.SourcePath);
 
             var result = new ReturnStatement(this.labelsForCurrentStatement);
@@ -1693,11 +1742,17 @@ namespace Jurassic.Compiler
             // the enclosing generator or async function.
             var originalIsGenerator = this.isGenerator;
             var originalIsAsync = this.isAsync;
+            var originalArgumentsNotAllowed = this.argumentsNotAllowed;
+            var originalIsStaticBlock = this.isStaticBlock;
             this.isGenerator = false;
             this.isAsync = false;
+            this.argumentsNotAllowed = false;
+            this.isStaticBlock = false;
             var arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis, allowTrailingComma: !name.IsSetter);
             this.isGenerator = originalIsGenerator;
             this.isAsync = originalIsAsync;
+            this.argumentsNotAllowed = originalArgumentsNotAllowed;
+            this.isStaticBlock = originalIsStaticBlock;
 
             // Restore scope and methodOptimizationHints.
             this.methodOptimizationHints = originalMethodOptimizationHints;
@@ -1885,6 +1940,8 @@ namespace Jurassic.Compiler
 
                 // Extract the label name.
                 var labelName = ((NameExpression)expression).Name;
+                if (this.labelsForCurrentStatement.Contains(labelName))
+                    throw new SyntaxErrorException($"Label '{labelName}' has already been declared.", this.LineNumber, this.SourcePath);
                 this.labelsForCurrentStatement.Add(labelName);
 
                 // Read past the colon.
@@ -2115,6 +2172,7 @@ namespace Jurassic.Compiler
 
                 if ((this.nextToken is LiteralToken && (!(this.nextToken is TemplateLiteralToken) || this.expressionState == ParserExpressionState.Literal)) ||
                     (this.nextToken is IdentifierToken && !isAwaitOperator) ||
+                    this.nextToken is PrivateNameToken ||
                     this.nextToken == KeywordToken.Function ||
                     this.nextToken == KeywordToken.Class ||
                     this.nextToken == KeywordToken.This ||
@@ -2183,9 +2241,22 @@ namespace Jurassic.Compiler
                             (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess))
                             throw new SyntaxErrorException("'await' cannot be used as an identifier in an async function.", this.LineNumber, this.SourcePath);
 
+                        // "arguments" cannot be used in a class field initializer or static
+                        // block, nor "await" in a static block.
+                        if ((this.argumentsNotAllowed && identifierName == "arguments" || this.isStaticBlock && identifierName == "await") &&
+                            (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess) &&
+                            !(identifierName == "arguments" && root == null && GetTokenAfterNextToken() == PunctuatorToken.Colon))
+                            throw new SyntaxErrorException($"'{identifierName}' is not allowed in class field initializers or static initialization blocks.", this.LineNumber, this.SourcePath);
+
                         // Record each occurance of a variable name.
                         if (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess)
                             this.methodOptimizationHints.EncounteredVariable(identifierName);
+                    }
+                    else if (this.nextToken is PrivateNameToken privateNameToken)
+                    {
+                        // A private name, e.g. "this.#x" or "#x in obj".
+                        terminal = new PrivateNameExpression(this.currentScope, privateNameToken.Name);
+                        RecordPrivateNameReference(privateNameToken.Name);
                     }
                     else if (this.nextToken == KeywordToken.This)
                     {
@@ -2602,6 +2673,8 @@ namespace Jurassic.Compiler
                 // Read the property name.
                 var keyToken = this.nextToken;
                 var propertyName = ReadPropertyName(PropertyNameContext.ObjectLiteral);
+                if (propertyName.IsPrivate)
+                    throw new SyntaxErrorException("Private names are only allowed in class bodies.", this.LineNumber, this.SourcePath);
 
                 // Check if this is a getter or setter.
                 Expression propertyValue;
@@ -2626,7 +2699,8 @@ namespace Jurassic.Compiler
                 {
                     // A shorthand property with an initializer, e.g. "({ a = 1 } = o)".  Only
                     // valid in a destructuring assignment pattern.
-                    if ((this.isGenerator && propertyName.StaticName == "yield") || (this.isAsync && propertyName.StaticName == "await"))
+                    if ((this.isGenerator && propertyName.StaticName == "yield") || ((this.isAsync || this.isStaticBlock) && propertyName.StaticName == "await") ||
+                        (this.argumentsNotAllowed && propertyName.StaticName == "arguments"))
                         throw new SyntaxErrorException($"Unexpected '{propertyName.StaticName}' in shorthand property.", this.LineNumber, this.SourcePath);
                     this.Consume();
                     var initializer = ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBrace);
@@ -2637,7 +2711,8 @@ namespace Jurassic.Compiler
                 {
                     // The name must be an identifier reference.
                     if (!(keyToken is IdentifierToken) ||
-                        (this.isGenerator && propertyName.StaticName == "yield") || (this.isAsync && propertyName.StaticName == "await"))
+                        (this.isGenerator && propertyName.StaticName == "yield") || ((this.isAsync || this.isStaticBlock) && propertyName.StaticName == "await") ||
+                        (this.argumentsNotAllowed && propertyName.StaticName == "arguments"))
                         throw new SyntaxErrorException($"Unexpected '{propertyName.StaticName}' in shorthand property.", this.LineNumber, this.SourcePath);
 
                     // This is a shorthand property e.g. "var a = 1, b = 2, c = { a, b }" is the
@@ -2740,9 +2815,9 @@ namespace Jurassic.Compiler
                         return ReadPropertyName(PropertyNameContext.AfterAsync).WithFlags(PropertyNameFlags.Async);
 
                     var flags = PropertyNameFlags.None;
-                    if (identifierToken.Name == "get")
+                    if (identifierToken.Name == "get" && !identifierToken.IsEscaped)
                         flags = PropertyNameFlags.Get;
-                    else if (identifierToken.Name == "set")
+                    else if (identifierToken.Name == "set" && !identifierToken.IsEscaped)
                         flags = PropertyNameFlags.Set;
                     if (flags != PropertyNameFlags.None && (!(this.nextToken is PunctuatorToken) || this.nextToken == PunctuatorToken.LeftBracket))
                         return ReadPropertyName(PropertyNameContext.AfterGetOrSet).WithFlags(flags);
@@ -2761,6 +2836,11 @@ namespace Jurassic.Compiler
             {
                 // Generator method, e.g. "*name() { yield 1; }" (or "async *name() {}").
                 return ReadPropertyName(PropertyNameContext.AfterGetOrSet).WithFlags(PropertyNameFlags.Generator);
+            }
+            else if (token is PrivateNameToken privateNameToken)
+            {
+                // A private name in a class body, e.g. "#x() {}".
+                return new PropertyName(privateNameToken.Name).WithFlags(PropertyNameFlags.Private);
             }
             else if (token == PunctuatorToken.LeftBracket)
             {
@@ -3036,6 +3116,16 @@ namespace Jurassic.Compiler
         private Token GetTokenAfterOptionalChaining()
         {
             Debug.Assert(this.nextToken == PunctuatorToken.OptionalChaining);
+            return GetTokenAfterNextToken();
+        }
+
+        /// <summary>
+        /// Gets the token after the next token, without consuming any tokens, e.g. to tell
+        /// whether an identifier is a label.
+        /// </summary>
+        /// <returns> The token after the next token. </returns>
+        private Token GetTokenAfterNextToken()
+        {
             int start = this.lexer.BeginLookahead();
             var originalState = this.lexer.ParserExpressionState;
             try
@@ -3133,7 +3223,7 @@ namespace Jurassic.Compiler
                 }
 
                 // A slash after an operand is a division, otherwise it starts a regular expression.
-                state = token is IdentifierToken || token is LiteralToken ||
+                state = token is IdentifierToken || token is PrivateNameToken || token is LiteralToken ||
                     token == PunctuatorToken.RightParenthesis || token == PunctuatorToken.RightBracket ||
                     token == PunctuatorToken.RightBrace || token == KeywordToken.This || token == KeywordToken.Super ?
                     ParserExpressionState.Operator : ParserExpressionState.Literal;
@@ -3248,6 +3338,7 @@ namespace Jurassic.Compiler
                 this.Expect(PunctuatorToken.LeftBrace);
                 functionParser = CreateFunctionBodyParser(this, scope, methodOptimizationHints, codeContext);
                 functionParser.newTargetNotAllowed = newTargetNotAllowed;
+                functionParser.argumentsNotAllowed = this.argumentsNotAllowed;
                 functionParser.hasNonSimpleParameters = arguments.Any(a => !a.IsSimple);
                 functionParser.isAsync = isAsync;
                 body = functionParser.Parse();
@@ -3275,6 +3366,7 @@ namespace Jurassic.Compiler
                 conciseBody = true;
                 functionParser = CreateFunctionBodyParser(this, scope, methodOptimizationHints, codeContext);
                 functionParser.newTargetNotAllowed = newTargetNotAllowed;
+                functionParser.argumentsNotAllowed = this.argumentsNotAllowed;
                 functionParser.isAsync = isAsync;
                 body = functionParser.ParseArrowFunctionExpressionBody(endTokens);
                 this.nextToken = functionParser.nextToken;
@@ -3449,17 +3541,17 @@ namespace Jurassic.Compiler
             // Read the left brace.
             this.Expect(PunctuatorToken.LeftBrace);
 
-            // Create a new scope to store the class name, if one was supplied.
-            var scope = this.currentScope;
+            // Create a new scope to store the class name, if one was supplied, and the private
+            // names.
+            var scope = Scope.CreateBlockScope(this.currentScope);
             if (className != null)
-            {
-                scope = Scope.CreateBlockScope(this.currentScope);
                 scope.DeclareVariable(KeywordToken.Let, className);
-            }
+            var privateNames = new PrivateNameScope(this.privateNameScope);
+            this.privateNameScope = privateNames;
             using (CreateScopeContext(scope))
             {
 
-                var members = new List<FunctionExpression>();
+                var members = new List<ClassElement>();
                 FunctionExpression constructor = null;
                 while (true)
                 {
@@ -3478,15 +3570,51 @@ namespace Jurassic.Compiler
                     var memberStartPosition = this.PositionAfterWhitespace;
 
                     // Read the name of the next class member.
-                    // This will start with 'get', 'set', 'constructor' or a function name.
-                    var memberName = ReadPropertyName(PropertyNameContext.ClassBody);
+                    // This will start with 'static', 'get', 'set', 'constructor' or a name.
+                    PropertyName memberName;
+                    if (this.nextToken == KeywordToken.Static)
+                    {
+                        Consume();
+                        if (this.nextToken == PunctuatorToken.LeftBrace)
+                        {
+                            // A static block, e.g. "static { init(); }".
+                            members.Add(new ClassElement(ClassElementKind.StaticBlock, new PropertyName(string.Empty).WithFlags(PropertyNameFlags.Static),
+                                ParseClassStaticBlock(memberStartPosition)));
+                            continue;
+                        }
+
+                        // "static" can also be the name of a method or field.
+                        if (this.nextToken == PunctuatorToken.LeftParenthesis || this.nextToken == PunctuatorToken.Assignment ||
+                            this.nextToken == PunctuatorToken.Semicolon || this.nextToken == PunctuatorToken.RightBrace)
+                            memberName = new PropertyName("static");
+                        else
+                            memberName = ReadPropertyName(PropertyNameContext.AfterStatic).WithFlags(PropertyNameFlags.Static);
+                    }
+                    else
+                        memberName = ReadPropertyName(PropertyNameContext.ClassBody);
+
+                    // A private name cannot be "#constructor".
+                    if (memberName.IsPrivate && memberName.StaticName == "#constructor")
+                        throw new SyntaxErrorException("Classes may not have a private element named '#constructor'.", this.LineNumber, this.SourcePath);
+
+                    // Anything other than a method is a field, e.g. "x = 1;" or "#y;".
+                    if (this.nextToken != PunctuatorToken.LeftParenthesis &&
+                        !memberName.IsGetter && !memberName.IsSetter && !memberName.IsGenerator && !memberName.IsAsync)
+                    {
+                        members.Add(ParseClassField(memberName, memberStartPosition));
+                        if (memberName.IsPrivate)
+                            DeclarePrivateName(memberName);
+                        continue;
+                    }
 
                     // Determine the parser context.
-                    bool isConstructor = memberName.HasStaticName && memberName.StaticName == "constructor";
+                    bool isConstructor = !memberName.IsStatic && !memberName.IsPrivate && memberName.HasStaticName && memberName.StaticName == "constructor";
                     if (isConstructor && memberName.IsGenerator)
                         throw new SyntaxErrorException("A class constructor cannot be a generator.", this.LineNumber, this.SourcePath);
                     if (isConstructor && memberName.IsAsync)
                         throw new SyntaxErrorException("A class constructor cannot be async.", this.LineNumber, this.SourcePath);
+                    if (isConstructor && (memberName.IsGetter || memberName.IsSetter))
+                        throw new SyntaxErrorException("A class constructor cannot be a getter or setter.", this.LineNumber, this.SourcePath);
                     var parserContext = isConstructor ? (extends != null ? CodeContext.DerivedConstructor : CodeContext.Constructor) : CodeContext.ClassFunction;
 
                     // Parse the function declaration.
@@ -3499,7 +3627,7 @@ namespace Jurassic.Compiler
                         isGenerator: memberName.IsGenerator,
                         isAsync: memberName.IsAsync);
 
-                    if (memberName.HasStaticName && memberName.StaticName == "constructor")
+                    if (isConstructor)
                     {
                         // Only one constructor is allowed.
                         if (constructor == null)
@@ -3507,13 +3635,17 @@ namespace Jurassic.Compiler
                         else
                             throw new SyntaxErrorException("A class may only have one constructor.", this.LineNumber, this.SourcePath);
                     }
-                    else if (memberName.IsStatic && memberName.HasStaticName && memberName.StaticName == "prototype")
+                    else if (memberName.IsStatic && !memberName.IsPrivate && memberName.HasStaticName && memberName.StaticName == "prototype")
                     {
                         // A static function called 'prototype' is not allowed.
                         throw new SyntaxErrorException("Classes may not have a static property named 'prototype'.", this.LineNumber, this.SourcePath);
                     }
                     else
-                        members.Add(expression);
+                    {
+                        members.Add(new ClassElement(ClassElementKind.Method, memberName, expression));
+                        if (memberName.IsPrivate)
+                            DeclarePrivateName(memberName);
+                    }
                 }
 
                 // The end token '}' will be consumed by the parent function.
@@ -3522,9 +3654,149 @@ namespace Jurassic.Compiler
                 // Restore strict mode.
                 this.StrictMode = originalStrictMode;
 
-                return new ClassExpression(this.currentScope, className, extends, constructor, members);
+                // Each private name used in the class body must be declared in it or in an
+                // enclosing class body.  The private names are stored in hidden variables of
+                // the class scope.
+                this.privateNameScope = privateNames.Outer;
+                foreach (var reference in privateNames.References)
+                {
+                    if (!privateNames.Declared.ContainsKey(reference.Key))
+                        RecordPrivateNameReference(reference.Key, reference.Value);
+                }
+                foreach (var name in privateNames.DeclaredNames)
+                    scope.DeclareVariable(KeywordToken.Const, name);
+
+                return new ClassExpression(this.currentScope, className, extends, constructor, members, privateNames.DeclaredNames);
 
             }
+        }
+
+        /// <summary>
+        /// Parses a class field, after its name, e.g. the " = 1;" in "x = 1;".
+        /// </summary>
+        /// <param name="name"> The name of the field. </param>
+        /// <param name="startPosition"> The position of the start of the field. </param>
+        /// <returns> A class element. </returns>
+        private ClassElement ParseClassField(PropertyName name, SourceCodePosition startPosition)
+        {
+            // A field cannot be called "constructor", and a static field cannot be called
+            // "prototype" either.
+            if (name.HasStaticName && !name.IsPrivate &&
+                (name.StaticName == "constructor" || (name.IsStatic && name.StaticName == "prototype")))
+                throw new SyntaxErrorException($"Classes may not have a field named '{name.StaticName}'.", this.LineNumber, this.SourcePath);
+
+            // The initializer is optional.
+            FunctionExpression initializer = null;
+            bool nameFunctionAfterKey = false;
+            if (this.nextToken == PunctuatorToken.Assignment)
+            {
+                Consume();
+
+                // The initializer is evaluated like a method with no parameters which returns
+                // the value, with 'this' set to the object being constructed (or the class).
+                var scope = Scope.CreateFunctionScope(string.Empty, null);
+                this.methodOptimizationHints.HasNestedFunction = true;
+                var functionParser = CreateFunctionBodyParser(this, scope, new MethodOptimizationHints(), CodeContext.ClassFunction);
+                functionParser.argumentsNotAllowed = true;
+                var body = functionParser.ParseArrowFunctionExpressionBody(new Token[] { PunctuatorToken.Semicolon, PunctuatorToken.RightBrace });
+                this.nextToken = functionParser.nextToken;
+                this.consumedLineTerminator = functionParser.consumedLineTerminator;
+                this.positionBeforeWhitespace = functionParser.positionBeforeWhitespace;
+                this.positionAfterWhitespace = functionParser.positionAfterWhitespace;
+                this.lexer.StrictMode = this.StrictMode;
+
+                // An anonymous function is named after the field.
+                var value = ((ReturnStatement)((BlockStatement)body).Statements[0]).Value;
+                if (name.HasStaticName)
+                    FunctionExpression.InferName(value, name.StaticName);
+                else
+                    nameFunctionAfterKey = FunctionExpression.IsAnonymousFunctionDefinition(value);
+
+                var options = this.options.Clone();
+                options.ForceStrictMode = true;
+                var context = new FunctionMethodGenerator(new PropertyName(string.Empty), FunctionDeclarationType.Expression,
+                    new List<FunctionArgument>(), string.Empty, body, scope, this.SourcePath,
+                    new SourceCodeSpan(startPosition, this.PositionBeforeWhitespace), options);
+                context.MethodOptimizationHints = functionParser.methodOptimizationHints;
+                initializer = new FunctionExpression(context, this.currentScope);
+            }
+
+            // A field ends with a semi-colon, which can be inserted automatically.
+            if (this.nextToken == PunctuatorToken.Semicolon)
+                Consume();
+            else if (this.nextToken != PunctuatorToken.RightBrace && !this.consumedLineTerminator)
+                throw new SyntaxErrorException($"Expected ';' but found {Token.ToText(this.nextToken)}", this.LineNumber, this.SourcePath);
+
+            return new ClassElement(ClassElementKind.Field, name, initializer) { NameFunctionAfterKey = nameFunctionAfterKey };
+        }
+
+        /// <summary>
+        /// Parses a class static block, after the "static" keyword, e.g. "{ init(); }".
+        /// </summary>
+        /// <param name="startPosition"> The position of the start of the static block. </param>
+        /// <returns> A function expression for the body of the static block. </returns>
+        private FunctionExpression ParseClassStaticBlock(SourceCodePosition startPosition)
+        {
+            // The block is evaluated like a method with no parameters, with 'this' set to the
+            // class.
+            this.Expect(PunctuatorToken.LeftBrace);
+            var scope = Scope.CreateFunctionScope(string.Empty, null);
+            this.methodOptimizationHints.HasNestedFunction = true;
+            var functionParser = CreateFunctionBodyParser(this, scope, new MethodOptimizationHints(), CodeContext.ClassFunction);
+            functionParser.argumentsNotAllowed = true;
+            functionParser.isStaticBlock = true;
+            var body = functionParser.Parse();
+            this.nextToken = functionParser.nextToken;
+            this.lexer.StrictMode = this.StrictMode;
+            this.Expect(PunctuatorToken.RightBrace);
+
+            var options = this.options.Clone();
+            options.ForceStrictMode = true;
+            var context = new FunctionMethodGenerator(new PropertyName(string.Empty), FunctionDeclarationType.Expression,
+                new List<FunctionArgument>(), string.Empty, body, scope, this.SourcePath,
+                new SourceCodeSpan(startPosition, this.PositionBeforeWhitespace), options);
+            context.MethodOptimizationHints = functionParser.methodOptimizationHints;
+            return new FunctionExpression(context, this.currentScope);
+        }
+
+        /// <summary>
+        /// Declares a private name in the current class body.  A private name can only be
+        /// declared once, except for a getter and a setter.
+        /// </summary>
+        /// <param name="name"> The name of the private field, method or accessor. </param>
+        private void DeclarePrivateName(PropertyName name)
+        {
+            var kind = name.IsGetter ? PropertyNameFlags.Get : name.IsSetter ? PropertyNameFlags.Set : PropertyNameFlags.None;
+            if (kind != PropertyNameFlags.None && name.IsStatic)
+                kind |= PropertyNameFlags.Static;
+            if (this.privateNameScope.Declared.TryGetValue(name.StaticName, out var existing))
+            {
+                // A getter and a setter (both static, or neither) can share a name.
+                bool isPair = kind != PropertyNameFlags.None && existing != PropertyNameFlags.None &&
+                    (existing ^ kind) == (PropertyNameFlags.Get | PropertyNameFlags.Set);
+                if (!isPair)
+                    throw new SyntaxErrorException($"Duplicate private name {name.StaticName}.", this.LineNumber, this.SourcePath);
+                this.privateNameScope.Declared[name.StaticName] = existing | kind;
+                return;
+            }
+            this.privateNameScope.Declared.Add(name.StaticName, kind);
+            this.privateNameScope.DeclaredNames.Add(name.StaticName);
+        }
+
+        /// <summary>
+        /// Records the use of a private name, which must be declared in the enclosing class
+        /// body (or in a class body that encloses it).
+        /// </summary>
+        /// <param name="name"> The private name. </param>
+        /// <param name="lineNumber"> The line number of the use, or 0 for the current line. </param>
+        private void RecordPrivateNameReference(string name, int lineNumber = 0)
+        {
+            if (lineNumber == 0)
+                lineNumber = this.LineNumber;
+            if (this.privateNameScope != null)
+                this.privateNameScope.References.Add(new KeyValuePair<string, int>(name, lineNumber));
+            else if (this.EvalPrivateNameResolver == null || !this.EvalPrivateNameResolver(name))
+                throw new SyntaxErrorException($"Private field '{name}' must be declared in an enclosing class.", lineNumber, this.SourcePath);
         }
     }
 

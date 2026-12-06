@@ -208,6 +208,26 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Checks the expression is valid and throws a SyntaxErrorException if not.
+        /// </summary>
+        /// <param name="context"> Indicates where the code is located e.g. inside a function, or a constructor, etc. </param>
+        /// <param name="lineNumber"> The line number to use when throwing an exception. </param>
+        /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
+        public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
+        {
+            // A private member cannot be deleted, e.g. "delete this.#x".
+            if (this.OperatorType == OperatorType.Delete && this.OperandCount == 1)
+            {
+                var operand = this.GetRawOperand(0);
+                while (operand is GroupingExpression grouping)
+                    operand = grouping.Operand;
+                if (operand is MemberAccessExpression memberAccess && memberAccess.IsPrivate)
+                    throw new SyntaxErrorException("Private fields cannot be deleted.", lineNumber, sourcePath);
+            }
+            base.CheckValidity(context, lineNumber, sourcePath);
+        }
+
+        /// <summary>
         /// Generates CIL for the delete expression.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>

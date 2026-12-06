@@ -317,6 +317,12 @@ namespace Jurassic.Compiler
                 this.lastSignificantToken = ReadLineTerminator(c1);
                 return this.lastSignificantToken;
             }
+            else if (c1 == '#')
+            {
+                // A private name in a class body, e.g. "#x".
+                this.lastSignificantToken = ReadPrivateName();
+                return this.lastSignificantToken;
+            }
             else if (c1 == '/')
             {
                 // Comment or divide or regular expression.
@@ -353,14 +359,14 @@ namespace Jurassic.Compiler
                 {
                     // ECMAScript 6 extended unicode escape sequence.
                     string extendedCharacter = ReadExtendedUnicodeSequence();
-                    if (extendedCharacter.Length == 1 && IsIdentifierChar(extendedCharacter[0]) == false)
+                    if (extendedCharacter.Length == 1 && (IsIdentifierStartChar(extendedCharacter[0]) == false || extendedCharacter[0] == '\\'))
                         throw new SyntaxErrorException("Invalid character in identifier.", this.lineNumber, this.Source.Path);
                     name.Append(extendedCharacter);
                 }
                 else
                 {
                     firstChar = ReadHexEscapeSequence(4);
-                    if (IsIdentifierChar(firstChar) == false)
+                    if (IsIdentifierStartChar(firstChar) == false || firstChar == '\\')
                         throw new SyntaxErrorException("Invalid character in identifier.", this.lineNumber, this.Source.Path);
                     name.Append((char)firstChar);
                 }
@@ -409,13 +415,26 @@ namespace Jurassic.Compiler
                 }
             }
 
-            // "async", "await" and "let" (outside strict mode) cannot contain escape sequences
-            // when used as keywords.
-            if (containsEscape && (name.ToString() == "async" || name.ToString() == "await" || (name.ToString() == "let" && !this.StrictMode)))
+            // "async", "await", "get", "set" and "let" (outside strict mode) cannot contain
+            // escape sequences when used as keywords.
+            if (containsEscape && (name.ToString() == "async" || name.ToString() == "await" || (name.ToString() == "let" && !this.StrictMode) ||
+                name.ToString() == "get" || name.ToString() == "set"))
                 return IdentifierToken.CreateEscaped(name.ToString());
 
             // Check if the identifier is actually a keyword, boolean literal, or null literal.
             return KeywordToken.FromString(name.ToString(), this.CompatibilityMode, this.StrictMode);
+        }
+
+        /// <summary>
+        /// Reads a private name, e.g. "#x".  The '#' has already been read.
+        /// </summary>
+        /// <returns> A private name token. </returns>
+        private Token ReadPrivateName()
+        {
+            int c = ReadNextChar();
+            if (IsIdentifierStartChar(c) == false)
+                throw new SyntaxErrorException("Invalid or unexpected token '#'.", this.lineNumber, this.Source.Path);
+            return new PrivateNameToken("#" + ReadIdentifier(c).Text);
         }
 
         /// <summary>
@@ -948,6 +967,7 @@ namespace Jurassic.Compiler
                         // regular expression literal.
                         isDivisionOperator =
                             this.lastSignificantToken is IdentifierToken ||
+                            this.lastSignificantToken is PrivateNameToken ||
                             this.lastSignificantToken is LiteralToken ||
                             this.lastSignificantToken == PunctuatorToken.RightParenthesis ||
                             this.lastSignificantToken == PunctuatorToken.Increment ||
@@ -1088,7 +1108,8 @@ namespace Jurassic.Compiler
                 cat == UnicodeCategory.TitlecaseLetter ||
                 cat == UnicodeCategory.ModifierLetter ||
                 cat == UnicodeCategory.OtherLetter ||
-                cat == UnicodeCategory.LetterNumber;
+                cat == UnicodeCategory.LetterNumber ||
+                IsOtherIdentifierStartChar(c);
         }
 
         /// <summary>
@@ -1112,7 +1133,20 @@ namespace Jurassic.Compiler
                 cat == UnicodeCategory.DecimalDigitNumber ||
                 cat == UnicodeCategory.ConnectorPunctuation ||
                 c == 0x200C ||  // Zero-width non-joiner.
-                c == 0x200D;    // Zero-width joiner.
+                c == 0x200D ||  // Zero-width joiner.
+                IsOtherIdentifierStartChar(c) ||
+                c == 0x00B7 || c == 0x0387 || (c >= 0x1369 && c <= 0x1371) || c == 0x19DA;  // Other_ID_Continue.
+        }
+
+        /// <summary>
+        /// Determines if the given character has the Other_ID_Start property, i.e. it can start
+        /// an identifier although its general category is not a letter.
+        /// </summary>
+        /// <param name="c"> The character to test. </param>
+        /// <returns> <c>true</c> if the character has the Other_ID_Start property. </returns>
+        private static bool IsOtherIdentifierStartChar(int c)
+        {
+            return c == 0x1885 || c == 0x1886 || c == 0x2118 || c == 0x212E || c == 0x309B || c == 0x309C;
         }
 
         /// <summary>

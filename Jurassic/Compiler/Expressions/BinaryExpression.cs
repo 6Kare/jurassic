@@ -782,6 +782,20 @@ namespace Jurassic.Compiler
                         throw new SyntaxErrorException("The ?? operator cannot be mixed with && or || without parentheses.", lineNumber, sourcePath);
                 }
             }
+
+            // An arrow function cannot be the operand of a binary operator, e.g. "a in () => {}".
+            for (int i = 0; i < this.OperandCount; i++)
+            {
+                if (this.GetRawOperand(i) is FunctionExpression function && function.IsArrowFunction)
+                    throw new SyntaxErrorException("Unexpected arrow function.", lineNumber, sourcePath);
+            }
+
+            // A private name can be the left operand of 'in', e.g. "#x in obj".
+            if (this.OperatorType == OperatorType.In && this.OperandCount == 2 && this.GetRawOperand(0) is PrivateNameExpression)
+            {
+                this.GetRawOperand(1).CheckValidity(context, lineNumber, sourcePath);
+                return;
+            }
             base.CheckValidity(context, lineNumber, sourcePath);
         }
 
@@ -864,6 +878,16 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         private void GenerateIn(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
+            // "#x in obj" checks whether the object has the private element.
+            if (this.Left is PrivateNameExpression)
+            {
+                this.Left.GenerateCode(generator, optimizationInfo);
+                this.Right.GenerateCode(generator, optimizationInfo);
+                EmitConversion.ToAny(generator, this.Right.ResultType);
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_PrivateIn);
+                return;
+            }
+
             // Emit the left-hand side expression and convert it to a string.
             this.Left.GenerateCode(generator, optimizationInfo);
             EmitConversion.ToPropertyKey(generator, this.Left.ResultType);

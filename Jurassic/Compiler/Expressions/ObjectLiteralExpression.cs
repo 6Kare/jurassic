@@ -93,8 +93,9 @@ namespace Jurassic.Compiler
                     property.Name.ComputedName.GenerateCode(generator, optimizationInfo);
                     EmitConversion.ToPropertyKey(generator, property.Name.ComputedName.ResultType);
 
-                    // An anonymous function is named after the key.
-                    if (!property.Name.IsGetter && !property.Name.IsSetter && FunctionExpression.IsAnonymousFunctionDefinition(property.Value))
+                    // An anonymous function is named after the key, and so is a method (without
+                    // evaluating the key again).
+                    if (property.Value is FunctionExpression || FunctionExpression.IsAnonymousFunctionDefinition(property.Value))
                     {
                         computedKey = generator.CreateTemporaryVariable(typeof(object));
                         generator.Duplicate();
@@ -106,9 +107,11 @@ namespace Jurassic.Compiler
                 if (property.Value is FunctionExpression functionExpression)
                 {
                     functionExpression.ContainerVariable = containerVariable;
+                    functionExpression.ComputedNameVariable = functionExpression.Name.HasStaticName ? null : computedKey;
                     property.Value.GenerateCode(generator, optimizationInfo);
                     generator.ReinterpretCast(typeof(UserDefinedFunction));
                     functionExpression.ContainerVariable = null;
+                    functionExpression.ComputedNameVariable = null;
                 }
                 else
                 {
@@ -117,8 +120,11 @@ namespace Jurassic.Compiler
                 }
                 if (computedKey != null)
                 {
-                    generator.LoadVariable(computedKey);
-                    generator.Call(ReflectionHelpers.ReflectionHelpers_SetFunctionNameFromKey);
+                    if (!property.Name.IsGetter && !property.Name.IsSetter && FunctionExpression.IsAnonymousFunctionDefinition(property.Value))
+                    {
+                        generator.LoadVariable(computedKey);
+                        generator.Call(ReflectionHelpers.ReflectionHelpers_SetFunctionNameFromKey);
+                    }
                     generator.ReleaseTemporaryVariable(computedKey);
                 }
                 

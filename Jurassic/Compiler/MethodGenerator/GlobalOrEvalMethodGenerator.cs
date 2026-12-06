@@ -32,6 +32,12 @@ namespace Jurassic.Compiler
         public GeneratorContext Context { get; private set; }
 
         /// <summary>
+        /// Gets or sets the scope of the code that calls a direct eval, which determines the
+        /// private names the eval code can use.  Can be <c>null</c>.
+        /// </summary>
+        internal RuntimeScope EvalCallerScope { get; set; }
+
+        /// <summary>
         /// Gets a name for the generated method.
         /// </summary>
         /// <returns> A name for the generated method. </returns>
@@ -80,6 +86,8 @@ namespace Jurassic.Compiler
                 }
 
                 var parser = new Parser(lexer, this.Options, Scope.CreateGlobalOrEvalScope(parserContext), parserContext);
+                if (this.EvalCallerScope != null)
+                    parser.EvalPrivateNameResolver = this.EvalCallerScope.HasPrivateName;
                 
                 this.AbstractSyntaxTree = parser.Parse();
                 this.StrictMode = parser.StrictMode;

@@ -26,6 +26,14 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets a value that indicates whether this is a private member access, e.g. "a.#b".
+        /// </summary>
+        public bool IsPrivate
+        {
+            get { return this.OperatorType == OperatorType.MemberAccess && this.OperandCount >= 2 && this.GetRawOperand(1) is PrivateNameExpression; }
+        }
+
+        /// <summary>
         /// Gets the type that results from evaluating this expression.
         /// </summary>
         public override PrimitiveType ResultType
@@ -71,6 +79,11 @@ namespace Jurassic.Compiler
             /// Dynamic property access e.g. a[someVariable]
             /// </summary>
             Dynamic,
+
+            /// <summary>
+            /// Private member access e.g. a.#b
+            /// </summary>
+            Private,
         }
 
         /// <summary>
@@ -85,6 +98,11 @@ namespace Jurassic.Compiler
             // Right-hand-side can be a property name (a.b)
             if (this.OperatorType == OperatorType.MemberAccess)
             {
+                if (this.GetOperand(1) is PrivateNameExpression privateName)
+                {
+                    propertyName = privateName.Name;
+                    return TypeOfMemberAccess.Private;
+                }
                 var rhs = this.GetOperand(1) as NameExpression;
                 if (rhs == null)
                     throw new SyntaxErrorException("Invalid member access", optimizationInfo.SourceSpan.StartLine, optimizationInfo.Source.Path, optimizationInfo.FunctionName);
@@ -155,6 +173,16 @@ namespace Jurassic.Compiler
                 // Load the left-hand side and convert to an object instance.
                 GenerateBase(generator, optimizationInfo, nullLabel);
             }
+            else if (memberAccessType == TypeOfMemberAccess.Private)
+            {
+                // Private member access (e.g. x = y.#property)
+                // --------------------------------------------
+
+                // Load the left-hand side (which is not converted to an object), then the
+                // private name.
+                GenerateBase(generator, optimizationInfo, nullLabel, convertToObject: false);
+                this.GetOperand(1).GenerateCode(generator, optimizationInfo);
+            }
             else
             {
                 // Dynamic property access
@@ -178,12 +206,20 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         /// <param name="nullLabel"> The label to branch to if the optional chain this expression
         /// belongs to short-circuits, or <c>null</c>. </param>
-        private void GenerateBase(ILGenerator generator, OptimizationInfo optimizationInfo, ILLabel nullLabel)
+        /// <param name="convertToObject"> <c>false</c> to leave the value as it is, for a private
+        /// member access. </param>
+        private void GenerateBase(ILGenerator generator, OptimizationInfo optimizationInfo, ILLabel nullLabel, bool convertToObject = true)
         {
             var lhs = this.GetOperand(0);
             ContinueOptionalChain(optimizationInfo, nullLabel);
             lhs.GenerateCode(generator, optimizationInfo);
-            if (this.IsOptional && nullLabel != null)
+            if (!convertToObject)
+            {
+                EmitConversion.ToAny(generator, lhs.ResultType);
+                if (this.IsOptional && nullLabel != null)
+                    EmitOptionalCheck(generator, nullLabel);
+            }
+            else if (this.IsOptional && nullLabel != null)
             {
                 EmitConversion.ToAny(generator, lhs.ResultType);
                 EmitOptionalCheck(generator, nullLabel);
@@ -234,8 +270,8 @@ namespace Jurassic.Compiler
             }
             else
             {
-                // Dynamic property access
-                var arg1 = generator.CreateTemporaryVariable(typeof(ObjectInstance));
+                // Dynamic or private property access
+                var arg1 = generator.CreateTemporaryVariable(memberAccessType == TypeOfMemberAccess.Private ? typeof(object) : typeof(ObjectInstance));
                 var arg2 = generator.CreateTemporaryVariable(typeof(object));
                 generator.StoreVariable(arg2);
                 generator.StoreVariable(arg1);
@@ -303,6 +339,14 @@ namespace Jurassic.Compiler
                     generator.LoadString(propertyName);
                     generator.Call(ReflectionHelpers.ObjectInstance_Indexer_Object);
                 }
+            }
+            else if (memberAccessType == TypeOfMemberAccess.Private)
+            {
+                // Private member access
+                // ---------------------
+                // x = PrivateGet(y, #property)
+
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_PrivateGet);
             }
             else
             {
@@ -378,6 +422,15 @@ namespace Jurassic.Compiler
                 }
 
                 generator.ReleaseTemporaryVariable(value);
+            }
+            else if (memberAccessType == TypeOfMemberAccess.Private)
+            {
+                // Private member modification
+                // ---------------------------
+                // PrivateSet(object, #property, value)
+
+                EmitConversion.ToAny(generator, valueType);
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_PrivateSet);
             }
             else
             {
@@ -461,6 +514,14 @@ namespace Jurassic.Compiler
                     superExpression.IsInValidContext = true;
                 else
                     throw new SyntaxErrorException("'super' keyword unexpected here.", lineNumber, sourcePath);
+            }
+            if (this.IsPrivate)
+            {
+                // The private name itself is valid here.
+                if (GetRawOperand(0) is SuperExpression)
+                    throw new SyntaxErrorException("Unexpected private name after 'super'.", lineNumber, sourcePath);
+                GetRawOperand(0).CheckValidity(context, lineNumber, sourcePath);
+                return;
             }
             base.CheckValidity(context, lineNumber, sourcePath);
         }

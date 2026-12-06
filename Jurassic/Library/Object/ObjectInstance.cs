@@ -35,6 +35,9 @@ namespace Jurassic.Library
         // Stores flags related to this object.
         private ObjectFlags flags = ObjectFlags.Extensible;
 
+        // The private fields, methods and accessors of this object, or null if it has none.
+        internal Dictionary<PrivateName, PrivateElement> PrivateElements;
+
 
 
         //     INITIALIZATION
@@ -163,6 +166,21 @@ namespace Jurassic.Library
         public virtual ObjectInstance Prototype
         {
             get { return this.prototype; }
+        }
+
+        /// <summary>
+        /// Adds a private field, method or accessor to this object (PrivateFieldAdd,
+        /// PrivateMethodOrAccessorAdd).
+        /// </summary>
+        /// <param name="name"> The private name. </param>
+        /// <param name="element"> The private element. </param>
+        internal void AddPrivateElement(PrivateName name, PrivateElement element)
+        {
+            if (this.PrivateElements == null)
+                this.PrivateElements = new Dictionary<PrivateName, PrivateElement>();
+            else if (this.PrivateElements.ContainsKey(name))
+                throw new JavaScriptException(ErrorType.TypeError, $"Cannot initialize {name} twice on the same object.");
+            this.PrivateElements.Add(name, element);
         }
 
         /// <summary>

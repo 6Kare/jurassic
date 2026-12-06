@@ -290,6 +290,14 @@ namespace Jurassic
         {
             if (value is Symbol)
                 return value;
+
+            // An object can convert to a symbol.
+            if (value is ObjectInstance)
+            {
+                value = ToPrimitive(value, PrimitiveTypeHint.String);
+                if (value is Symbol)
+                    return value;
+            }
             return ToString(value);
         }
 

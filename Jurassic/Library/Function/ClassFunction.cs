@@ -12,6 +12,14 @@ namespace Jurassic.Library
     {
         private UserDefinedFunction constructor;
 
+        // The private methods and accessors, and the fields, that are added to each instance.
+        private List<ClassElementDefinition> instancePrivateMethods;
+        private List<ClassElementDefinition> instanceFields;
+
+        // The static private methods and accessors, and the static fields and blocks.
+        private List<ClassElementDefinition> staticPrivateMethods;
+        private List<ClassElementDefinition> staticElements;
+
         //     INITIALIZATION
         //_________________________________________________________________________________________
 
@@ -99,10 +107,12 @@ namespace Jurassic.Library
                 {
                     // This class doesn't extend from another class. Create a new object and set
                     // 'this' equal to the newly created object.
+                    var thisValue = ObjectInstance.CreateRawObject(newTarget.InstancePrototype);
+                    InitializeInstanceElements(thisValue);
                     context = ExecutionContext.CreateConstructContext(
                         engine: this.Engine,
                         parentScope: this.constructor.ParentScope,
-                        thisValue: ObjectInstance.CreateRawObject(newTarget.InstancePrototype),
+                        thisValue: thisValue,
                         executingFunction: this.constructor,
                         newTarget: newTarget,
                         functionContainer: this);
@@ -128,7 +138,9 @@ namespace Jurassic.Library
                 // Call the base class constructor.
                 if (Prototype is FunctionInstance super)
                 {
-                    return super.ConstructLateBound(newTarget, argumentValues);
+                    var result = super.ConstructLateBound(newTarget, argumentValues);
+                    InitializeInstanceElements(result);
+                    return result;
                 }
                 else
                     throw new JavaScriptException(ErrorType.TypeError, $"Super constructor {Prototype} of {Name} is not a constructor.");
@@ -136,7 +148,92 @@ namespace Jurassic.Library
             else
             {
                 // There's no constructor and no base class.
-                return ObjectInstance.CreateRawObject(newTarget.InstancePrototype);
+                var result = ObjectInstance.CreateRawObject(newTarget.InstancePrototype);
+                InitializeInstanceElements(result);
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// Adds a private method, getter or setter to the class.
+        /// </summary>
+        /// <param name="name"> The private name. </param>
+        /// <param name="function"> The method, getter or setter. </param>
+        /// <param name="kind"> 0 for a method, 1 for a getter, 2 for a setter. </param>
+        /// <param name="isStatic"> <c>true</c> if the method is added to the class itself rather
+        /// than to each instance. </param>
+        internal void AddPrivateMethod(PrivateName name, FunctionInstance function, int kind, bool isStatic)
+        {
+            if (isStatic)
+                ClassElementDefinition.AddPrivateMethod(ref this.staticPrivateMethods, name, function, kind);
+            else
+                ClassElementDefinition.AddPrivateMethod(ref this.instancePrivateMethods, name, function, kind);
+        }
+
+        /// <summary>
+        /// Adds a field to the class.
+        /// </summary>
+        /// <param name="key"> The property key, or the private name. </param>
+        /// <param name="initializer"> The initializer, or <c>null</c> if the field has none. </param>
+        /// <param name="isStatic"> <c>true</c> if the field is defined on the class itself rather
+        /// than on each instance. </param>
+        /// <param name="nameFunctionAfterKey"> <c>true</c> if the initializer is an anonymous
+        /// function definition which is named after the computed key. </param>
+        internal void AddField(object key, FunctionInstance initializer, bool isStatic, bool nameFunctionAfterKey)
+        {
+            var field = new ClassElementDefinition { Key = key, Function = initializer, NameFunctionAfterKey = nameFunctionAfterKey };
+            if (isStatic)
+                (this.staticElements ??= new List<ClassElementDefinition>()).Add(field);
+            else
+                (this.instanceFields ??= new List<ClassElementDefinition>()).Add(field);
+        }
+
+        /// <summary>
+        /// Adds a static block to the class.
+        /// </summary>
+        /// <param name="body"> The body of the static block. </param>
+        internal void AddStaticBlock(FunctionInstance body)
+        {
+            (this.staticElements ??= new List<ClassElementDefinition>()).Add(new ClassElementDefinition { Function = body });
+        }
+
+        /// <summary>
+        /// Adds the static private methods to the class, then defines the static fields and runs
+        /// the static blocks, in order.  Called once, at the end of the class definition.
+        /// </summary>
+        internal void InitializeStaticElements()
+        {
+            if (this.staticPrivateMethods != null)
+            {
+                foreach (var method in this.staticPrivateMethods)
+                    AddPrivateElement((PrivateName)method.Key, method.Method);
+                this.staticPrivateMethods = null;
+            }
+            if (this.staticElements != null)
+            {
+                var elements = this.staticElements;
+                this.staticElements = null;
+                foreach (var element in elements)
+                    element.Run(this);
+            }
+        }
+
+        /// <summary>
+        /// Adds the private methods to a new instance of the class, then defines its fields, in
+        /// order (InitializeInstanceElements).
+        /// </summary>
+        /// <param name="instance"> The object being constructed. </param>
+        internal void InitializeInstanceElements(ObjectInstance instance)
+        {
+            if (this.instancePrivateMethods != null)
+            {
+                foreach (var method in this.instancePrivateMethods)
+                    instance.AddPrivateElement((PrivateName)method.Key, method.Method);
+            }
+            if (this.instanceFields != null)
+            {
+                foreach (var field in this.instanceFields)
+                    field.Run(instance);
             }
         }
 

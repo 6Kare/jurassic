@@ -1351,6 +1351,7 @@ namespace Jurassic
             var evalGen = new GlobalOrEvalMethodGenerator(new StringScriptSource(code, "eval"),
                 options,
                 GlobalOrEvalMethodGenerator.GeneratorContext.Eval);
+            evalGen.EvalCallerScope = scope;
 
             // Make sure the eval cache doesn't get too big.  TODO: add some sort of LRU strategy?
             //if (evalCache.Count > 100)
