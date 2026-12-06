@@ -855,6 +855,32 @@ namespace Jurassic
             set;
         }
 
+        /// <summary>
+        /// Gets or sets whether a script can declare a global name that an earlier script run by
+        /// this engine declared, when one of the two declarations is a let, const or class
+        /// declaration. The later declaration then replaces the earlier one (a let, const or class
+        /// declaration shadows a global var). The default is <c>false</c>: such a declaration
+        /// throws a SyntaxError, as the ECMAScript specification requires. Declaring a let, const
+        /// or class named <c>undefined</c>, <c>NaN</c> or <c>Infinity</c> is always an error.
+        /// </summary>
+        /// <remarks>
+        /// The global let, const and class bindings of a script are visible to the scripts that
+        /// the engine runs later (and they are not properties of the global object).  Setting this
+        /// property allows the same script, or scripts that declare the same names, to run more
+        /// than once on one engine.
+        /// </remarks>
+        public bool AllowGlobalLexicalRedeclaration
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
+        /// The global scope: the global object plus the global let, const and class bindings.
+        /// Created by <see cref="RuntimeScope.CreateGlobalScope"/>.
+        /// </summary>
+        internal RuntimeScope GlobalScope;
+
 
 
         //     EXECUTION

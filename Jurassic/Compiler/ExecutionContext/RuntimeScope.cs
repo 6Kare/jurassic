@@ -80,13 +80,17 @@ namespace Jurassic.Compiler
         private Dictionary<string, LocalValue> values;
 
         /// <summary>
-        /// Creates a global scope.
+        /// Gets the global scope of the given engine (the global environment): the global object,
+        /// plus the let, const and class bindings declared by the scripts the engine has run.
+        /// Every call for the same engine returns the same instance.
         /// </summary>
         /// <param name="engine"> The associated script engine. </param>
-        /// <returns> A new RuntimeScope instance. </returns>
+        /// <returns> The global RuntimeScope instance of the engine. </returns>
         public static RuntimeScope CreateGlobalScope(ScriptEngine engine)
         {
-            return new RuntimeScope(engine);
+            if (engine == null)
+                throw new ArgumentNullException(nameof(engine));
+            return engine.GlobalScope ??= new RuntimeScope(engine);
         }
 
         private RuntimeScope(ScriptEngine engine)
@@ -156,6 +160,82 @@ namespace Jurassic.Compiler
             {
                 foreach (string variableName in constNames)
                     values[variableName] = new LocalValue { Flags = LocalFlags.ReadOnly };
+            }
+        }
+
+        /// <summary>
+        /// Declares the bindings of a script in this global scope (GlobalDeclarationInstantiation):
+        /// var and function names become properties of the global object, let, const and class
+        /// names become (uninitialized) bindings of this scope, so that later scripts see them.
+        /// Nothing is declared if one of the names cannot be.
+        /// </summary>
+        /// <param name="varNames"> The var and function names, or <c>null</c>. </param>
+        /// <param name="letNames"> The let and class names, or <c>null</c>. </param>
+        /// <param name="constNames"> The const names, or <c>null</c>. </param>
+        /// <returns> This scope. </returns>
+        internal RuntimeScope DeclareGlobalBindings(string[] varNames, string[] letNames, string[] constNames)
+        {
+            // Check every name first.
+            bool allowRedeclaration = Engine.AllowGlobalLexicalRedeclaration;
+            CheckGlobalLexicalNames(letNames, allowRedeclaration);
+            CheckGlobalLexicalNames(constNames, allowRedeclaration);
+            if (varNames != null && values != null && !allowRedeclaration)
+            {
+                foreach (var name in varNames)
+                    if (values.ContainsKey(name))
+                        throw new JavaScriptException(ErrorType.SyntaxError, $"Identifier '{name}' has already been declared.");
+            }
+
+            // Create the bindings.
+            if (varNames != null)
+            {
+                foreach (var name in varNames)
+                {
+                    // A var replaces a let, const or class binding of an earlier script if
+                    // AllowGlobalLexicalRedeclaration is set.
+                    values?.Remove(name);
+                    ScopeObject.InitializeMissingProperty(name, PropertyAttributes.Enumerable | PropertyAttributes.Writable);
+                }
+            }
+            if (letNames != null || constNames != null)
+            {
+                if (values == null)
+                    values = new Dictionary<string, LocalValue>();
+                if (letNames != null)
+                {
+                    foreach (var name in letNames)
+                        values[name] = new LocalValue();
+                }
+                if (constNames != null)
+                {
+                    foreach (var name in constNames)
+                        values[name] = new LocalValue { Flags = LocalFlags.ReadOnly };
+                }
+            }
+            return this;
+        }
+
+        /// <summary>
+        /// Throws a SyntaxError if a let, const or class name cannot be declared in this global
+        /// scope: it is already a let, const or class binding, or a non-configurable property of
+        /// the global object (such as a global var or <c>undefined</c>). If
+        /// <paramref name="allowRedeclaration"/> is set, only a non-configurable, read-only
+        /// property (<c>undefined</c>, <c>NaN</c>, <c>Infinity</c>) is an error.
+        /// </summary>
+        /// <param name="names"> The names to check, or <c>null</c>. </param>
+        /// <param name="allowRedeclaration"> The value of
+        /// <see cref="ScriptEngine.AllowGlobalLexicalRedeclaration"/>. </param>
+        private void CheckGlobalLexicalNames(string[] names, bool allowRedeclaration)
+        {
+            if (names == null)
+                return;
+            foreach (var name in names)
+            {
+                if (values != null && values.ContainsKey(name) && !allowRedeclaration)
+                    throw new JavaScriptException(ErrorType.SyntaxError, $"Identifier '{name}' has already been declared.");
+                var descriptor = ScopeObject.GetOwnPropertyDescriptor(name);
+                if (descriptor.Exists && !descriptor.IsConfigurable && (!allowRedeclaration || !descriptor.IsWritable))
+                    throw new JavaScriptException(ErrorType.SyntaxError, $"Identifier '{name}' has already been declared.");
             }
         }
 

@@ -299,7 +299,13 @@ namespace Jurassic.Compiler
         /// <returns> A new RuntimeScope instance. </returns>
         public RuntimeScope CreateRuntimeScope(RuntimeScope parent, ScopeType scopeType, string[] varNames, string[] letNames, string[] constNames)
         {
-            return new RuntimeScope(Engine, parent ?? ParentScope, scopeType, varNames, letNames, constNames);
+            parent = parent ?? ParentScope;
+
+            // The declarations of a script go into the global scope, which is shared by all the
+            // scripts run by the engine.
+            if (scopeType == ScopeType.Global && parent != null && parent == Engine.GlobalScope)
+                return parent.DeclareGlobalBindings(varNames, letNames, constNames);
+            return new RuntimeScope(Engine, parent, scopeType, varNames, letNames, constNames);
         }
     }
 }

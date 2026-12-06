@@ -62,6 +62,72 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void GlobalLexicalDeclarationsAreSharedBetweenScripts()
+        {
+            var engine = new ScriptEngine();
+            engine.Execute("let a = 1; const b = 2; class C { m() { return 3; } } function getA() { return a; }");
+            Assert.AreEqual(6, engine.Evaluate<int>("a + b + new C().m()"));
+            Assert.AreEqual("undefined", engine.Evaluate<string>("typeof globalThis.a"));
+            engine.Execute("a = 10");
+            Assert.AreEqual(10, engine.Evaluate<int>("getA()"));
+            Assert.AreEqual(12, engine.Evaluate<int>("(0, eval)('a + b')"));
+            Assert.AreEqual(12, engine.Evaluate<int>("new Function('return a + b')()"));
+            CompiledScript.Compile(new StringScriptSource("var fromCompiled = a + b;")).Execute(engine);
+            Assert.AreEqual(12, engine.Evaluate<int>("fromCompiled"));
+
+            // Assigning to a const binding fails.
+            Assert.AreEqual("TypeError", EvaluateExceptionType(engine, "b = 5"));
+        }
+
+        [TestMethod]
+        public void GlobalLexicalRedeclaration()
+        {
+            var engine = new ScriptEngine();
+            engine.Execute("let a = 1; var v = 1;");
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType(engine, "let a = 2"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType(engine, "var a"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType(engine, "let v"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType(engine, "let undefined"));
+
+            // Nothing is declared by a script whose declarations fail.
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType(engine, "let ok = 1; const a = 2;"));
+            Assert.AreEqual("undefined", engine.Evaluate<string>("typeof ok"));
+            Assert.AreEqual(1, engine.Evaluate<int>("a"));
+
+            // A binding whose declaration threw stays uninitialized.
+            Assert.AreEqual("ReferenceError", EvaluateExceptionType(engine, "let t1 = t2; let t2 = 1;"));
+            Assert.AreEqual("ReferenceError", EvaluateExceptionType(engine, "t2"));
+
+            // With AllowGlobalLexicalRedeclaration, a later script replaces the binding.
+            engine.AllowGlobalLexicalRedeclaration = true;
+            engine.Execute("const a = 5;");
+            Assert.AreEqual(5, engine.Evaluate<int>("a"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType(engine, "a = 6"));
+            engine.Execute("let a = 7;");
+            Assert.AreEqual(7, engine.Evaluate<int>("a"));
+            engine.Execute("var a = 8;");
+            Assert.AreEqual(8, engine.Evaluate<int>("globalThis.a"));
+            Assert.AreEqual(8, engine.Evaluate<int>("a"));
+            engine.Execute("let v = 9;");
+            Assert.AreEqual(9, engine.Evaluate<int>("v"));
+            Assert.AreEqual(1, engine.Evaluate<int>("globalThis.v"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType(engine, "let undefined"));
+        }
+
+        private static string EvaluateExceptionType(ScriptEngine engine, string script)
+        {
+            try
+            {
+                engine.Execute(script);
+            }
+            catch (JavaScriptException ex)
+            {
+                return ex.ErrorType.ToString();
+            }
+            return "No error was thrown";
+        }
+
+        [TestMethod]
         public void SetGlobalValue()
         {
             var engine = new ScriptEngine();

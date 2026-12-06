@@ -542,7 +542,11 @@ namespace Jurassic.TestSuiteRunner
             var engine = new ScriptEngine();
             var output = new StringBuilder();
             engine.SetGlobalFunction("print", new Action<object>(value => output.AppendLine(TypeConverter.ToString(value))));
-            engine.Execute("var $262 = { global: this, evalScript: function (source) { return (0, eval)(source); } };");
+            engine.Execute("var $262 = { global: this };");
+
+            // evalScript runs its argument as a new script (with its own global declarations).
+            ((ObjectInstance)engine.GetGlobalValue("$262"))["evalScript"] = new ClrStubFunction(engine, "evalScript", 1,
+                (e, thisObj, args) => e.Evaluate(TypeConverter.ToString(args.Length > 0 ? args[0] : Undefined.Value)));
 
             try
             {

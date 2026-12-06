@@ -52,7 +52,9 @@ namespace UnitTests
 
         protected virtual ScriptEngine InitializeScriptEngine()
         {
-            return new ScriptEngine();
+            // The tests of a thread share one engine and declare the same global let, const and
+            // class names in several scripts.
+            return new ScriptEngine { AllowGlobalLexicalRedeclaration = true };
         }
 
         protected virtual void OnBeforeExecute()
