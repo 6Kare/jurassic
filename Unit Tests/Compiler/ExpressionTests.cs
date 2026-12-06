@@ -827,6 +827,113 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void NullishCoalescing()
+        {
+            Assert.AreEqual(1, Evaluate("null ?? 1"));
+            Assert.AreEqual(2, Evaluate("undefined ?? 2"));
+            Assert.AreEqual(0, Evaluate("0 ?? 3"));
+            Assert.AreEqual("", Evaluate("'' ?? 4"));
+            Assert.AreEqual(false, Evaluate("false ?? 5"));
+            Assert.AreEqual(6, Evaluate("x = null; y = undefined; x ?? y ?? 6"));
+            Assert.AreEqual(Null.Value, Evaluate("undefined ?? null"));
+
+            // The right-hand side is only evaluated if needed.
+            Assert.AreEqual("5,7,1", Evaluate("n = 0; function f() { n++; return 7; } [5 ?? f(), null ?? f(), n].join()"));
+
+            // It cannot be mixed with && or || without parentheses.
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("a ?? b || c"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("a || b ?? c"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("a && b ?? c"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("a ?? b && c"));
+            Assert.AreEqual(1, Evaluate("a = null; b = 0; c = 1; (a ?? b) || c"));
+            Assert.AreEqual(1, Evaluate("a = null; b = 0; c = 1; a ?? (b || c)"));
+
+            // "?." followed by a digit is the conditional operator.
+            Assert.AreEqual(0.5, Evaluate("true ?.5 : 1"));
+
+            // In a generator, both branches must leave the same stack types.
+            Assert.AreEqual(1, Evaluate("function* g() { yield [(yield 0) ?? 1]; } it = g(); it.next(); it.next().value[0]"));
+        }
+
+        [TestMethod]
+        public void LogicalAssignment()
+        {
+            Assert.AreEqual("5,6,7", Evaluate("o = {a: 0, b: 1, c: null}; [o.a ||= 5, o.b &&= 6, o.c ??= 7].join()"));
+            Assert.AreEqual("1,0,2", Evaluate("o = {a: 1, b: 0, c: 2}; [o.a ||= 5, o.b &&= 6, o.c ??= 7].join()"));
+            Assert.AreEqual("9,1|2", Evaluate("arr = [null, 1]; i = 0; arr[i++] ??= 9; arr[i++] ??= 10; [arr.join(), i].join('|')"));
+            Assert.AreEqual(1, Evaluate("k = 'q'; oo = {}; oo[k] ||= 1; oo[k] ||= 2; oo.q"));
+            Assert.AreEqual(3, Evaluate("var z = null; z ??= 3; z"));
+
+            // The setter is only called when the value is assigned.
+            Assert.AreEqual("get,get,set,get", Evaluate(@"
+                log = [];
+                p = { get v() { log.push('get'); return 1; }, set v(x) { log.push('set'); } };
+                p.v ||= 2; p.v &&= 3; p.v ??= 4;
+                log.join()"));
+
+            // Assigning to a constant only throws if the assignment happens.
+            Assert.AreEqual(1, Evaluate("(function () { const c = 1; c ||= 2; return c; })()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("(function () { const c = 0; c ||= 2; })()"));
+
+            // An anonymous function is named after the variable.
+            Assert.AreEqual("g", Evaluate("var g; g ||= function () {}; g.name"));
+
+            // Only simple targets are allowed.
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("[a] ||= 1"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("({a} ??= 1)"));
+        }
+
+        [TestMethod]
+        public void OptionalChaining()
+        {
+            Execute("var o = {a: {b: {c: 1}}, n: null, f: function () { return this === o; }, arr: [10, 20]};");
+            Assert.AreEqual(1, Evaluate("o?.a.b.c"));
+            Assert.AreEqual(Undefined.Value, Evaluate("o.n?.b"));
+            Assert.AreEqual(Undefined.Value, Evaluate("o.n?.b.c.d"));
+            Assert.AreEqual(Undefined.Value, Evaluate("o.x?.y.z()"));
+            Assert.AreEqual(1, Evaluate("o?.['a'].b.c"));
+            Assert.AreEqual(20, Evaluate("o.arr?.[1]"));
+            Assert.AreEqual(Undefined.Value, Evaluate("o.n?.[1]"));
+            Assert.AreEqual(true, Evaluate("o.f?.()"));
+            Assert.AreEqual(Undefined.Value, Evaluate("o.g?.()"));
+            Assert.AreEqual(true, Evaluate("o?.f()"));
+            Assert.AreEqual("33,0.0", Evaluate("[{a: 33}?.a, 0?.toFixed(1)].join()"));
+
+            // A short-circuit skips the rest of the chain, including arguments and keys.
+            Assert.AreEqual(0, Evaluate("cnt = 0; function side() { cnt++; return 'a'; } o.n?.[side()]; o.n?.a[side()].b(side()); o.g?.(side()); cnt"));
+
+            // Parentheses end the chain.
+            Assert.AreEqual("TypeError", EvaluateExceptionType("(o.n?.a).b"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("(o.n?.a)()"));
+            Assert.AreEqual(true, Evaluate("(o?.f)()"));
+
+            // delete and typeof.
+            Assert.AreEqual(true, Evaluate("delete o.n?.a"));
+            Assert.AreEqual(true, Evaluate("x = {a: 1}; delete x?.a; !('a' in x)"));
+            Assert.AreEqual("undefined", Evaluate("typeof o.n?.a"));
+
+            // Combined with ??.
+            Assert.AreEqual("def", Evaluate("o.n?.b ?? 'def'"));
+
+            // "eval?.()" is an indirect eval.
+            Assert.AreEqual("undefined", Evaluate("(function () { var local = 1; return eval?.('typeof local'); })()"));
+
+            // Invalid uses.
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("a?.b = 1"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("(a?.b) = 1"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("a?.b++"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("new a?.b()"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("a?.`x`"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("a?.b`x`"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("[a?.b] = [1]"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("for (a?.b of []) ;"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("class C extends Object { m() { return super?.x; } }"));
+
+            // In a generator, both branches must leave the same stack types.
+            Assert.AreEqual(Undefined.Value, Evaluate("function* g() { return [(yield 0)?.a]; } it = g(); it.next(); it.next(null).value[0]"));
+        }
+
+        [TestMethod]
         public void Comma()
         {
             Assert.AreEqual(2, Evaluate("1, 2"));
@@ -1708,6 +1815,11 @@ namespace UnitTests
                 var original = getStrings();
                 var other = strings`foo`;
                 original === getStrings() && original !== other;"));
+
+            // A tagged template binds as tightly as a member access.
+            Assert.AreEqual(34, Evaluate("function f2() { return {a: 33}; } 1 + f2`x`.a"));
+            Assert.AreEqual("33", Evaluate("function f3() { return {a: 33}; } String(f3`x`.a)"));
+            Assert.AreEqual("a", Evaluate("function t(s) { return function () { return s[0]; }; } t`a``b`"));
 
             // Syntax errors
             Assert.AreEqual("SyntaxError: Unexpected end of input in string literal.", EvaluateExceptionMessage("`unterminated"));

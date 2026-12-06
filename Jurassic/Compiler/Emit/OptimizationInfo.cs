@@ -110,6 +110,19 @@ namespace Jurassic.Compiler
         public Expression EmptyStackExpression { get; set; }
 
         /// <summary>
+        /// The expression that continues the optional chain being generated, e.g. "a?.b" in
+        /// "a?.b.c": if a link of it is null or undefined, it branches to
+        /// <see cref="OptionalChainNullLabel"/> instead of producing a value.
+        /// </summary>
+        public Expression OptionalChainContinuation { get; set; }
+
+        /// <summary>
+        /// The label the links of <see cref="OptionalChainContinuation"/> branch to (with the
+        /// evaluation stack as it was before the chain) when the chain short-circuits.
+        /// </summary>
+        public ILLabel OptionalChainNullLabel { get; set; }
+
+        /// <summary>
         /// For suspendable functions (generators), generates the code to suspend and resume;
         /// <c>null</c> otherwise.  JavaScript variables of suspendable functions are not stored
         /// in IL locals (see <see cref="OptimizeDeclarativeScopes"/>).

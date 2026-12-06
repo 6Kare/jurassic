@@ -72,6 +72,9 @@ namespace Jurassic.Compiler
                 case OperatorType.CompoundSubtract:
                 case OperatorType.CompoundUnsignedRightShift:
                 case OperatorType.CompoundExponentiation:
+                case OperatorType.CompoundLogicalAnd:
+                case OperatorType.CompoundLogicalOr:
+                case OperatorType.CompoundNullishCoalescing:
                     return new AssignmentExpression(@operator);
 
                 case OperatorType.Conditional:
@@ -102,6 +105,121 @@ namespace Jurassic.Compiler
         public OperatorType OperatorType
         {
             get { return this.Operator.Type; }
+        }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether this member access or function call is an
+        /// optional chaining link ("a?.b", "a?.[b]" or "a?.()").
+        /// </summary>
+        public bool IsOptional { get; set; }
+
+
+
+        //     OPTIONAL CHAINING
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Determines whether an expression is an optional chain, i.e. a member access or
+        /// function call with an optional link before any parentheses, e.g. "a?.b.c" or
+        /// "a?.b()" (but not "(a?.b).c").
+        /// </summary>
+        /// <param name="expression"> The expression to check.  Parentheses around it are ignored. </param>
+        /// <returns> <c>true</c> if the expression is an optional chain. </returns>
+        internal static bool IsOptionalChain(Expression expression)
+        {
+            if (expression is GroupingExpression grouping)
+                expression = grouping.Operand;
+            while (expression is MemberAccessExpression || expression is FunctionCallExpression)
+            {
+                var link = (OperatorExpression)expression;
+                if (link.IsOptional)
+                    return true;
+                if (link.OperandCount == 0)
+                    return false;
+                expression = link.GetRawOperand(0);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Starts generating a member access or function call that can be part of an optional
+        /// chain.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="isChainRoot"> Set to <c>true</c> if this expression is the outermost
+        /// link of an optional chain, which must call <see cref="EndOptionalChain"/>. </param>
+        /// <returns> The label to branch to when the chain short-circuits, or <c>null</c> if
+        /// this expression is not part of an optional chain. </returns>
+        internal ILLabel BeginOptionalChain(ILGenerator generator, OptimizationInfo optimizationInfo, out bool isChainRoot)
+        {
+            isChainRoot = false;
+            if (optimizationInfo.OptionalChainContinuation == this)
+            {
+                // This continues the chain of the enclosing expression.
+                optimizationInfo.OptionalChainContinuation = null;
+                return optimizationInfo.OptionalChainNullLabel;
+            }
+            if (!IsOptionalChain(this))
+                return null;
+            isChainRoot = true;
+            return generator.CreateLabel();
+        }
+
+        /// <summary>
+        /// Marks the first operand as continuing the optional chain of this expression, so a
+        /// short-circuit in it skips the rest of the chain.  Parentheses end the chain.
+        /// </summary>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="nullLabel"> The label returned by <see cref="BeginOptionalChain"/>. </param>
+        internal void ContinueOptionalChain(OptimizationInfo optimizationInfo, ILLabel nullLabel)
+        {
+            if (nullLabel == null || GetRawOperand(0) is GroupingExpression)
+                return;
+            optimizationInfo.OptionalChainContinuation = GetRawOperand(0);
+            optimizationInfo.OptionalChainNullLabel = nullLabel;
+        }
+
+        /// <summary>
+        /// Emits the check of an optional link: if the value on the top of the stack is null or
+        /// undefined, it is removed and the code branches to the short-circuit label.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="nullLabel"> The label to branch to. </param>
+        internal static void EmitOptionalCheck(ILGenerator generator, ILLabel nullLabel)
+        {
+            generator.Duplicate();
+            generator.Call(ReflectionHelpers.ReflectionHelpers_IsNullish);
+            var notNullish = generator.CreateLabel();
+            generator.BranchIfFalse(notNullish);
+            generator.Pop();
+            generator.Branch(nullLabel);
+            generator.DefineLabelPosition(notNullish);
+        }
+
+        /// <summary>
+        /// Ends an optional chain: when it short-circuits, the result is undefined (or, for
+        /// delete, <c>true</c>).
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="nullLabel"> The label returned by <see cref="BeginOptionalChain"/>. </param>
+        /// <param name="isChainRoot"> The value returned by <see cref="BeginOptionalChain"/>. </param>
+        /// <param name="isDelete"> <c>true</c> if the chain is the operand of delete. </param>
+        internal static void EndOptionalChain(ILGenerator generator, ILLabel nullLabel, bool isChainRoot, bool isDelete = false)
+        {
+            if (!isChainRoot)
+                return;
+            var end = generator.CreateLabel();
+            generator.Branch(end);
+            generator.DefineLabelPosition(nullLabel);
+            if (isDelete)
+                generator.LoadBoolean(true);
+            else
+            {
+                EmitHelpers.EmitUndefined(generator);
+                generator.ReinterpretCast(typeof(object));
+            }
+            generator.DefineLabelPosition(end);
         }
 
         /// <summary>

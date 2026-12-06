@@ -73,8 +73,8 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         public override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
-            // Check if this is a direct call to eval().
-            if (this.Target is NameExpression && ((NameExpression)this.Target).Name == "eval")
+            // Check if this is a direct call to eval().  "eval?.()" is an indirect call.
+            if (this.Target is NameExpression && ((NameExpression)this.Target).Name == "eval" && !this.IsOptional)
             {
                 GenerateEval(generator, optimizationInfo);
                 return;
@@ -90,32 +90,64 @@ namespace Jurassic.Compiler
                 return;
             }
 
+            // The label to branch to if an optional chain ("a?.b()", "f?.()") short-circuits.
+            var nullLabel = BeginOptionalChain(generator, optimizationInfo, out bool isChainRoot);
+
             // Emit the function instance first.
             ILLocalVariable targetBase = null;
-            if (this.Target is MemberAccessExpression)
+            if (this.Target is MemberAccessExpression targetMember)
             {
                 // The function is a member access expression (e.g. "Math.cos()").
 
+                // A parenthesized optional chain, e.g. "(a?.b)()", is not part of this chain: if
+                // it short-circuits, the function is undefined.
+                var targetNullLabel = nullLabel;
+                ILLabel parenthesizedNullLabel = null;
+                if (GetRawOperand(0) is GroupingExpression)
+                {
+                    targetNullLabel = null;
+                    if (IsOptionalChain(targetMember))
+                        targetNullLabel = parenthesizedNullLabel = generator.CreateLabel();
+                }
+
                 // Evaluate the left part of the member access expression.
-                var baseExpression = ((MemberAccessExpression)this.Target).Base;
+                var baseExpression = targetMember.Base;
+                targetMember.ContinueOptionalChain(optimizationInfo, targetNullLabel);
                 baseExpression.GenerateCode(generator, optimizationInfo);
                 EmitConversion.ToAny(generator, baseExpression.ResultType);
+                if (targetMember.IsOptional && targetNullLabel != null)
+                    EmitOptionalCheck(generator, targetNullLabel);
                 targetBase = generator.CreateTemporaryVariable(typeof(object));
                 generator.StoreVariable(targetBase);
 
                 // Evaluate the right part of the member access expression.
-                var memberAccessExpression = new MemberAccessExpression(((MemberAccessExpression)this.Target).Operator);
+                var memberAccessExpression = new MemberAccessExpression(targetMember.Operator);
                 memberAccessExpression.Push(new TemporaryVariableExpression(targetBase));
-                memberAccessExpression.Push(((MemberAccessExpression)this.Target).GetOperand(1));
+                memberAccessExpression.Push(targetMember.GetOperand(1));
                 memberAccessExpression.GenerateCode(generator, optimizationInfo);
                 EmitConversion.ToAny(generator, this.Target.ResultType);
+
+                if (parenthesizedNullLabel != null)
+                {
+                    var afterTarget = generator.CreateLabel();
+                    generator.Branch(afterTarget);
+                    generator.DefineLabelPosition(parenthesizedNullLabel);
+                    EmitHelpers.EmitUndefined(generator);
+                    generator.ReinterpretCast(typeof(object));
+                    generator.DefineLabelPosition(afterTarget);
+                }
             }
             else
             {
                 // Something else (e.g. "my_func()").
+                ContinueOptionalChain(optimizationInfo, nullLabel);
                 this.Target.GenerateCode(generator, optimizationInfo);
                 EmitConversion.ToAny(generator, this.Target.ResultType);
             }
+
+            // "f?.()" short-circuits if f is null or undefined.
+            if (this.IsOptional)
+                EmitOptionalCheck(generator, nullLabel);
 
             // Check the object really is a function - if not, throw an exception.
             generator.Duplicate();
@@ -169,6 +201,8 @@ namespace Jurassic.Compiler
             // Allow reuse of the temporary variable.
             if (targetBase != null)
                 generator.ReleaseTemporaryVariable(targetBase);
+
+            EndOptionalChain(generator, nullLabel, isChainRoot);
         }
 
         /// <summary>
@@ -430,6 +464,12 @@ namespace Jurassic.Compiler
         /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
         public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
         {
+            // "super?.()" and optional chains in tagged templates ("a?.b`x`") are not allowed.
+            if (this.IsOptional && this.Target is SuperExpression)
+                throw new SyntaxErrorException("Unexpected token '?.' after 'super'.", lineNumber, sourcePath);
+            if (this.OperandCount > 1 && GetRawOperand(1) is TemplateLiteralExpression && IsOptionalChain(GetRawOperand(0)) && !(GetRawOperand(0) is GroupingExpression))
+                throw new SyntaxErrorException("Tagged template cannot be used in optional chain.", lineNumber, sourcePath);
+
             // Super calls are valid only in derived constructors.
             if (this.Target is SuperExpression superExpression)
             {

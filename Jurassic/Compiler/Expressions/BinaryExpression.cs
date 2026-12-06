@@ -127,6 +127,11 @@ namespace Jurassic.Compiler
                         return left;
                     return right;
 
+                case OperatorType.NullishCoalescing:
+                    if (left == Null.Value || left == Undefined.Value)
+                        return right;
+                    return left;
+
                 // Misc
                 case OperatorType.InstanceOf:
                 case OperatorType.In:
@@ -208,6 +213,10 @@ namespace Jurassic.Compiler
                             return PrimitiveType.Any;
                         }
 
+                    // The result is the left-hand side if it can never be null or undefined.
+                    case OperatorType.NullishCoalescing:
+                        return IsNeverNullish(this.Left.ResultType) ? this.Left.ResultType : PrimitiveType.Any;
+
                     // Misc
                     case OperatorType.InstanceOf:
                     case OperatorType.In:
@@ -267,6 +276,11 @@ namespace Jurassic.Compiler
                 this.OperatorType == OperatorType.LogicalOr)
             {
                 GenerateLogical(generator, optimizationInfo);
+                return;
+            }
+            if (this.OperatorType == OperatorType.NullishCoalescing)
+            {
+                GenerateNullishCoalescing(generator, optimizationInfo);
                 return;
             }
 
@@ -700,6 +714,75 @@ namespace Jurassic.Compiler
 
             // Define the label used above.
             generator.DefineLabelPosition(endOfIf);
+        }
+
+        /// <summary>
+        /// Determines whether a value of the given type can never be null or undefined.
+        /// </summary>
+        /// <param name="type"> The type to check. </param>
+        /// <returns> <c>true</c> if a value of the type is never null or undefined. </returns>
+        private static bool IsNeverNullish(PrimitiveType type)
+        {
+            return type == PrimitiveType.Bool || PrimitiveTypeUtilities.IsNumeric(type) || PrimitiveTypeUtilities.IsString(type);
+        }
+
+        /// <summary>
+        /// Generates CIL for the nullish coalescing operator (??).
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        private void GenerateNullishCoalescing(ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            // Load the left-hand side operand.
+            var leftType = this.Left.ResultType;
+            this.Left.GenerateCode(generator, optimizationInfo);
+
+            // If it can never be null or undefined, it is the result.
+            if (IsNeverNullish(leftType))
+                return;
+
+            // Stack contains "left".  If it is not null or undefined, it is the result.  (The
+            // casts keep the stack types of both branches identical, as suspendable functions
+            // require.)
+            EmitConversion.ToAny(generator, leftType);
+            generator.ReinterpretCast(typeof(object));
+            generator.Duplicate();
+            generator.Call(ReflectionHelpers.ReflectionHelpers_IsNullish);
+            var end = generator.CreateLabel();
+            generator.BranchIfFalse(end);
+
+            // Otherwise the result is the right-hand side.
+            generator.Pop();
+            this.Right.GenerateCode(generator, optimizationInfo);
+            EmitConversion.ToAny(generator, this.Right.ResultType);
+            generator.ReinterpretCast(typeof(object));
+            generator.DefineLabelPosition(end);
+        }
+
+        /// <summary>
+        /// Checks the expression is valid and throws a SyntaxErrorException if not.
+        /// Called after the expression tree is fully built out.
+        /// </summary>
+        /// <param name="context"> Indicates where the code is located e.g. inside a function, or a constructor, etc. </param>
+        /// <param name="lineNumber"> The line number to use when throwing an exception. </param>
+        /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
+        public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
+        {
+            // ?? cannot be mixed with && or || without parentheses, e.g. "a ?? b || c" or
+            // "a && b ?? c".
+            bool isNullish = this.OperatorType == OperatorType.NullishCoalescing;
+            bool isLogical = this.OperatorType == OperatorType.LogicalAnd || this.OperatorType == OperatorType.LogicalOr;
+            if (isNullish || isLogical)
+            {
+                for (int i = 0; i < this.OperandCount; i++)
+                {
+                    if (this.GetRawOperand(i) is BinaryExpression operand &&
+                        (isNullish ? operand.OperatorType == OperatorType.LogicalAnd || operand.OperatorType == OperatorType.LogicalOr
+                                   : operand.OperatorType == OperatorType.NullishCoalescing))
+                        throw new SyntaxErrorException("The ?? operator cannot be mixed with && or || without parentheses.", lineNumber, sourcePath);
+                }
+            }
+            base.CheckValidity(context, lineNumber, sourcePath);
         }
 
         /// <summary>

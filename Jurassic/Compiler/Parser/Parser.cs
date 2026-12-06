@@ -1092,7 +1092,8 @@ namespace Jurassic.Compiler
                         // A destructuring assignment pattern, e.g. "for ([a, b] of pairs)".
                         if (initExpressionStatement.Expression is ArrayLiteralExpression || initExpressionStatement.Expression is ObjectLiteralExpression)
                             initExpressionStatement.Expression = PatternExpression.FromLiteral(initExpressionStatement.Expression, this.LineNumber, this.SourcePath);
-                        if ((initExpressionStatement.Expression is IReferenceExpression) == false)
+                        if ((initExpressionStatement.Expression is IReferenceExpression) == false ||
+                            OperatorExpression.IsOptionalChain(initExpressionStatement.Expression))
                             throw new SyntaxErrorException("Invalid left-hand side in for loop.", this.LineNumber, this.SourcePath);
                         forInOfReference = (IReferenceExpression)initExpressionStatement.Expression;
                     }
@@ -2237,8 +2238,22 @@ namespace Jurassic.Compiler
                 {
                     lastTerminal = null;
 
+                    // Optional chaining: "a?.b" is parsed like "a.b", and "a?.[b]" and "a?.(b)"
+                    // like "a[b]" and "a(b)", with the new operator marked as optional.
+                    bool isOptionalLink = false;
+                    if (this.nextToken == PunctuatorToken.OptionalChaining && this.expressionState == ParserExpressionState.Operator)
+                    {
+                        var following = GetTokenAfterOptionalChaining();
+                        if (following is TemplateLiteralToken)
+                            throw new SyntaxErrorException("Tagged template cannot be used in optional chain.", this.LineNumber, this.SourcePath);
+                        if (following == PunctuatorToken.LeftParenthesis || following == PunctuatorToken.LeftBracket)
+                            Consume(ParserExpressionState.Operator);
+                        isOptionalLink = true;
+                    }
+
                     // The token is an operator (o1).
-                    Operator newOperator = OperatorFromToken(this.nextToken, postfixOrInfix: this.expressionState == ParserExpressionState.Operator);
+                    Operator newOperator = isOptionalLink && this.nextToken == PunctuatorToken.OptionalChaining ? Operator.MemberAccess :
+                        OperatorFromToken(this.nextToken, postfixOrInfix: this.expressionState == ParserExpressionState.Operator);
 
                     // Make sure the token is actually an operator and not just a random keyword.
                     if (newOperator == null)
@@ -2373,6 +2388,7 @@ namespace Jurassic.Compiler
 
                         // All the other situations involve the creation of a new operator.
                         var newExpression = OperatorExpression.FromOperator(newOperator, this.currentScope);
+                        newExpression.IsOptional = isOptionalLink;
 
                         // 2. The new operator is a prefix operator.  The new operator becomes an operand
                         //    of the previous operator.
@@ -2470,9 +2486,11 @@ namespace Jurassic.Compiler
                             // function arguments by the FunctionCallExpression.
                             newExpression.Push(ParseTemplateLiteral());
 
-                            // Make sure no more operands are added to the operator.
+                            // Make sure no more operands are added to the operator.  It stays the
+                            // unbound operator, so that a following operator, e.g. ".a" in
+                            // "1 + f`x`.a", finds its place in the tree.
                             newExpression.SecondTokenEncountered = true;
-                            unboundOperator = null;
+                            unboundOperator = newExpression;
                         }
                         else
                         {
@@ -3009,6 +3027,26 @@ namespace Jurassic.Compiler
             }
             var arrow = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
             return arrow == PunctuatorToken.Arrow && !lineTerminator;
+        }
+
+        /// <summary>
+        /// Gets the token that follows the current "?." token, without consuming anything.
+        /// </summary>
+        /// <returns> The token, or <c>null</c> at the end of the input. </returns>
+        private Token GetTokenAfterOptionalChaining()
+        {
+            Debug.Assert(this.nextToken == PunctuatorToken.OptionalChaining);
+            int start = this.lexer.BeginLookahead();
+            var originalState = this.lexer.ParserExpressionState;
+            try
+            {
+                return ReadLookaheadToken(ParserExpressionState.Literal, out _);
+            }
+            finally
+            {
+                this.lexer.EndLookahead(start);
+                this.lexer.ParserExpressionState = originalState;
+            }
         }
 
         /// <summary>

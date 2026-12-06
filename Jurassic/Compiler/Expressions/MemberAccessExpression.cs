@@ -49,8 +49,10 @@ namespace Jurassic.Compiler
         public override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
             // NOTE: this is a get reference because assignment expressions do not call this method.
-            GenerateReference(generator, optimizationInfo);
+            var nullLabel = BeginOptionalChain(generator, optimizationInfo, out bool isChainRoot);
+            GenerateReference(generator, optimizationInfo, nullLabel);
             GenerateGet(generator, optimizationInfo, false);
+            EndOptionalChain(generator, nullLabel, isChainRoot);
         }
 
         private enum TypeOfMemberAccess
@@ -117,6 +119,18 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         public void GenerateReference(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
+            GenerateReference(generator, optimizationInfo, nullLabel: null);
+        }
+
+        /// <summary>
+        /// Outputs the values needed to get this reference.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="nullLabel"> The label to branch to if the optional chain this expression
+        /// belongs to short-circuits, or <c>null</c>. </param>
+        private void GenerateReference(ILGenerator generator, OptimizationInfo optimizationInfo, ILLabel nullLabel)
+        {
             string propertyName = null;
             TypeOfMemberAccess memberAccessType = DetermineTypeOfMemberAccess(optimizationInfo, out propertyName);
 
@@ -126,9 +140,7 @@ namespace Jurassic.Compiler
                 // -------------
 
                 // Load the left-hand side and convert to an object instance.
-                var lhs = this.GetOperand(0);
-                lhs.GenerateCode(generator, optimizationInfo);
-                EmitConversion.ToObject(generator, lhs.ResultType, optimizationInfo);
+                GenerateBase(generator, optimizationInfo, nullLabel);
 
                 // Load the right-hand side and convert to a uint32.
                 var rhs = this.GetOperand(1);
@@ -141,9 +153,7 @@ namespace Jurassic.Compiler
                 // ----------------------------------------------------------------
 
                 // Load the left-hand side and convert to an object instance.
-                var lhs = this.GetOperand(0);
-                lhs.GenerateCode(generator, optimizationInfo);
-                EmitConversion.ToObject(generator, lhs.ResultType, optimizationInfo);
+                GenerateBase(generator, optimizationInfo, nullLabel);
             }
             else
             {
@@ -151,15 +161,46 @@ namespace Jurassic.Compiler
                 // -----------------------
 
                 // Load the left-hand side and convert to an object instance.
-                var lhs = this.GetOperand(0);
-                lhs.GenerateCode(generator, optimizationInfo);
-                EmitConversion.ToObject(generator, lhs.ResultType, optimizationInfo);
+                GenerateBase(generator, optimizationInfo, nullLabel);
 
                 // Load the value and convert it to a property key.
                 var rhs = this.GetOperand(1);
                 rhs.GenerateCode(generator, optimizationInfo);
                 EmitConversion.ToPropertyKey(generator, rhs.ResultType);
             }
+        }
+
+        /// <summary>
+        /// Outputs the object that is being accessed, converted to an object instance.  For an
+        /// optional link ("a?.b"), branches to the short-circuit label if it is null or undefined.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="nullLabel"> The label to branch to if the optional chain this expression
+        /// belongs to short-circuits, or <c>null</c>. </param>
+        private void GenerateBase(ILGenerator generator, OptimizationInfo optimizationInfo, ILLabel nullLabel)
+        {
+            var lhs = this.GetOperand(0);
+            ContinueOptionalChain(optimizationInfo, nullLabel);
+            lhs.GenerateCode(generator, optimizationInfo);
+            if (this.IsOptional && nullLabel != null)
+            {
+                EmitConversion.ToAny(generator, lhs.ResultType);
+                EmitOptionalCheck(generator, nullLabel);
+                EmitConversion.ToObject(generator, PrimitiveType.Any, optimizationInfo);
+            }
+            else
+                EmitConversion.ToObject(generator, lhs.ResultType, optimizationInfo);
+        }
+
+        /// <summary>
+        /// Gets the number of values <see cref="GenerateReference"/> pushes onto the stack.
+        /// </summary>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <returns> The number of stack values that make up the reference. </returns>
+        internal int GetReferenceSize(OptimizationInfo optimizationInfo)
+        {
+            return DetermineTypeOfMemberAccess(optimizationInfo, out _) == TypeOfMemberAccess.Static ? 1 : 2;
         }
 
         /// <summary>
@@ -368,8 +409,8 @@ namespace Jurassic.Compiler
                 generator.LoadNull();   // Extraneous, but helps with verification.
                 return;
             }
-            lhs.GenerateCode(generator, optimizationInfo);
-            EmitConversion.ToObject(generator, lhs.ResultType, optimizationInfo);
+            var nullLabel = BeginOptionalChain(generator, optimizationInfo, out bool isChainRoot);
+            GenerateBase(generator, optimizationInfo, nullLabel);
 
             // Load the property name and convert to a string.
             var rhs = this.GetOperand(1);
@@ -392,6 +433,9 @@ namespace Jurassic.Compiler
             generator.LoadBoolean(optimizationInfo.StrictMode);
             generator.Call(ReflectionHelpers.ObjectInstance_Delete);
 
+            // "delete a?.b" is true if a is null or undefined.
+            EndOptionalChain(generator, nullLabel, isChainRoot, isDelete: true);
+
             // If the return value is not wanted then pop it from the stack.
             //if (optimizationInfo.SuppressReturnValue == true)
             //    generator.Pop();
@@ -406,6 +450,8 @@ namespace Jurassic.Compiler
         /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
         public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
         {
+            if (this.IsOptional && GetRawOperand(0) is SuperExpression)
+                throw new SyntaxErrorException("Unexpected token '?.' after 'super'.", lineNumber, sourcePath);
             if (GetRawOperand(0) is SuperExpression superExpression)
             {
                 if (context == CodeContext.ObjectLiteralFunction ||

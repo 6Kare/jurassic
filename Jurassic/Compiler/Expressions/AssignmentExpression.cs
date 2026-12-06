@@ -4,7 +4,7 @@ using ErrorType = Jurassic.Library.ErrorType;
 namespace Jurassic.Compiler
 {
     /// <summary>
-    /// Represents an assignment expression (++, --, =, +=, -=, *=, /=, %=, &amp;=, |=, ^=, &lt;&lt;=, &gt;&gt;=, &gt;&gt;&gt;=).
+    /// Represents an assignment expression (++, --, =, +=, -=, *=, /=, %=, &amp;=, |=, ^=, &lt;&lt;=, &gt;&gt;=, &gt;&gt;&gt;=, &amp;&amp;=, ||=, ??=).
     /// </summary>
     internal class AssignmentExpression : OperatorExpression
     {
@@ -79,6 +79,20 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets a value indicating whether the operator is a logical assignment operator
+        /// (&amp;&amp;=, ||= or ??=).
+        /// </summary>
+        private bool IsLogicalAssignment
+        {
+            get
+            {
+                return this.OperatorType == OperatorType.CompoundLogicalAnd ||
+                    this.OperatorType == OperatorType.CompoundLogicalOr ||
+                    this.OperatorType == OperatorType.CompoundNullishCoalescing;
+            }
+        }
+
+        /// <summary>
         /// Gets the type that results from evaluating this expression.
         /// </summary>
         public override PrimitiveType ResultType
@@ -86,6 +100,8 @@ namespace Jurassic.Compiler
             get
             {
                 var type = this.OperatorType;
+                if (IsLogicalAssignment)
+                    return PrimitiveType.Any;
                 if (type == OperatorType.PostIncrement ||
                     type == OperatorType.PostDecrement ||
                     type == OperatorType.PreIncrement ||
@@ -162,6 +178,12 @@ namespace Jurassic.Compiler
                 case OperatorType.CompoundAdd:
                     // Special case +=
                     GenerateCompoundAddAssignment(generator, optimizationInfo, target);
+                    break;
+
+                case OperatorType.CompoundLogicalAnd:
+                case OperatorType.CompoundLogicalOr:
+                case OperatorType.CompoundNullishCoalescing:
+                    GenerateLogicalAssignment(generator, optimizationInfo, target);
                     break;
 
                 default:
@@ -467,6 +489,72 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Generates CIL for a logical assignment expression (&amp;&amp;=, ||= or ??=).  The
+        /// right-hand side is evaluated and assigned only if the current value does not decide
+        /// the result.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="target"> The target to modify. </param>
+        private void GenerateLogicalAssignment(ILGenerator generator, OptimizationInfo optimizationInfo, IReferenceExpression target)
+        {
+            // Evaluate the left hand side only once.
+            target.GenerateReference(generator, optimizationInfo);
+            target.DuplicateReference(generator, optimizationInfo); // For the GenerateSet, later on.
+            target.GenerateGet(generator, optimizationInfo, true);
+            EmitConversion.ToAny(generator, target.Type);
+            generator.ReinterpretCast(typeof(object));  // Same stack types on both branches.
+
+            // Stack contains "reference, value".  Decide whether to assign.
+            var assign = generator.CreateLabel();
+            generator.Duplicate();
+            switch (this.OperatorType)
+            {
+                case OperatorType.CompoundLogicalAnd:
+                    EmitConversion.ToBool(generator, PrimitiveType.Any);
+                    generator.BranchIfTrue(assign);
+                    break;
+                case OperatorType.CompoundLogicalOr:
+                    EmitConversion.ToBool(generator, PrimitiveType.Any);
+                    generator.BranchIfFalse(assign);
+                    break;
+                default:
+                    generator.Call(ReflectionHelpers.ReflectionHelpers_IsNullish);
+                    generator.BranchIfTrue(assign);
+                    break;
+            }
+
+            // The current value is the result: discard the reference.
+            int referenceSize = target is MemberAccessExpression memberAccess ? memberAccess.GetReferenceSize(optimizationInfo) : 0;
+            if (referenceSize > 0)
+            {
+                var value = generator.CreateTemporaryVariable(typeof(object));
+                generator.StoreVariable(value);
+                for (int i = 0; i < referenceSize; i++)
+                    generator.Pop();
+                generator.LoadVariable(value);
+                generator.ReleaseTemporaryVariable(value);
+            }
+            var end = generator.CreateLabel();
+            generator.Branch(end);
+
+            // Otherwise assign the right-hand side, which is the result.
+            generator.DefineLabelPosition(assign);
+            generator.Pop();
+            var rhs = this.GetOperand(1);
+            rhs.GenerateCode(generator, optimizationInfo);
+            EmitConversion.ToAny(generator, rhs.ResultType);
+            generator.ReinterpretCast(typeof(object));
+            var result = generator.CreateTemporaryVariable(typeof(object));
+            generator.Duplicate();
+            generator.StoreVariable(result);
+            target.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+            generator.LoadVariable(result);
+            generator.ReleaseTemporaryVariable(result);
+            generator.DefineLabelPosition(end);
+        }
+
+        /// <summary>
         /// Checks the expression is valid and throws a SyntaxErrorException if not.
         /// Called after the expression tree is fully built out.
         /// </summary>
@@ -475,8 +563,8 @@ namespace Jurassic.Compiler
         /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
         public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
         {
-            // "a = function () {}" names the function "a".
-            if (OperatorType == OperatorType.Assignment && OperandCount > 1 && GetOperandWithParentheses(0) is NameExpression target)
+            // "a = function () {}" (or "a ||= function () {}") names the function "a".
+            if ((OperatorType == OperatorType.Assignment || IsLogicalAssignment) && OperandCount > 1 && GetOperandWithParentheses(0) is NameExpression target)
                 FunctionExpression.InferName(GetOperand(1), target.Name);
 
             // An array or object literal on the left of "=" is a destructuring pattern (but not
@@ -484,6 +572,10 @@ namespace Jurassic.Compiler
             if (OperatorType == OperatorType.Assignment && OperandCount > 0 &&
                 (GetOperandWithParentheses(0) is ArrayLiteralExpression || GetOperandWithParentheses(0) is ObjectLiteralExpression))
                 SetOperand(0, PatternExpression.FromLiteral(GetOperand(0), lineNumber, sourcePath));
+
+            // An optional chain ("a?.b") cannot be assigned to, even in parentheses.
+            if (OperandCount > 0 && IsOptionalChain(GetOperandWithParentheses(0)))
+                throw new SyntaxErrorException("Invalid left-hand side in assignment: optional chain.", lineNumber, sourcePath);
 
             if (OperandCount > 0 && !(GetOperand(0) is IReferenceExpression))
             {

@@ -296,6 +296,8 @@ namespace Jurassic.Compiler
         /// </summary>
         private static Expression ToTarget(Expression item, int lineNumber, string sourcePath)
         {
+            if (OperatorExpression.IsOptionalChain(item))
+                throw new SyntaxErrorException("Invalid destructuring assignment target.", lineNumber, sourcePath);
             if (item is ArrayLiteralExpression || item is ObjectLiteralExpression)
                 return FromLiteral(item, lineNumber, sourcePath);
             if (item is GroupingExpression grouping && grouping.Operand is IReferenceExpression && !(grouping.Operand is PatternExpression))

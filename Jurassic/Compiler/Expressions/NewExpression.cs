@@ -127,6 +127,21 @@ namespace Jurassic.Compiler
             // FunctionInstance.ConstructLateBound(string path, string function, int line, FunctionInstance newTarget, object[] argumentValues)
             generator.Call(ReflectionHelpers.FunctionInstance_ConstructWithStackTrace);
         }
+
+        /// <summary>
+        /// Checks the expression is valid and throws a SyntaxErrorException if not.
+        /// Called after the expression tree is fully built out.
+        /// </summary>
+        /// <param name="context"> Indicates where the code is located e.g. inside a function, or a constructor, etc. </param>
+        /// <param name="lineNumber"> The line number to use when throwing an exception. </param>
+        /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
+        public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
+        {
+            // "new a?.b()" is not allowed (but "new (a?.b)()" is).
+            if (OperandCount > 0 && !(GetRawOperand(0) is GroupingExpression) && IsOptionalChain(GetRawOperand(0)))
+                throw new SyntaxErrorException("Invalid optional chain from new expression.", lineNumber, sourcePath);
+            base.CheckValidity(context, lineNumber, sourcePath);
+        }
     }
 
 }

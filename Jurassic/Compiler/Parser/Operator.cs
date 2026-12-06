@@ -107,6 +107,7 @@ namespace Jurassic.Compiler
         BitwiseOr,
         LogicalAnd,
         LogicalOr,
+        NullishCoalescing,
         Conditional,
         Assignment,
         CompoundAdd,
@@ -121,6 +122,9 @@ namespace Jurassic.Compiler
         CompoundSubtract,
         CompoundUnsignedRightShift,
         CompoundExponentiation,
+        CompoundLogicalAnd,
+        CompoundLogicalOr,
+        CompoundNullishCoalescing,
         Comma,
         Exponentiation
     }
@@ -397,6 +401,10 @@ namespace Jurassic.Compiler
         public static readonly Operator LogicalAnd                  = new Operator(PunctuatorToken.LogicalAnd, 5, OperatorPlacement.Binary, OperatorAssociativity.LeftToRight, OperatorType.LogicalAnd);
         public static readonly Operator LogicalOr                   = new Operator(PunctuatorToken.LogicalOr, 4, OperatorPlacement.Binary, OperatorAssociativity.LeftToRight, OperatorType.LogicalOr);
 
+        // Nullish coalescing.  It cannot be mixed with && or || without parentheses, which is
+        // checked after parsing (BinaryExpression.CheckValidity).
+        public static readonly Operator NullishCoalescing           = new Operator(PunctuatorToken.NullishCoalescing, 4, OperatorPlacement.Binary, OperatorAssociativity.LeftToRight, OperatorType.NullishCoalescing);
+
         // Conditional operator.
         public static readonly Operator Conditional                 = new Operator(PunctuatorToken.Conditional, 3, OperatorPlacement.Ternary, OperatorAssociativity.RightToLeft, OperatorType.Conditional, PunctuatorToken.Colon, 2);
 
@@ -414,6 +422,9 @@ namespace Jurassic.Compiler
         public static readonly Operator CompoundSubtract            = new Operator(PunctuatorToken.CompoundSubtract, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundSubtract);
         public static readonly Operator CompoundUnsignedRightShift  = new Operator(PunctuatorToken.CompoundUnsignedRightShift, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundUnsignedRightShift);
         public static readonly Operator CompoundExponentiation      = new Operator(PunctuatorToken.CompoundExponentiation, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundExponentiation);
+        public static readonly Operator CompoundLogicalAnd          = new Operator(PunctuatorToken.CompoundLogicalAnd, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundLogicalAnd);
+        public static readonly Operator CompoundLogicalOr           = new Operator(PunctuatorToken.CompoundLogicalOr, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundLogicalOr);
+        public static readonly Operator CompoundNullishCoalescing   = new Operator(PunctuatorToken.CompoundNullishCoalescing, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundNullishCoalescing);
 
         // Spread operator (in an argument list: "f(...args)").  It binds less tightly than
         // assignment, so "...a = b" spreads the result of the assignment.

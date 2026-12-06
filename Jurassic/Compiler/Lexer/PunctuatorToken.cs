@@ -70,6 +70,13 @@ namespace Jurassic.Compiler
         public readonly static PunctuatorToken CompoundBitwiseOr = new PunctuatorToken("|=");
         public readonly static PunctuatorToken CompoundBitwiseXor = new PunctuatorToken("^=");
         public readonly static PunctuatorToken CompoundExponentiation = new PunctuatorToken("**=");
+        public readonly static PunctuatorToken NullishCoalescing = new PunctuatorToken("??");
+        public readonly static PunctuatorToken CompoundLogicalAnd = new PunctuatorToken("&&=");
+        public readonly static PunctuatorToken CompoundLogicalOr = new PunctuatorToken("||=");
+        public readonly static PunctuatorToken CompoundNullishCoalescing = new PunctuatorToken("??=");
+
+        // Optional chaining ("a?.b", "a?.[b]", "a?.()").
+        public readonly static PunctuatorToken OptionalChaining = new PunctuatorToken("?.");
 
         // Arrow functions.
         public readonly static PunctuatorToken Arrow = new PunctuatorToken("=>");
@@ -130,6 +137,11 @@ namespace Jurassic.Compiler
             {"|=", CompoundBitwiseOr},
             {"^=", CompoundBitwiseXor},
             {"**=", CompoundExponentiation },
+            {"??", NullishCoalescing},
+            {"&&=", CompoundLogicalAnd},
+            {"||=", CompoundLogicalOr},
+            {"??=", CompoundNullishCoalescing},
+            {"?.", OptionalChaining},
             {"=>", Arrow},
 
             // These are treated specially by the lexer.

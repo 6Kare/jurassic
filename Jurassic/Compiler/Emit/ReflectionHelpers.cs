@@ -139,6 +139,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo ReflectionHelpers_GetFunctionName;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralValue;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralPrototype;
+        internal static MethodInfo ReflectionHelpers_IsNullish;
         internal static MethodInfo ReflectionHelpers_CopyDataProperties;
         internal static ConstructorInfo List_Object_Constructor;
         internal static MethodInfo List_Object_Add;
@@ -333,6 +334,9 @@ namespace Jurassic.Compiler
             ReflectionHelpers_SetObjectLiteralGetter = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralGetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
             ReflectionHelpers_SetObjectLiteralSetter = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralSetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
             ReflectionHelpers_CopyDataProperties = GetStaticMethod(typeof(ReflectionHelpers), nameof(CopyDataProperties), typeof(ObjectInstance), typeof(object));
+
+            // Nullish coalescing and optional chaining
+            ReflectionHelpers_IsNullish = GetStaticMethod(typeof(ReflectionHelpers), nameof(IsNullish), typeof(object));
 
             // Spread and rest
             List_Object_Constructor = GetConstructor(typeof(List<object>));
@@ -533,6 +537,16 @@ namespace Jurassic.Compiler
                 obj.SetPrototype(prototype, throwOnError: false);
             else if (value == Null.Value)
                 obj.SetPrototype(null, throwOnError: false);
+        }
+
+        /// <summary>
+        /// Determines whether a value is null or undefined (used by ?? and ?.).
+        /// </summary>
+        /// <param name="value"> The value to check. </param>
+        /// <returns> <c>true</c> if the value is null or undefined. </returns>
+        public static bool IsNullish(object value)
+        {
+            return value == null || value == Undefined.Value || value == Null.Value;
         }
 
         /// <summary>

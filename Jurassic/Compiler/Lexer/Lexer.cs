@@ -252,6 +252,9 @@ namespace Jurassic.Compiler
         // Needed to disambiguate regular expressions.
         private Token lastSignificantToken;
 
+        // A character that was read but belongs to the next token, or -1 if there is none.
+        private int pendingChar = -1;
+
         // Receives the raw text of the template literal being read.
         private StringBuilder templateRawTextCapture;
 
@@ -270,7 +273,14 @@ namespace Jurassic.Compiler
         /// <returns> A token, or <c>null</c> if there are no more tokens. </returns>
         private Token ReadNextToken()
         {
-            int c1 = ReadNextChar();
+            int c1;
+            if (this.pendingChar >= 0)
+            {
+                c1 = this.pendingChar;
+                this.pendingChar = -1;
+            }
+            else
+                c1 = ReadNextChar();
 
             if (IsPunctuatorStartChar(c1) == true)
             {
@@ -438,6 +448,18 @@ namespace Jurassic.Compiler
 
                 // Advance the input stream.
                 ReadNextChar();
+
+                // "?." followed by a digit is "?" and a number, e.g. "a ?.5 : b".
+                if (punctuator == PunctuatorToken.OptionalChaining)
+                {
+                    c = this.reader.Peek();
+                    if (c >= '0' && c <= '9')
+                    {
+                        this.pendingChar = '.';
+                        return PunctuatorToken.Conditional;
+                    }
+                    break;
+                }
             }
             return punctuator;
         }
