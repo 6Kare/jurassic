@@ -76,6 +76,7 @@ namespace Jurassic.Compiler
 
         // These are treated specially by the lexer.
         public readonly static PunctuatorToken Dot = new PunctuatorToken(".");
+        public readonly static PunctuatorToken Ellipsis = new PunctuatorToken("...");
         public readonly static PunctuatorToken Divide = new PunctuatorToken("/");
         public readonly static PunctuatorToken CompoundDivide = new PunctuatorToken("/=");
 
@@ -133,6 +134,7 @@ namespace Jurassic.Compiler
 
             // These are treated specially by the lexer.
             {".", Dot},
+            {"...", Ellipsis},
             {"/", Divide},
             {"/=", CompoundDivide},
         };

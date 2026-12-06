@@ -469,8 +469,15 @@ namespace Jurassic.Compiler
             switch (status)
             {
                 case NumberParser.ParseCoreStatus.NoDigits:
-                    // If the number consists solely of a period, return that as a token.
-                    return PunctuatorToken.Dot;
+                    // If the number consists solely of a period, return that as a token, unless
+                    // it is followed by two more periods (spread or rest).
+                    if (this.reader.Peek() != '.')
+                        return PunctuatorToken.Dot;
+                    ReadNextChar();
+                    if (this.reader.Peek() != '.')
+                        throw new SyntaxErrorException("Unexpected token '..'.", this.lineNumber, this.Source.Path);
+                    ReadNextChar();
+                    return PunctuatorToken.Ellipsis;
                 case NumberParser.ParseCoreStatus.NoExponent:
                     throw new SyntaxErrorException("Invalid number.", this.lineNumber, this.Source.Path);
                 case NumberParser.ParseCoreStatus.InvalidHexLiteral:

@@ -59,11 +59,27 @@ namespace Jurassic.Compiler
         public Expression DefaultValue { get; set; }
 
         /// <summary>
+        /// Indicates whether this is a rest parameter ("...name"), which receives an array of
+        /// the remaining arguments.
+        /// </summary>
+        public bool IsRest { get; set; }
+
+        /// <summary>
+        /// Indicates whether the parameter is simple: no default value, not a rest parameter.
+        /// </summary>
+        public bool IsSimple
+        {
+            get { return this.DefaultValue == null && !this.IsRest; }
+        }
+
+        /// <summary>
         /// Returns the textual representation of this object.
         /// </summary>
         /// <returns></returns>
         public override string ToString()
         {
+            if (IsRest)
+                return "..." + Name;
             if (DefaultValue == null)
                 return Name;
             return $"{Name} = {DefaultValue}";
@@ -214,7 +230,7 @@ namespace Jurassic.Compiler
             get
             {
                 int count = 0;
-                while (count < this.Arguments.Count && this.Arguments[count].DefaultValue == null)
+                while (count < this.Arguments.Count && this.Arguments[count].IsSimple)
                     count++;
                 return count;
             }
@@ -430,6 +446,17 @@ namespace Jurassic.Compiler
                         }
                     if (duplicate == true)
                         continue;
+
+                    // A rest parameter receives an array of the remaining arguments.
+                    if (this.Arguments[i].IsRest)
+                    {
+                        EmitHelpers.LoadScriptEngine(generator);
+                        EmitHelpers.LoadArgumentsArray(generator);
+                        generator.LoadInt32(i);
+                        generator.Call(ReflectionHelpers.ReflectionHelpers_CreateRestArray);
+                        new NameExpression(this.BaseScope, this.Arguments[i].Name).GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                        continue;
+                    }
 
                     var loadDefaultValue = generator.CreateLabel();
                     var storeValue = generator.CreateLabel();

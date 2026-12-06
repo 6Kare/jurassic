@@ -55,6 +55,15 @@ namespace Jurassic.Compiler
             {
                 generator.Duplicate();
 
+                // A spread property copies the properties of the value.
+                if (property.IsSpread)
+                {
+                    property.Value.GenerateCode(generator, optimizationInfo);
+                    EmitConversion.ToAny(generator, property.Value.ResultType);
+                    generator.Call(ReflectionHelpers.ReflectionHelpers_CopyDataProperties);
+                    continue;
+                }
+
                 // The key can be a property name or an expression that evaluates to a name.
                 if (property.Name.HasStaticName)
                     generator.LoadString(property.Name.StaticName);
@@ -100,6 +109,22 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets an enumerable list of child nodes in the abstract syntax tree.
+        /// </summary>
+        public override IEnumerable<AstNode> ChildNodes
+        {
+            get
+            {
+                foreach (var property in this.Properties)
+                {
+                    if (!property.IsSpread && !property.Name.HasStaticName)
+                        yield return property.Name.ComputedName;
+                    yield return property.Value;
+                }
+            }
+        }
+
+        /// <summary>
         /// Converts the expression to a string.
         /// </summary>
         /// <returns> A string representing this expression. </returns>
@@ -110,7 +135,12 @@ namespace Jurassic.Compiler
             {
                 if (result.Length > 1)
                     result.Append(", ");
-                if (property.Value is FunctionExpression functionExpression)
+                if (property.IsSpread)
+                {
+                    result.Append("...");
+                    result.Append(property.Value);
+                }
+                else if (property.Value is FunctionExpression functionExpression)
                 {
                     result.Append(functionExpression.ToString());
                 }

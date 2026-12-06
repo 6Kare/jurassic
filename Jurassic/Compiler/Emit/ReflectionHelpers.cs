@@ -134,6 +134,12 @@ namespace Jurassic.Compiler
         internal static MethodInfo ReflectionHelpers_CreateAsyncGeneratorFunction;
         internal static MethodInfo ReflectionHelpers_GetFunctionName;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralValue;
+        internal static MethodInfo ReflectionHelpers_CopyDataProperties;
+        internal static ConstructorInfo List_Object_Constructor;
+        internal static MethodInfo List_Object_Add;
+        internal static MethodInfo List_Object_ToArray;
+        internal static MethodInfo ReflectionHelpers_AppendSpread;
+        internal static MethodInfo ReflectionHelpers_CreateRestArray;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralGetter;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralSetter;
         internal static MethodInfo ReflectionHelpers_ConstructClass;
@@ -309,6 +315,14 @@ namespace Jurassic.Compiler
             ReflectionHelpers_SetObjectLiteralValue = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralValue", typeof(ObjectInstance), typeof(object), typeof(object));
             ReflectionHelpers_SetObjectLiteralGetter = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralGetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
             ReflectionHelpers_SetObjectLiteralSetter = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralSetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
+            ReflectionHelpers_CopyDataProperties = GetStaticMethod(typeof(ReflectionHelpers), nameof(CopyDataProperties), typeof(ObjectInstance), typeof(object));
+
+            // Spread and rest
+            List_Object_Constructor = GetConstructor(typeof(List<object>));
+            List_Object_Add = GetInstanceMethod(typeof(List<object>), "Add", typeof(object));
+            List_Object_ToArray = GetInstanceMethod(typeof(List<object>), "ToArray");
+            ReflectionHelpers_AppendSpread = GetStaticMethod(typeof(ReflectionHelpers), nameof(AppendSpread), typeof(ScriptEngine), typeof(List<object>), typeof(object));
+            ReflectionHelpers_CreateRestArray = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateRestArray), typeof(ScriptEngine), typeof(object[]), typeof(int));
 
             // Classes
             ReflectionHelpers_ConstructClass = GetStaticMethod(typeof(ReflectionHelpers), "ConstructClass", typeof(ScriptEngine), typeof(string), typeof(object), typeof(UserDefinedFunction));
@@ -511,6 +525,53 @@ namespace Jurassic.Compiler
                 obj.DefineProperty(key, new PropertyDescriptor(null, setter, PropertyAttributes.FullAccess), throwOnError: false);
             else
                 obj.DefineProperty(key, new PropertyDescriptor(descriptor.Getter, setter, PropertyAttributes.FullAccess), throwOnError: false);
+        }
+
+        /// <summary>
+        /// Copies the own enumerable properties of an object to another object, e.g. for
+        /// "{ ...source }" (CopyDataProperties).
+        /// </summary>
+        /// <param name="target"> The object to copy the properties to. </param>
+        /// <param name="source"> The object to copy the properties from.  Nothing is copied if it
+        /// is undefined or null. </param>
+        public static void CopyDataProperties(ObjectInstance target, object source)
+        {
+            if (source == Undefined.Value || source == Null.Value)
+                return;
+            var sourceObject = TypeConverter.ToObject(target.Engine, source);
+            foreach (var key in sourceObject.OwnKeys)
+            {
+                var descriptor = sourceObject.GetOwnPropertyDescriptor(key);
+                if (descriptor.Exists && descriptor.IsEnumerable)
+                    target.DefineProperty(key, new PropertyDescriptor(sourceObject[key], PropertyAttributes.FullAccess), throwOnError: false);
+            }
+        }
+
+        /// <summary>
+        /// Adds the values of an iterable to a list, for a spread element ("...iterable").
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="list"> The list to add the values to. </param>
+        /// <param name="iterable"> The iterable. </param>
+        public static void AppendSpread(ScriptEngine engine, List<object> list, object iterable)
+        {
+            list.AddRange(TypeUtilities.ForOf(engine, iterable));
+        }
+
+        /// <summary>
+        /// Creates the array for a rest parameter ("...args").
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="arguments"> The arguments passed to the function. </param>
+        /// <param name="index"> The index of the rest parameter. </param>
+        /// <returns> An array containing the arguments from the given index onwards. </returns>
+        public static ArrayInstance CreateRestArray(ScriptEngine engine, object[] arguments, int index)
+        {
+            if (index >= arguments.Length)
+                return engine.Array.New(new object[0]);
+            var values = new object[arguments.Length - index];
+            Array.Copy(arguments, index, values, 0, values.Length);
+            return engine.Array.New(values);
         }
 
         /// <summary>

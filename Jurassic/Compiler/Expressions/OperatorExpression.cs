@@ -52,6 +52,9 @@ namespace Jurassic.Compiler
                 case OperatorType.Await:
                     return new AwaitExpression(@operator);
 
+                case OperatorType.Spread:
+                    return new SpreadExpression(@operator);
+
                 case OperatorType.PostIncrement:
                 case OperatorType.PostDecrement:
                 case OperatorType.PreIncrement:

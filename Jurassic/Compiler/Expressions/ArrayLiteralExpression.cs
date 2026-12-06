@@ -46,6 +46,14 @@ namespace Jurassic.Compiler
             EmitHelpers.LoadScriptEngine(generator);
             generator.Call(ReflectionHelpers.ScriptEngine_Array);
 
+            // With spread elements, the number of elements is known only at runtime.
+            if (FunctionCallExpression.ContainsSpread(this.Items))
+            {
+                FunctionCallExpression.GenerateSpreadArray(generator, optimizationInfo, (IList<Expression>)this.Items);
+                generator.Call(ReflectionHelpers.Array_New);
+                return;
+            }
+
             // object[]
             generator.LoadInt32(Items.Count);
             generator.NewArray(typeof(object));
@@ -74,6 +82,19 @@ namespace Jurassic.Compiler
 
             // ArrayConstructor.New(object[])
             generator.Call(ReflectionHelpers.Array_New);
+        }
+
+        /// <summary>
+        /// Gets an enumerable list of child nodes in the abstract syntax tree.
+        /// </summary>
+        public override IEnumerable<AstNode> ChildNodes
+        {
+            get
+            {
+                foreach (var item in this.Items)
+                    if (item != null)
+                        yield return item;
+            }
         }
 
         /// <summary>

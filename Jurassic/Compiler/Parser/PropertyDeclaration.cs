@@ -25,5 +25,21 @@
         /// The value of the member.
         /// </summary>
         public Expression Value { get; private set; }
+
+        /// <summary>
+        /// Creates a spread property ("...value"), which copies the properties of the value.
+        /// </summary>
+        /// <param name="spreadValue"> The object whose properties are copied. </param>
+        public PropertyDeclaration(Expression spreadValue)
+        {
+            Value = spreadValue;
+            IsSpread = true;
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether this is a spread property.  A spread property has
+        /// no name.
+        /// </summary>
+        public bool IsSpread { get; private set; }
     }
 }

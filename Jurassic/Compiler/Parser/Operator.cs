@@ -81,6 +81,7 @@ namespace Jurassic.Compiler
         LogicalNot,
         BitwiseNot,
         Await,
+        Spread,
 
         // Binary operators.
         Multiply,
@@ -413,6 +414,10 @@ namespace Jurassic.Compiler
         public static readonly Operator CompoundSubtract            = new Operator(PunctuatorToken.CompoundSubtract, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundSubtract);
         public static readonly Operator CompoundUnsignedRightShift  = new Operator(PunctuatorToken.CompoundUnsignedRightShift, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundUnsignedRightShift);
         public static readonly Operator CompoundExponentiation      = new Operator(PunctuatorToken.CompoundExponentiation, 2, OperatorPlacement.Binary, OperatorAssociativity.RightToLeft, OperatorType.CompoundExponentiation);
+
+        // Spread operator (in an argument list: "f(...args)").  It binds less tightly than
+        // assignment, so "...a = b" spreads the result of the assignment.
+        public static readonly Operator Spread                      = new Operator(PunctuatorToken.Ellipsis, 2, OperatorPlacement.Prefix, OperatorAssociativity.RightToLeft, OperatorType.Spread);
 
         // Comma operator.
         public static readonly Operator Comma                       = new Operator(PunctuatorToken.Comma, 1, OperatorPlacement.Binary, OperatorAssociativity.LeftToRight, OperatorType.Comma);

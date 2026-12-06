@@ -209,6 +209,13 @@ namespace Jurassic.Compiler
                     arguments = new List<Expression>(1) { argumentsOperand };
                 }
 
+                // With spread elements, the number of arguments is known only at runtime.
+                if (ContainsSpread(arguments))
+                {
+                    GenerateSpreadArray(generator, optimizationInfo, arguments);
+                    return;
+                }
+
                 // Generate an array containing the value of each argument.
                 generator.LoadInt32(arguments.Count);
                 generator.NewArray(typeof(object));
@@ -342,6 +349,79 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets the arguments, or <c>null</c> for a tagged template literal.
+        /// </summary>
+        private IList<Expression> GetArguments()
+        {
+            if (this.OperandCount < 2)
+                return new Expression[0];
+            var argumentsOperand = this.GetRawOperand(1);
+            if (argumentsOperand is ListExpression list)
+                return list.Items;
+            if (argumentsOperand is TemplateLiteralExpression)
+                return null;
+            return new Expression[] { argumentsOperand };
+        }
+
+        /// <summary>
+        /// Determines whether a list of items contains a spread element.
+        /// </summary>
+        /// <param name="items"> The items (null items are holes in an array literal). </param>
+        /// <returns> <c>true</c> if an item is a spread element. </returns>
+        internal static bool ContainsSpread(IEnumerable<Expression> items)
+        {
+            foreach (var item in items)
+                if (item is SpreadExpression)
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Generates an array containing the values of a list of items, some of which are spread
+        /// elements: the values of each spread element's iterable are added in turn.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="items"> The items (a null item is a hole in an array literal, which
+        /// becomes a null element). </param>
+        internal static void GenerateSpreadArray(ILGenerator generator, OptimizationInfo optimizationInfo, IList<Expression> items)
+        {
+            // var list = new List<object>();
+            generator.NewObject(ReflectionHelpers.List_Object_Constructor);
+            foreach (var item in items)
+            {
+                generator.Duplicate();
+                if (item is SpreadExpression spread)
+                {
+                    // ReflectionHelpers.AppendSpread(engine, list, iterable)
+                    var list = generator.CreateTemporaryVariable(typeof(List<object>));
+                    generator.StoreVariable(list);
+                    EmitHelpers.LoadScriptEngine(generator);
+                    generator.LoadVariable(list);
+                    generator.ReleaseTemporaryVariable(list);
+                    spread.Operand.GenerateCode(generator, optimizationInfo);
+                    EmitConversion.ToAny(generator, spread.Operand.ResultType);
+                    generator.Call(ReflectionHelpers.ReflectionHelpers_AppendSpread);
+                }
+                else
+                {
+                    // list.Add(value)
+                    if (item == null)
+                        generator.LoadNull();
+                    else
+                    {
+                        item.GenerateCode(generator, optimizationInfo);
+                        EmitConversion.ToAny(generator, item.ResultType);
+                    }
+                    generator.Call(ReflectionHelpers.List_Object_Add);
+                }
+            }
+
+            // list.ToArray()
+            generator.Call(ReflectionHelpers.List_Object_ToArray);
+        }
+
+        /// <summary>
         /// Checks the expression is valid and throws a SyntaxErrorException if not.
         /// Called after the expression tree is fully built out.
         /// </summary>
@@ -358,6 +438,13 @@ namespace Jurassic.Compiler
                 else
                     throw new SyntaxErrorException("'super' calls can only be made from a derived constructor.", lineNumber, sourcePath);
             }
+
+            // Spread elements are allowed in the argument list.
+            var arguments = GetArguments();
+            if (arguments != null)
+                foreach (var argument in arguments)
+                    if (argument is SpreadExpression spread)
+                        spread.IsInValidContext = true;
             base.CheckValidity(context, lineNumber, sourcePath);
         }
     }

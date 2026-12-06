@@ -1441,7 +1441,7 @@ namespace Jurassic.Compiler
 
             // Duplicate parameter names are not allowed if a parameter has a default value, or
             // in a method.
-            if ((arguments.Any(a => a.DefaultValue != null) || codeContext != CodeContext.Function) &&
+            if ((arguments.Any(a => !a.IsSimple) || codeContext != CodeContext.Function) &&
                 arguments.Select(a => a.Name).Distinct().Count() != arguments.Count)
                 throw new SyntaxErrorException("Duplicate parameter names are not allowed here.", this.LineNumber, this.SourcePath);
 
@@ -1449,8 +1449,8 @@ namespace Jurassic.Compiler
             if (name.IsGetter && arguments.Count != 0)
                 throw new SyntaxErrorException("Getters cannot have arguments", this.LineNumber, this.SourcePath);
 
-            // Setters must have one argument.
-            if (name.IsSetter && arguments.Count != 1)
+            // Setters must have one argument (not a rest parameter).
+            if (name.IsSetter && (arguments.Count != 1 || arguments[0].IsRest))
                 throw new SyntaxErrorException("Setters must have a single argument", this.LineNumber, this.SourcePath);
 
             // Read the right parenthesis.
@@ -1469,7 +1469,7 @@ namespace Jurassic.Compiler
 
             // Read the function body.
             var functionParser = CreateFunctionBodyParser(this, scope, newMethodOptimizationHints, codeContext);
-            functionParser.hasNonSimpleParameters = arguments.Any(a => a.DefaultValue != null);
+            functionParser.hasNonSimpleParameters = arguments.Any(a => !a.IsSimple);
             functionParser.isGenerator = isGenerator;
             functionParser.isAsync = isAsync;
             var body = functionParser.Parse();
@@ -1527,10 +1527,29 @@ namespace Jurassic.Compiler
             {
                 while (true)
                 {
-                    // Read the argument name.
+                    // A rest parameter, e.g. "...args".
                     var argument = new FunctionArgument();
+                    if (this.nextToken == PunctuatorToken.Ellipsis)
+                    {
+                        this.Consume();
+                        argument.IsRest = true;
+                    }
+
+                    // Read the argument name.
                     argument.Name = this.ExpectIdentifier();
                     ValidateVariableName(argument.Name);
+
+                    // A rest parameter is the last parameter, and has no default value.
+                    if (argument.IsRest)
+                    {
+                        if (this.nextToken == PunctuatorToken.Assignment)
+                            throw new SyntaxErrorException("A rest parameter cannot have a default value.", this.LineNumber, this.SourcePath);
+                        this.currentScope.DeclareVariable(KeywordToken.Var, argument.Name);
+                        arguments.Add(argument);
+                        if (this.nextToken != endToken)
+                            throw new SyntaxErrorException("A rest parameter must be the last parameter.", this.LineNumber, this.SourcePath);
+                        break;
+                    }
 
                     // Check if the argument has a default value.
                     if (this.nextToken == PunctuatorToken.Assignment)
@@ -2222,6 +2241,12 @@ namespace Jurassic.Compiler
                 // If the next token is ',', then the array element is undefined.
                 if (this.nextToken == PunctuatorToken.Comma)
                     items.Add(null);
+                else if (this.nextToken == PunctuatorToken.Ellipsis)
+                {
+                    // A spread element, e.g. "[...a]".
+                    this.Consume();
+                    items.Add(new SpreadExpression(ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBracket)));
+                }
                 else
                     // Otherwise, read the next item in the array.
                     items.Add(ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBracket));
@@ -2254,6 +2279,16 @@ namespace Jurassic.Compiler
                 // If the next token is '}', then the object literal is complete.
                 if (this.nextToken == PunctuatorToken.RightBrace)
                     break;
+
+                // A spread property, e.g. "{ ...a }".
+                if (this.nextToken == PunctuatorToken.Ellipsis)
+                {
+                    this.Consume();
+                    properties.Add(new PropertyDeclaration(ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBrace)));
+                    if (this.nextToken == PunctuatorToken.Comma)
+                        this.Consume();
+                    continue;
+                }
 
                 // Record the position in case it's a function.
                 var startPosition = this.PositionAfterWhitespace;
@@ -2480,6 +2515,7 @@ namespace Jurassic.Compiler
                 case OperatorType.Index:
                 case OperatorType.FunctionCall:
                 case OperatorType.New:
+                case OperatorType.Spread:
                 case OperatorType.Conditional:
                 case OperatorType.Assignment:
                 case OperatorType.CompoundAdd:
@@ -2634,6 +2670,15 @@ namespace Jurassic.Compiler
             {
                 while (true)
                 {
+                    // A rest parameter ends the list.
+                    if (token == PunctuatorToken.Ellipsis)
+                    {
+                        if (!(ReadLookaheadToken(ParserExpressionState.Literal, out _) is IdentifierToken))
+                            return false;
+                        if (ReadLookaheadToken(ParserExpressionState.Operator, out _) != PunctuatorToken.RightParenthesis)
+                            return false;
+                        break;
+                    }
                     if (!(token is IdentifierToken))
                         return false;
                     token = ReadLookaheadToken(ParserExpressionState.Operator, out _);
@@ -2850,7 +2895,7 @@ namespace Jurassic.Compiler
                 this.Expect(PunctuatorToken.LeftBrace);
                 functionParser = CreateFunctionBodyParser(this, scope, methodOptimizationHints, codeContext);
                 functionParser.newTargetNotAllowed = newTargetNotAllowed;
-                functionParser.hasNonSimpleParameters = arguments.Any(a => a.DefaultValue != null);
+                functionParser.hasNonSimpleParameters = arguments.Any(a => !a.IsSimple);
                 functionParser.isAsync = isAsync;
                 body = functionParser.Parse();
                 this.nextToken = functionParser.nextToken;
