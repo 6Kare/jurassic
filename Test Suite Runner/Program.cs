@@ -16,7 +16,7 @@ namespace Jurassic.TestSuiteRunner
             }
             else if (args.Length > 0 && args[0] == "test262")
             {
-                // test262 [--current] [--workers N] [--timeout seconds] [--feature name]... [--out file] [path-prefix]...
+                // test262 [--current] [--workers N] [--timeout seconds] [--feature name]... [--memory-intensive] [--out file] [path-prefix]...
                 Test262TestSuite.FromCommandLine(args.Skip(1).ToArray()).Run();
             }
             else if (args.Length == 0 || args[0] == "kangax")
@@ -27,7 +27,7 @@ namespace Jurassic.TestSuiteRunner
             else
             {
                 Console.WriteLine("Usage: \"Test Suite Runner\" [kangax]");
-                Console.WriteLine("       \"Test Suite Runner\" test262 [--current] [--workers N] [--timeout seconds] [--feature name]... [--out file] [path-prefix]...");
+                Console.WriteLine("       \"Test Suite Runner\" test262 [--current] [--workers N] [--timeout seconds] [--feature name]... [--memory-intensive] [--out file] [path-prefix]...");
                 Environment.ExitCode = 1;
             }
 

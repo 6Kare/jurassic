@@ -90,8 +90,40 @@ namespace Jurassic.TestSuiteRunner
         public bool UseCurrent { get; set; }
 
         /// <summary>
+        /// <c>true</c> to run the tests in <see cref="MemoryIntensiveTests"/>, with no memory limit
+        /// on the worker processes.
+        /// </summary>
+        public bool RunMemoryIntensive { get; set; }
+
+        /// <summary>
+        /// Tests that need more memory than <see cref="WorkerHeapLimit"/>. Several of them running
+        /// at once can exhaust the machine's memory and slow every worker down, so they are skipped
+        /// (and counted as failed) unless <see cref="RunMemoryIntensive"/> is set.
+        /// </summary>
+        private static readonly HashSet<string> MemoryIntensiveTests = new HashSet<string>(StringComparer.Ordinal)
+        {
+            // Promise.all and Promise.race collect the whole (infinite) iterator before
+            // resolving its values.
+            "built-ins/Promise/all/invoke-resolve-error-close.js",
+            "built-ins/Promise/all/invoke-then-error-close.js",
+            "built-ins/Promise/all/invoke-then-get-error-close.js",
+            "built-ins/Promise/race/invoke-resolve-error-close.js",
+            "built-ins/Promise/race/invoke-then-error-close.js",
+            "built-ins/Promise/race/invoke-then-get-error-close.js",
+            "staging/sm/Array/from_basics.js",
+            "staging/sm/String/replace-math.js",
+            "staging/sm/regress/regress-610026.js",
+        };
+
+        /// <summary>
+        /// The GC heap limit of a worker process, unless <see cref="RunMemoryIntensive"/> is set.
+        /// A test that exceeds it fails with an OutOfMemoryException instead of swapping.
+        /// </summary>
+        private const string WorkerHeapLimit = "0x40000000";     // 1 GB
+
+        /// <summary>
         /// Creates a test suite from command line arguments:
-        /// <c>[--current] [--workers N] [--timeout seconds] [--feature name]... [--out file] [path-prefix]...</c>
+        /// <c>[--current] [--workers N] [--timeout seconds] [--feature name]... [--memory-intensive] [--out file] [path-prefix]...</c>
         /// </summary>
         /// <param name="args"> The command line arguments after "test262". </param>
         /// <returns> A configured test suite. </returns>
@@ -116,6 +148,9 @@ namespace Jurassic.TestSuiteRunner
                         break;
                     case "--current":
                         suite.UseCurrent = true;
+                        break;
+                    case "--memory-intensive":
+                        suite.RunMemoryIntensive = true;
                         break;
                     default:
                         if (args[i].StartsWith("--", StringComparison.Ordinal))
@@ -304,7 +339,10 @@ namespace Jurassic.TestSuiteRunner
                     var metadata = ParseMetadata(source);
                     if (Features.Count > 0 && !metadata.Features.Any(Features.Contains))
                         continue;
-                    runs.AddRange(CreateRuns(path, source, metadata, harness));
+                    var pathRuns = CreateRuns(path, source, metadata, harness);
+                    if (!RunMemoryIntensive && MemoryIntensiveTests.Contains(path))
+                        pathRuns = pathRuns.Select(r => new TestRun { Path = r.Path, Mode = r.Mode, Message = "Skipped: memory-intensive (run with --memory-intensive)." });
+                    runs.AddRange(pathRuns);
                 }
             }
             runs.Sort((a, b) => string.CompareOrdinal(a.Path + a.Mode, b.Path + b.Mode));
@@ -316,7 +354,7 @@ namespace Jurassic.TestSuiteRunner
             int completed = 0;
             var threads = Enumerable.Range(0, Math.Max(1, WorkerCount)).Select(_ => new Thread(() =>
             {
-                using (var pipeServer = new PipeServer(Id))
+                using (var pipeServer = new PipeServer(Id, RunMemoryIntensive ? null : WorkerHeapLimit))
                 {
                     while (queue.TryDequeue(out var run))
                     {

@@ -12,6 +12,7 @@ namespace Jurassic.TestSuiteRunner
     public class PipeServer : IDisposable
     {
         private string clientParams;
+        private string heapLimit;
         private AnonymousPipeServerStream inPipe;
         private AnonymousPipeServerStream outPipe;
         private Process childProcess;
@@ -21,9 +22,12 @@ namespace Jurassic.TestSuiteRunner
         /// </summary>
         /// <param name="clientParams"> One-time initialization data that will be passed to the
         /// child process. </param>
-        public PipeServer(string clientParams)
+        /// <param name="heapLimit"> The GC heap hard limit of the child process (the value of
+        /// DOTNET_GCHeapHardLimit, e.g. "0x40000000"), or <c>null</c> for no limit. </param>
+        public PipeServer(string clientParams, string heapLimit = null)
         {
             this.clientParams = clientParams;
+            this.heapLimit = heapLimit;
         }
 
         /// <summary>
@@ -129,6 +133,8 @@ namespace Jurassic.TestSuiteRunner
             childProcess.StartInfo.ArgumentList.Add(this.inPipe.GetClientHandleAsString());
             childProcess.StartInfo.ArgumentList.Add(clientParams);
             childProcess.StartInfo.UseShellExecute = false;
+            if (heapLimit != null)
+                childProcess.StartInfo.Environment["DOTNET_GCHeapHardLimit"] = heapLimit;
 
             // A crashing worker (e.g. a stack overflow) prints a very long trace; discard it.
             childProcess.StartInfo.RedirectStandardOutput = true;
