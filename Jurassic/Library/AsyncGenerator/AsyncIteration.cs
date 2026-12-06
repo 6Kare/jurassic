@@ -103,6 +103,65 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Starts closing the iterator after a break, continue or return out of a
+        /// <c>for await</c> loop (AsyncIteratorClose with a normal completion): calls its return()
+        /// method, if there is one.
+        /// </summary>
+        /// <param name="record"> The iterator. </param>
+        /// <returns> The value to await, which settles to the result of return(), or
+        /// <c>null</c> if the iterator has no return() method. </returns>
+        public static object Return(AsyncIteratorRecord record)
+        {
+            var method = IteratorRecord.GetReturnMethod(record.Iterator);
+            if (method == null)
+                return null;
+            return CallMethod(record, method, "return", null);
+        }
+
+        /// <summary>
+        /// Checks the awaited result of an iterator's return() method.
+        /// </summary>
+        /// <param name="result"> The awaited result. </param>
+        public static void CheckReturnResult(object result)
+        {
+            if (!(result is ObjectInstance))
+                throw new JavaScriptException(ErrorType.TypeError, "The iterator's 'return' method did not return an object.");
+        }
+
+        /// <summary>
+        /// Starts closing the iterator after an exception in a <c>for await</c> loop
+        /// (AsyncIteratorClose with a throw completion): calls its return() method, if there is
+        /// one, ignoring any error so that the original exception is thrown.
+        /// </summary>
+        /// <param name="record"> The iterator. </param>
+        /// <returns> A promise to await, which is fulfilled when the result of return() settles,
+        /// or <c>null</c> if there is nothing to await. </returns>
+        public static object ReturnOnThrow(AsyncIteratorRecord record)
+        {
+            try
+            {
+                var result = Return(record);
+                if (result == null)
+                    return null;
+
+                // Await the result, but ignore a rejection.
+                var engine = record.Iterator.Engine;
+                var promise = new PromiseInstance(engine.Promise.InstancePrototype);
+                var settle = new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
+                {
+                    promise.Resolve(Undefined.Value);
+                    return Undefined.Value;
+                });
+                engine.Promise.Resolve(result).PerformPromiseThen(settle, settle);
+                return promise;
+            }
+            catch (JavaScriptException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Determines whether an iterator result says the iteration is done.
         /// </summary>
         /// <param name="result"> The iterator result. </param>

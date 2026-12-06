@@ -36,11 +36,18 @@ namespace Jurassic.Compiler
         internal static MethodInfo TypeUtilities_Add;
         internal static MethodInfo TypeUtilities_IsPrimitiveOrObject;
         internal static MethodInfo TypeUtilities_VerifyThisObject;
-        internal static MethodInfo TypeUtilities_ForOf;
+        internal static MethodInfo IteratorRecord_ForOf;
+        internal static MethodInfo IteratorRecord_MoveNext;
+        internal static FieldInfo IteratorRecord_Current;
+        internal static MethodInfo IteratorRecord_Close;
+        internal static MethodInfo IteratorRecord_CloseOnThrow;
         internal static MethodInfo AsyncIteration_GetAsyncIterator;
         internal static MethodInfo AsyncIteration_Next;
         internal static MethodInfo AsyncIteration_IsDone;
         internal static MethodInfo AsyncIteration_GetValue;
+        internal static MethodInfo AsyncIteration_Return;
+        internal static MethodInfo AsyncIteration_CheckReturnResult;
+        internal static MethodInfo AsyncIteration_ReturnOnThrow;
 
         internal static MethodInfo FunctionInstance_HasInstance;
         internal static MethodInfo FunctionInstance_ConstructWithStackTrace;
@@ -76,10 +83,8 @@ namespace Jurassic.Compiler
         internal static MethodInfo ConcatenatedString_ToString;
 
         internal static MethodInfo IEnumerable_String_GetEnumerator;
-        internal static MethodInfo IEnumerable_Object_GetEnumerator;
         internal static MethodInfo IEnumerator_MoveNext;
         internal static MethodInfo IEnumerator_String_Current;
-        internal static MethodInfo IEnumerator_Object_Current;
 
         internal static MethodInfo JavaScriptException_GetErrorObject;
         internal static MethodInfo Boolean_Construct;
@@ -197,11 +202,18 @@ namespace Jurassic.Compiler
             TypeUtilities_Add = GetStaticMethod(typeof(TypeUtilities), "Add", typeof(object), typeof(object));
             TypeUtilities_IsPrimitiveOrObject = GetStaticMethod(typeof(TypeUtilities), "IsPrimitiveOrObject", typeof(object));
             TypeUtilities_VerifyThisObject = GetStaticMethod(typeof(TypeUtilities), "VerifyThisObject", typeof(ScriptEngine), typeof(object), typeof(string));
-            TypeUtilities_ForOf = GetStaticMethod(typeof(TypeUtilities), "ForOf", typeof(ScriptEngine), typeof(object));
+            IteratorRecord_ForOf = GetStaticMethod(typeof(IteratorRecord), nameof(IteratorRecord.ForOf), typeof(ScriptEngine), typeof(object));
+            IteratorRecord_MoveNext = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.MoveNext));
+            IteratorRecord_Current = GetField(typeof(IteratorRecord), nameof(IteratorRecord.Current));
+            IteratorRecord_Close = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.Close));
+            IteratorRecord_CloseOnThrow = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.CloseOnThrow));
             AsyncIteration_GetAsyncIterator = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.GetAsyncIterator), typeof(ScriptEngine), typeof(object));
             AsyncIteration_Next = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.Next), typeof(AsyncIteratorRecord));
             AsyncIteration_IsDone = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.IsDone), typeof(object));
             AsyncIteration_GetValue = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.GetValue), typeof(object));
+            AsyncIteration_Return = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.Return), typeof(AsyncIteratorRecord));
+            AsyncIteration_CheckReturnResult = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.CheckReturnResult), typeof(object));
+            AsyncIteration_ReturnOnThrow = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.ReturnOnThrow), typeof(AsyncIteratorRecord));
 
             ObjectInstance_Delete = GetInstanceMethod(typeof(ObjectInstance), "Delete", typeof(object), typeof(bool));
             ObjectInstance_DefineProperty = GetInstanceMethod(typeof(ObjectInstance), "DefineProperty", typeof(object), typeof(PropertyDescriptor), typeof(bool));
@@ -250,10 +262,8 @@ namespace Jurassic.Compiler
             JavaScriptException_Constructor_Error = GetConstructor(typeof(JavaScriptException), typeof(ErrorType), typeof(string), typeof(int), typeof(string), typeof(string));
             JavaScriptException_Constructor_Object = GetConstructor(typeof(JavaScriptException), typeof(object), typeof(int), typeof(string), typeof(string));
             IEnumerable_String_GetEnumerator = GetInstanceMethod(typeof(IEnumerable<string>), "GetEnumerator");
-            IEnumerable_Object_GetEnumerator = GetInstanceMethod(typeof(IEnumerable<object>), "GetEnumerator");
             IEnumerator_MoveNext = GetInstanceMethod(typeof(System.Collections.IEnumerator), "MoveNext");
             IEnumerator_String_Current = GetInstanceMethod(typeof(IEnumerator<string>), "get_Current");
-            IEnumerator_Object_Current = GetInstanceMethod(typeof(IEnumerator<object>), "get_Current");
             JavaScriptException_GetErrorObject = GetInstanceMethod(typeof(JavaScriptException), "GetErrorObject", typeof(ScriptEngine));
             Boolean_Construct = GetInstanceMethod(typeof(BooleanConstructor), "Construct", typeof(bool));
             

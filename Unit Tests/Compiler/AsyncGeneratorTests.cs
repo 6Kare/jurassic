@@ -128,6 +128,35 @@ namespace UnitTests
                 async function* double(source) { for await (var v of source) yield v * 2; }
                 async function f() { var a = []; for await (var v of double([1, 2])) a.push(v); return a.join(); }
                 f().then(v => result = v)"));
+
+            // An abrupt exit from the loop calls (and awaits) the iterator's return() method.
+            const string asyncIterable = @"
+                var log = [];
+                var source = {
+                    [Symbol.asyncIterator]() { return this; },
+                    next() { return Promise.resolve({ value: 1, done: false }); },
+                    return() { log.push('return'); return Promise.resolve({}); } };";
+            Assert.AreEqual("return,after", EvaluateResult(asyncIterable + @"
+                async function f() { for await (var v of source) break; log.push('after'); return log.join(); }
+                f().then(v => result = v)"));
+            Assert.AreEqual("T,return", EvaluateResult(asyncIterable + @"
+                async function f() { try { for await (var v of source) throw 'T'; } catch (e) { return e + ',' + log.join(); } }
+                f().then(v => result = v)"));
+            Assert.AreEqual("finally", EvaluateResult(@"
+                var log = [];
+                async function* g() { try { yield 1; yield 2; } finally { log.push('finally'); } }
+                async function f() { for await (var v of g()) break; return log.join(); }
+                f().then(v => result = v)"));
+
+            // A rejected return() is ignored after an exception, and thrown after a break.
+            const string rejectingReturn = @"
+                var source = { [Symbol.asyncIterator]() { return this; }, next() { return Promise.resolve({ value: 1, done: false }); }, return() { return Promise.reject('R'); } };";
+            Assert.AreEqual("T", EvaluateResult(rejectingReturn + @"
+                async function f() { for await (var v of source) throw 'T'; }
+                f().catch(e => result = e)"));
+            Assert.AreEqual("R", EvaluateResult(rejectingReturn + @"
+                async function f() { for await (var v of source) break; }
+                f().catch(e => result = e)"));
         }
 
         [TestMethod]

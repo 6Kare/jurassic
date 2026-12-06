@@ -224,6 +224,39 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void ForOfIteratorClose()
+        {
+            const string iterable = @"
+                var log = [];
+                function iter(n) {
+                    var i = 0;
+                    return { [Symbol.iterator]() { return this; }, next() { i++; return { value: i, done: i > n }; }, return() { log.push('return'); return {}; } };
+                }";
+
+            // An abrupt exit from the loop calls the iterator's return() method.
+            Assert.AreEqual("return", Evaluate(iterable + "for (var x of iter(3)) { if (x == 2) break; } log.join()"));
+            Assert.AreEqual("return,E", Evaluate(iterable + "try { for (var x of iter(3)) throw 'E'; } catch (e) { log.push(e); } log.join()"));
+            Assert.AreEqual("1,return", Evaluate(iterable + "function f() { for (var x of iter(3)) return x; } [f(), log].join()"));
+            Assert.AreEqual("return,return", Evaluate(iterable + "outer: for (var i = 0; i < 2; i++) { for (var x of iter(3)) continue outer; } log.join()"));
+            Assert.AreEqual("return", Evaluate(iterable + "function* g() { for (var x of iter(3)) yield x; } var it = g(); it.next(); it.return(); log.join()"));
+
+            // A normal exit, or a continue, does not.
+            Assert.AreEqual("", Evaluate(iterable + "for (var x of iter(3)) { if (x < 3) continue; } log.join()"));
+
+            // An exception from next() does not close the iterator.
+            Assert.AreEqual("N", Evaluate("var log = []; var it = { [Symbol.iterator]() { return this; }, next() { throw 'N'; }, return() { log.push('return'); } }; try { for (var x of it) ; } catch (e) { log.push(e); } log.join()"));
+
+            // An error from return() is thrown after a break, but ignored after an exception.
+            const string throwingReturn = "var it = { [Symbol.iterator]() { return this; }, next() { return { value: 1, done: false }; }, return() { throw 'R'; } }; ";
+            Assert.AreEqual("R", Evaluate(throwingReturn + "var r; try { for (var x of it) break; } catch (e) { r = e; } r"));
+            Assert.AreEqual("B", Evaluate(throwingReturn + "var r; try { for (var x of it) throw 'B'; } catch (e) { r = e; } r"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("var it = { [Symbol.iterator]() { return this; }, next() { return { value: 1, done: false }; }, return() { return 1; } }; for (var x of it) break;"));
+
+            // Breaking out of a loop over a generator runs its finally blocks.
+            Assert.AreEqual("finally", Evaluate("var log = []; function* g() { try { yield 1; yield 2; } finally { log.push('finally'); } } for (var x of g()) break; log.join()"));
+        }
+
+        [TestMethod]
         public void Continue()
         {
             // continue
