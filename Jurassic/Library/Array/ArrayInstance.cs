@@ -21,6 +21,18 @@ namespace Jurassic.Library
         // The length of the array.
         private uint length;
 
+        // Indicates whether the length property is writable.
+        private bool lengthWritable = true;
+
+        // The attributes of elements that are not plain writable, enumerable and configurable
+        // data properties, or null if there are none.
+        private Dictionary<uint, PropertyAttributes> elementAttributes;
+
+        // Indicates whether the array has (or had) elements with non-default attributes, a
+        // read-only length or is non-extensible.  If this is false then the fast paths, which
+        // access the element storage directly, can be used.
+        private bool hasSpecialElements;
+
 
 
         //     INITIALIZATION
@@ -137,45 +149,116 @@ namespace Jurassic.Library
         public uint Length
         {
             get { return this.length; }
-            set
+            set { TrySetLength(value, throwOnError: true); }
+        }
+
+        /// <summary>
+        /// Sets the length of the array, deleting any elements past the new length.
+        /// </summary>
+        /// <param name="value"> The new length. </param>
+        /// <param name="throwOnError"> <c>true</c> to throw an exception if the length is
+        /// read-only or an element could not be deleted. </param>
+        /// <returns> <c>true</c> if the length was set successfully; <c>false</c> otherwise. </returns>
+        internal bool TrySetLength(uint value, bool throwOnError)
+        {
+            if (!this.lengthWritable)
             {
-                uint previousLength = this.length;
-                this.length = value;
+                if (throwOnError)
+                    throw new JavaScriptException(ErrorType.TypeError, "The property 'length' is read-only.");
+                return false;
+            }
+            return ResizeLength(value, throwOnError);
+        }
 
-                if (this.dense != null)
+        /// <summary>
+        /// Sets the length of the array, deleting any elements past the new length.  Deletion
+        /// stops at the first non-configurable element (from the end).
+        /// </summary>
+        /// <param name="value"> The new length. </param>
+        /// <param name="throwOnError"> <c>true</c> to throw an exception if an element could not
+        /// be deleted. </param>
+        /// <returns> <c>true</c> if every element past the new length was deleted; <c>false</c> otherwise. </returns>
+        private bool ResizeLength(uint value, bool throwOnError)
+        {
+            bool success = true;
+            if (this.elementAttributes != null && value < this.length)
+            {
+                // Non-configurable elements cannot be deleted.
+                uint minimum = value;
+                foreach (var pair in this.elementAttributes)
+                    if (pair.Key >= minimum && (pair.Value & PropertyAttributes.Configurable) == 0)
+                        minimum = pair.Key + 1;
+                if (minimum != value)
                 {
-                    if (this.length < this.dense.Length / 2 && this.dense.Length > 100)
-                    {
-                        // Shrink the array.
-                        ResizeDenseArray(this.length + 10, this.length);
-                    }
-                    else if (this.length > this.dense.Length + 10)
-                    {
-                        // Switch to a sparse array.
-                        this.sparse = SparseArray.FromDenseArray(this.dense, (int)previousLength);
-                        this.dense = null;
-                    }
-                    else if (this.length > this.dense.Length)
-                    {
-                        // Enlarge the array.
-                        ResizeDenseArray(this.length + 10, previousLength);
-                        this.denseMayContainHoles = true;
-                    }
-                    else if (this.length > previousLength)
-                    {
-                        // Increasing the length property creates an array with holes.
-                        this.denseMayContainHoles = true;
-
-                        // Remove all the elements with indices >= length.
-                        Array.Clear(this.dense, (int)previousLength, (int)(this.length - previousLength));
-                    }
+                    value = minimum;
+                    success = false;
                 }
-                else
+
+                // Remove the attributes of the deleted elements.
+                List<uint> deleted = null;
+                foreach (var index in this.elementAttributes.Keys)
+                    if (index >= value)
+                        (deleted ??= new List<uint>()).Add(index);
+                if (deleted != null)
+                    foreach (var index in deleted)
+                        this.elementAttributes.Remove(index);
+            }
+
+            SetLengthUnchecked(value);
+
+            if (!success && throwOnError)
+                throw new JavaScriptException(ErrorType.TypeError, $"The property '{value - 1}' cannot be deleted.");
+            return success;
+        }
+
+        /// <summary>
+        /// Sets the length of the array, deleting any elements past the new length.  Element
+        /// attributes are not checked.
+        /// </summary>
+        /// <param name="value"> The new length. </param>
+        private void SetLengthUnchecked(uint value)
+        {
+            uint previousLength = this.length;
+            this.length = value;
+
+            if (this.dense != null)
+            {
+                if (this.length < this.dense.Length / 2 && this.dense.Length > 100)
+                {
+                    // Shrink the array.
+                    ResizeDenseArray(this.length + 10, this.length);
+                }
+                else if (this.length > this.dense.Length + 10)
+                {
+                    // Switch to a sparse array.
+                    this.sparse = SparseArray.FromDenseArray(this.dense, (int)previousLength);
+                    this.dense = null;
+                }
+                else if (this.length > this.dense.Length)
+                {
+                    // Enlarge the array.
+                    ResizeDenseArray(this.length + 10, previousLength);
+                    this.denseMayContainHoles = true;
+                }
+                else if (this.length > previousLength)
+                {
+                    // Increasing the length property creates an array with holes.
+                    this.denseMayContainHoles = true;
+
+                    // Remove all the elements with indices >= length.
+                    Array.Clear(this.dense, (int)previousLength, (int)(this.length - previousLength));
+                }
+                else if (this.length < previousLength)
                 {
                     // Remove all the elements with indices >= length.
-                    if (this.length < previousLength)
-                        this.sparse.DeleteRange(this.length, previousLength - this.length);
+                    Array.Clear(this.dense, (int)this.length, (int)(previousLength - this.length));
                 }
+            }
+            else
+            {
+                // Remove all the elements with indices >= length.
+                if (this.length < previousLength)
+                    this.sparse.DeleteRange(this.length, previousLength - this.length);
             }
         }
 
@@ -187,6 +270,17 @@ namespace Jurassic.Library
         {
             get
             {
+                if (this.hasSpecialElements)
+                {
+                    // Elements might be accessors.
+                    for (uint i = 0; i < this.length; i++)
+                    {
+                        if (GetElementValue(i) != null)
+                            yield return this[i];
+                    }
+                    yield break;
+                }
+
                 // Enumerate the dense values.
                 if (this.dense != null)
                 {
@@ -267,71 +361,59 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// Converts the JS array to a .NET object array.
+        /// Gets the raw value stored for the element with the given index.
         /// </summary>
-        /// <returns> A .NET object array. </returns>
-        internal object[] ToArray()
+        /// <param name="index"> The array index of the element. </param>
+        /// <returns> The stored value (which may be a <see cref="PropertyAccessorValue"/>), or
+        /// <c>null</c> if the element doesn't exist. </returns>
+        private object GetElementValue(uint index)
         {
-            var result = new object[this.length];
+            if (index >= this.length)
+                return null;
             if (this.dense != null)
-            {
-                Array.Copy(this.dense, result, this.length);
-                if (this.denseMayContainHoles)
-                {
-                    for (uint i = 0; i < this.length; i++)
-                        if (result[i] == null)
-                            result[i] = Undefined.Value;
-                }
-            }
-            else
-            {
-                for (uint i = 0; i < this.length; i++)
-                    result[i] = this[i];
-            }
-            return result;
-        }
-
-
-
-        //     OVERRIDES
-        //_________________________________________________________________________________________
-
-        /// <summary>
-        /// Gets a descriptor for the property with the given array index.
-        /// </summary>
-        /// <param name="index"> The array index of the property. </param>
-        /// <returns> A property descriptor containing the property value and attributes. </returns>
-        /// <remarks> The prototype chain is not searched. </remarks>
-        public override PropertyDescriptor GetOwnPropertyDescriptor(uint index)
-        {
-            if (this.dense != null)
-            {
-                // The array is dense and therefore has at least "length" elements.
-                if (index < this.length)
-                    return new PropertyDescriptor(this.dense[index], PropertyAttributes.FullAccess);
-                return PropertyDescriptor.Missing;
-            }
-
-            // The array is sparse and therefore has "holes".
-            return new PropertyDescriptor(this.sparse[index], PropertyAttributes.FullAccess);
+                return this.dense[index];
+            return this.sparse[index];
         }
 
         /// <summary>
-        /// Sets the value of the property with the given array index.  If a property with the
-        /// given index does not exist, or exists in the prototype chain (and is not a setter) then
-        /// a new property is created.
+        /// Gets the attributes of the element with the given index.
         /// </summary>
-        /// <param name="index"> The array index of the property to set. </param>
-        /// <param name="value"> The value to set the property to.  This must be a javascript
-        /// primitive (double, string, etc) or a class derived from <see cref="ObjectInstance"/>. </param>
-        /// <param name="thisValue"> The value of the "this" keyword inside a getter. </param>
-        /// <param name="throwOnError"> <c>true</c> to throw an exception if the property could not
-        /// be set.  This can happen if the property is read-only or if the object is sealed. </param>
-        /// <returns> <c>false</c> if <paramref name="throwOnError"/> is false and an error
-        /// occurred; <c>true</c> otherwise. </returns>
-        public override bool SetPropertyValue(uint index, object value, object thisValue, bool throwOnError)
+        /// <param name="index"> The array index of the element. </param>
+        /// <returns> The attributes of the element. </returns>
+        private PropertyAttributes GetElementAttributes(uint index)
         {
-            value = value ?? Undefined.Value;
+            if (this.elementAttributes != null && this.elementAttributes.TryGetValue(index, out var attributes))
+                return attributes;
+            return PropertyAttributes.FullAccess;
+        }
+
+        /// <summary>
+        /// Sets the attributes of the element with the given index.  The element must exist.
+        /// </summary>
+        /// <param name="index"> The array index of the element. </param>
+        /// <param name="attributes"> The new attributes. </param>
+        private void SetElementAttributes(uint index, PropertyAttributes attributes)
+        {
+            attributes &= PropertyAttributes.FullAccess | PropertyAttributes.IsAccessorProperty;
+            if (attributes == PropertyAttributes.FullAccess)
+            {
+                this.elementAttributes?.Remove(index);
+                return;
+            }
+            if (this.elementAttributes == null)
+                this.elementAttributes = new Dictionary<uint, PropertyAttributes>();
+            this.elementAttributes[index] = attributes;
+            this.hasSpecialElements = true;
+        }
+
+        /// <summary>
+        /// Stores the value of an element, enlarging the array if necessary.  Attributes are not
+        /// checked.
+        /// </summary>
+        /// <param name="index"> The array index of the element. </param>
+        /// <param name="value"> The value to store. </param>
+        private void StoreElement(uint index, object value)
+        {
             if (this.dense != null)
             {
                 if (index < this.length)
@@ -376,6 +458,203 @@ namespace Jurassic.Library
                 this.sparse[index] = value;
                 this.length = Math.Max(this.length, index + 1);
             }
+        }
+
+        /// <summary>
+        /// Handles assignment to an element that doesn't exist on this array, but which might
+        /// exist in the prototype chain as an accessor or a read-only property.
+        /// </summary>
+        /// <param name="index"> The array index of the element. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="thisValue"> The value of the "this" keyword inside a setter. </param>
+        /// <param name="throwOnError"> <c>true</c> to throw an exception if the property is read-only. </param>
+        /// <param name="result"> The result of the assignment, if it was handled. </param>
+        /// <returns> <c>true</c> if the assignment was handled by the prototype chain;
+        /// <c>false</c> if a new element should be created. </returns>
+        private bool SetInheritedElement(uint index, object value, object thisValue, bool throwOnError, out bool result)
+        {
+            result = true;
+            for (var prototype = this.Prototype; prototype != null && !(prototype is IProxyInstance); prototype = prototype.Prototype)
+            {
+                if (!prototype.MayHaveIndexedProperties)
+                    continue;
+                var descriptor = prototype.GetOwnPropertyDescriptor(index);
+                if (descriptor.Exists == false)
+                    continue;
+                if (descriptor.IsAccessor)
+                {
+                    ((PropertyAccessorValue)descriptor.Value).SetValue(thisValue, value);
+                    return true;
+                }
+                if (!descriptor.IsWritable)
+                {
+                    if (throwOnError)
+                        throw new JavaScriptException(ErrorType.TypeError, $"The property '{index}' is read-only.");
+                    result = false;
+                    return true;
+                }
+                break;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Redefines the length property (ArraySetLength in the spec).
+        /// </summary>
+        /// <param name="descriptor"> The new property value and attributes. </param>
+        /// <param name="throwOnError"> <c>true</c> to throw an exception if the property could
+        /// not be redefined. </param>
+        /// <returns> <c>true</c> if the property was successfully modified; <c>false</c> otherwise. </returns>
+        private bool DefineLength(PropertyDescriptor descriptor, bool throwOnError)
+        {
+            uint newLength = this.length;
+            if (descriptor.Value != null && !descriptor.IsAccessor)
+            {
+                newLength = TypeConverter.ToUint32(descriptor.Value);
+                if (TypeConverter.ToNumber(descriptor.Value) != newLength)
+                    throw new JavaScriptException(ErrorType.RangeError, "Invalid array length");
+            }
+
+            // The length property is non-configurable and non-enumerable.
+            bool success = !descriptor.IsAccessor && !descriptor.IsConfigurable && !descriptor.IsEnumerable;
+            if (success)
+            {
+                if (!this.lengthWritable)
+                {
+                    // Only a no-op redefinition is allowed.
+                    success = !descriptor.IsWritable && newLength == this.length;
+                }
+                else
+                {
+                    if (newLength != this.length)
+                        success = ResizeLength(newLength, throwOnError: false);
+                    if (!descriptor.IsWritable)
+                    {
+                        this.lengthWritable = false;
+                        this.hasSpecialElements = true;
+                        FastSetProperty("length", -1, PropertyAttributes.IsLengthProperty, overwriteAttributes: true);
+                    }
+                }
+            }
+
+            if (!success && throwOnError)
+                throw new JavaScriptException(ErrorType.TypeError, "The property 'length' is non-configurable.");
+            return success;
+        }
+
+        /// <summary>
+        /// Converts the JS array to a .NET object array.
+        /// </summary>
+        /// <returns> A .NET object array. </returns>
+        internal object[] ToArray()
+        {
+            var result = new object[this.length];
+            if (this.dense != null && !this.hasSpecialElements)
+            {
+                Array.Copy(this.dense, result, this.length);
+                if (this.denseMayContainHoles)
+                {
+                    for (uint i = 0; i < this.length; i++)
+                        if (result[i] == null)
+                            result[i] = Undefined.Value;
+                }
+            }
+            else
+            {
+                for (uint i = 0; i < this.length; i++)
+                    result[i] = this[i];
+            }
+            return result;
+        }
+
+
+
+        //     OVERRIDES
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Gets a descriptor for the property with the given array index.
+        /// </summary>
+        /// <param name="index"> The array index of the property. </param>
+        /// <returns> A property descriptor containing the property value and attributes. </returns>
+        /// <remarks> The prototype chain is not searched. </remarks>
+        public override PropertyDescriptor GetOwnPropertyDescriptor(uint index)
+        {
+            object value = GetElementValue(index);
+            if (value == null)
+                return PropertyDescriptor.Missing;
+            return new PropertyDescriptor(value, GetElementAttributes(index));
+        }
+
+        /// <summary>
+        /// Sets the value of the property with the given array index.  If a property with the
+        /// given index does not exist, or exists in the prototype chain (and is not a setter) then
+        /// a new property is created.
+        /// </summary>
+        /// <param name="index"> The array index of the property to set. </param>
+        /// <param name="value"> The value to set the property to.  This must be a javascript
+        /// primitive (double, string, etc) or a class derived from <see cref="ObjectInstance"/>. </param>
+        /// <param name="thisValue"> The value of the "this" keyword inside a getter. </param>
+        /// <param name="throwOnError"> <c>true</c> to throw an exception if the property could not
+        /// be set.  This can happen if the property is read-only or if the object is sealed. </param>
+        /// <returns> <c>false</c> if <paramref name="throwOnError"/> is false and an error
+        /// occurred; <c>true</c> otherwise. </returns>
+        public override bool SetPropertyValue(uint index, object value, object thisValue, bool throwOnError)
+        {
+            value = value ?? Undefined.Value;
+
+            // Fast path: overwrite an existing ordinary element.
+            if (this.dense != null && !this.hasSpecialElements && index < this.length && this.dense[index] != null)
+            {
+                this.dense[index] = value;
+                return true;
+            }
+
+            if (this.hasSpecialElements)
+            {
+                // Check if the element is an accessor or read-only.
+                if (this.elementAttributes != null && this.elementAttributes.TryGetValue(index, out var attributes))
+                {
+                    if ((attributes & PropertyAttributes.IsAccessorProperty) != 0)
+                    {
+                        ((PropertyAccessorValue)GetElementValue(index)).SetValue(thisValue, value);
+                        return true;
+                    }
+                    if ((attributes & PropertyAttributes.Writable) == 0)
+                    {
+                        if (throwOnError)
+                            throw new JavaScriptException(ErrorType.TypeError, $"The property '{index}' is read-only.");
+                        return false;
+                    }
+                    StoreElement(index, value);
+                    return true;
+                }
+            }
+
+            if (GetElementValue(index) == null)
+            {
+                // The element doesn't exist: an inherited setter or read-only property takes precedence.
+                if (SetInheritedElement(index, value, thisValue, throwOnError, out bool result))
+                    return result;
+
+                if (this.hasSpecialElements)
+                {
+                    if (!this.IsExtensible)
+                    {
+                        if (throwOnError)
+                            throw new JavaScriptException(ErrorType.TypeError, $"The property '{index}' cannot be created as the object is not extensible.");
+                        return false;
+                    }
+                    if (index >= this.length && !this.lengthWritable)
+                    {
+                        if (throwOnError)
+                            throw new JavaScriptException(ErrorType.TypeError, "The property 'length' is read-only.");
+                        return false;
+                    }
+                }
+            }
+
+            StoreElement(index, value);
             return true;
         }
 
@@ -390,6 +669,17 @@ namespace Jurassic.Library
         /// <paramref name="throwOnError"/> was <c>false</c>. </returns>
         public override bool Delete(uint index, bool throwOnError)
         {
+            if (this.elementAttributes != null && this.elementAttributes.TryGetValue(index, out var attributes))
+            {
+                if ((attributes & PropertyAttributes.Configurable) == 0)
+                {
+                    if (throwOnError)
+                        throw new JavaScriptException(ErrorType.TypeError, $"The property '{index}' cannot be deleted.");
+                    return false;
+                }
+                this.elementAttributes.Remove(index);
+            }
+
             if (this.dense != null)
             {
                 if (index >= this.dense.Length)
@@ -418,33 +708,60 @@ namespace Jurassic.Library
             uint arrayIndex = ParseArrayIndex(key);
             if (arrayIndex != uint.MaxValue)
             {
-                // Spec violation: array elements are never accessor properties.
-                if (descriptor.IsAccessor == true)
+                var current = GetOwnPropertyDescriptor(arrayIndex);
+                if (current.Exists == false)
                 {
-                    if (throwOnError == true)
-                        throw new JavaScriptException(ErrorType.TypeError, "Accessors are not supported for array elements.");
+                    if (arrayIndex >= this.length && !this.lengthWritable)
+                    {
+                        if (throwOnError)
+                            throw new JavaScriptException(ErrorType.TypeError, $"The property '{arrayIndex}' cannot be created as the array length is read-only.");
+                        return false;
+                    }
+                    if (!this.IsExtensible)
+                    {
+                        if (throwOnError)
+                            throw new JavaScriptException(ErrorType.TypeError, $"The property '{arrayIndex}' cannot be created as the object is not extensible.");
+                        return false;
+                    }
+                }
+                else if (!PropertyDescriptor.IsCompatible(descriptor, current))
+                {
+                    if (throwOnError)
+                        throw new JavaScriptException(ErrorType.TypeError, $"The property '{arrayIndex}' is non-configurable.");
                     return false;
                 }
 
-                // Spec violation: array elements are always full access.
-                if (descriptor.Attributes != PropertyAttributes.FullAccess)
-                {
-                    if (throwOnError == true)
-                        throw new JavaScriptException(ErrorType.TypeError, "Non-accessible array elements are not supported.");
-                    return false;
-                }
-
-                // The only thing that is supported is setting the value.
-                object value = descriptor.Value ?? Undefined.Value;
-                if (this.dense != null)
-                    this.dense[arrayIndex] = value;
-                else
-                    this.sparse[arrayIndex] = value;
+                StoreElement(arrayIndex, descriptor.Value ?? Undefined.Value);
+                SetElementAttributes(arrayIndex, descriptor.Attributes);
                 return true;
             }
 
+            // The length property needs special handling.
+            if ("length".Equals(key))
+                return DefineLength(descriptor, throwOnError);
+
             // Delegate to the base class.
             return base.DefineProperty(key, descriptor, throwOnError);
+        }
+
+        /// <summary>
+        /// Makes this object non-extensible, which means no new properties can be added to it.
+        /// </summary>
+        /// <param name="throwOnError"> <c>true</c> to throw an exception if the object could not
+        /// be made non-extensible. </param>
+        /// <returns> <c>true</c> if the operation was successful, <c>false</c> otherwise. </returns>
+        internal override bool PreventExtensions(bool throwOnError)
+        {
+            this.hasSpecialElements = true;
+            return base.PreventExtensions(throwOnError);
+        }
+
+        /// <summary>
+        /// Indicates whether this object might have array-indexed properties.
+        /// </summary>
+        internal override bool MayHaveIndexedProperties
+        {
+            get { return this.length > 0; }
         }
 
         /// <summary>
@@ -515,7 +832,7 @@ namespace Jurassic.Library
                     if (item is ArrayInstance)
                     {
                         length += ((ArrayInstance)item).Length - 1;
-                        if (((ArrayInstance)item).dense == null)
+                        if (((ArrayInstance)item).dense == null || ((ArrayInstance)item).hasSpecialElements)
                             dense = false;
                     }
                     else
@@ -578,7 +895,7 @@ namespace Jurassic.Library
                     if (IsConcatSpreadable(thisObj.Engine, item))
                     {
                         // Add the items in the array to the end of the resulting array.
-                        if (item is ArrayInstance array)
+                        if (item is ArrayInstance array && !array.hasSpecialElements)
                         {
                             if (array.dense != null)
                             {
@@ -635,8 +952,8 @@ namespace Jurassic.Library
         public static object Pop(ObjectInstance thisObj)
         {
             // If the "this" object is an array, use the fast version of this method.
-            if (thisObj is ArrayInstance)
-                return ((ArrayInstance)thisObj).Pop();
+            if (thisObj is ArrayInstance array && !array.hasSpecialElements)
+                return array.Pop();
 
             // Get the length of the array.
             uint arrayLength = GetLength(thisObj);
@@ -670,6 +987,9 @@ namespace Jurassic.Library
         /// <returns> The last element from the array. </returns>
         public object Pop()
         {
+            if (this.hasSpecialElements)
+                return Pop((ObjectInstance)this);
+
             // Return undefined if the array is empty.
             if (this.length == 0)
                 return Undefined.Value;
@@ -722,8 +1042,8 @@ namespace Jurassic.Library
         public static double Push(ObjectInstance thisObj, params object[] items)
         {
             // If the "this" object is an array, use the fast version of this method.
-            if (thisObj is ArrayInstance && items.Length == 1)
-                return ((ArrayInstance)thisObj).Push(items[0]);
+            if (thisObj is ArrayInstance array && !array.hasSpecialElements && items.Length == 1)
+                return array.Push(items[0]);
 
             // Get the length of the array.
             uint arrayLength = GetLength(thisObj);
@@ -763,6 +1083,9 @@ namespace Jurassic.Library
         /// <param name="item"> The item to append to the array. </param>
         public int Push(object item)
         {
+            if (this.hasSpecialElements)
+                return (int)Push((ObjectInstance)this, item);
+
             if (this.length == uint.MaxValue)
             {
                 // Even though attempting to push more items than can fit in the array raises an
@@ -930,7 +1253,7 @@ namespace Jurassic.Library
         {
             // If the "this" object is an array and the array is dense, use the fast version of this method.
             var array = thisObj as ArrayInstance;
-            if (array != null && array.dense != null)
+            if (array != null && array.dense != null && !array.hasSpecialElements)
             {
                 // Dense arrays are supported up to 2^32-1.
                 if (array.length + items.Length > int.MaxValue)
@@ -1538,8 +1861,8 @@ namespace Jurassic.Library
         /// <param name="value"> The new value of the length property. </param>
         private static void SetLength(ObjectInstance thisObj, uint value)
         {
-            if (thisObj is ArrayInstance)
-                ((ArrayInstance)thisObj).Length = value;
+            if (thisObj is ArrayInstance array)
+                array.TrySetLength(value, throwOnError: true);
             else
                 thisObj.SetPropertyValue("length", (double)value, thisObj, throwOnError: true);
         }

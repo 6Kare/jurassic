@@ -573,6 +573,181 @@ namespace Jurassic
                 return result;
             }
         }
+
+        //     EXACT FORMATTING (Number.prototype.toFixed, toExponential and toPrecision)
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Formats a finite number in fixed-point notation, as specified by
+        /// Number.prototype.toFixed().  The digits are exact, i.e. not limited to the 17
+        /// significant digits needed to round-trip the number.
+        /// </summary>
+        /// <param name="value"> The number to format.  Must be finite and less than 1e21 in magnitude. </param>
+        /// <param name="fractionDigits"> The number of digits after the decimal point (0-100). </param>
+        /// <returns> The formatted number. </returns>
+        internal static string ToFixedExact(double value, int fractionDigits)
+        {
+            string sign = string.Empty;
+            if (value < 0)
+            {
+                sign = "-";
+                value = -value;
+            }
+
+            // Let n be an integer for which n / 10^f - x is as close to zero as possible (the
+            // larger n if there are two such n).
+            GetExactValue(value, out var numerator, out var denominator);
+            var n = RoundToInteger(numerator, denominator, fractionDigits);
+            string m = n.IsZero ? "0" : n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (fractionDigits != 0)
+            {
+                int k = m.Length;
+                if (k <= fractionDigits)
+                {
+                    m = new string('0', fractionDigits + 1 - k) + m;
+                    k = fractionDigits + 1;
+                }
+                m = m.Substring(0, k - fractionDigits) + "." + m.Substring(k - fractionDigits);
+            }
+            return sign + m;
+        }
+
+        /// <summary>
+        /// Formats a finite number in exponential notation with the given number of digits after
+        /// the decimal point, as specified by Number.prototype.toExponential().
+        /// </summary>
+        /// <param name="value"> The number to format.  Must be finite. </param>
+        /// <param name="fractionDigits"> The number of digits after the decimal point (0-100). </param>
+        /// <returns> The formatted number. </returns>
+        internal static string ToExponentialExact(double value, int fractionDigits)
+        {
+            string sign = string.Empty;
+            if (value < 0)
+            {
+                sign = "-";
+                value = -value;
+            }
+            GetSignificantDigits(value, fractionDigits + 1, out string m, out int e);
+            if (fractionDigits != 0)
+                m = m.Substring(0, 1) + "." + m.Substring(1);
+            return sign + m + FormatExponent(e);
+        }
+
+        /// <summary>
+        /// Formats a finite number with the given number of significant digits, as specified by
+        /// Number.prototype.toPrecision().
+        /// </summary>
+        /// <param name="value"> The number to format.  Must be finite. </param>
+        /// <param name="precision"> The number of significant digits (1-100). </param>
+        /// <returns> The formatted number. </returns>
+        internal static string ToPrecisionExact(double value, int precision)
+        {
+            string sign = string.Empty;
+            if (value < 0)
+            {
+                sign = "-";
+                value = -value;
+            }
+            GetSignificantDigits(value, precision, out string m, out int e);
+
+            // Use exponential notation if the exponent is too small or too large.
+            if (e < -6 || e >= precision)
+            {
+                if (precision != 1)
+                    m = m.Substring(0, 1) + "." + m.Substring(1);
+                return sign + m + FormatExponent(e);
+            }
+
+            if (e == precision - 1)
+                return sign + m;
+            if (e >= 0)
+                return sign + m.Substring(0, e + 1) + "." + m.Substring(e + 1);
+            return sign + "0." + new string('0', -(e + 1)) + m;
+        }
+
+        /// <summary>
+        /// Formats an exponent, e.g. "e+5" or "e-7".
+        /// </summary>
+        private static string FormatExponent(int e)
+        {
+            return "e" + (e < 0 ? "-" : "+") + Math.Abs(e).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Gets the given number of significant digits of a non-negative number, along with the
+        /// decimal exponent of the first digit.  The digits n and the exponent e are chosen such
+        /// that n * 10^(e - digitCount + 1) - x is as close to zero as possible (with the larger
+        /// n if there are two such n).
+        /// </summary>
+        private static void GetSignificantDigits(double value, int digitCount, out string digits, out int exponent)
+        {
+            if (value == 0)
+            {
+                digits = new string('0', digitCount);
+                exponent = 0;
+                return;
+            }
+
+            GetExactValue(value, out var numerator, out var denominator);
+            var lowerBound = System.Numerics.BigInteger.Pow(10, digitCount - 1);
+            var upperBound = lowerBound * 10;
+            int e = (int)Math.Floor(Math.Log10(value));
+            while (true)
+            {
+                var n = RoundToInteger(numerator, denominator, digitCount - 1 - e);
+                if (n >= upperBound)
+                    e++;
+                else if (n < lowerBound)
+                    e--;
+                else
+                {
+                    digits = n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    exponent = e;
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets the exact value of a finite, non-negative number as a fraction.
+        /// </summary>
+        private static void GetExactValue(double value, out System.Numerics.BigInteger numerator, out System.Numerics.BigInteger denominator)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(value);
+            int biasedExponent = (int)((bits >> 52) & 0x7FF);
+            long mantissa = bits & 0xFFFFFFFFFFFFFL;
+            if (biasedExponent == 0)
+                biasedExponent = 1;     // Denormal.
+            else
+                mantissa |= 1L << 52;
+            int exponent = biasedExponent - 1075;
+            if (exponent >= 0)
+            {
+                numerator = new System.Numerics.BigInteger(mantissa) << exponent;
+                denominator = System.Numerics.BigInteger.One;
+            }
+            else
+            {
+                numerator = new System.Numerics.BigInteger(mantissa);
+                denominator = System.Numerics.BigInteger.One << -exponent;
+            }
+        }
+
+        /// <summary>
+        /// Calculates numerator / denominator * 10^scale, rounded to the nearest integer (ties
+        /// are rounded up).
+        /// </summary>
+        private static System.Numerics.BigInteger RoundToInteger(System.Numerics.BigInteger numerator, System.Numerics.BigInteger denominator, int scale)
+        {
+            if (scale >= 0)
+                numerator *= System.Numerics.BigInteger.Pow(10, scale);
+            else
+                denominator *= System.Numerics.BigInteger.Pow(10, -scale);
+            var quotient = System.Numerics.BigInteger.DivRem(numerator, denominator, out var remainder);
+            if (remainder * 2 >= denominator)
+                quotient += 1;
+            return quotient;
+        }
     }
 
 }

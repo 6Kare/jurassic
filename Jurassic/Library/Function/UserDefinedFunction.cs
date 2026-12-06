@@ -166,8 +166,8 @@ namespace Jurassic.Library
             // Arrow functions have no "prototype" property.
             InitializeProperties(new List<PropertyNameAndValue>()
             {
-                new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
                 new PropertyNameAndValue("length", GetLength(generatedMethod, argumentNames), PropertyAttributes.Configurable),
+                new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
             });
         }
 
@@ -217,8 +217,8 @@ namespace Jurassic.Library
             // generator functions).  An async function has no "prototype" property.
             var properties = new List<PropertyNameAndValue>()
             {
-                new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
                 new PropertyNameAndValue("length", length, PropertyAttributes.Configurable),
+                new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
             };
             if (this.isGenerator)
                 properties.Add(new PropertyNameAndValue("prototype", ObjectInstance.CreateRawObject(this.isAsync ? Engine.AsyncGeneratorPrototype : Engine.GeneratorPrototype), PropertyAttributes.Writable));
@@ -237,8 +237,8 @@ namespace Jurassic.Library
             // Now add properties to this object.
             InitializeProperties(new List<PropertyNameAndValue>()
             {
-                new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
                 new PropertyNameAndValue("length", length, PropertyAttributes.Configurable),
+                new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
                 new PropertyNameAndValue("prototype", instancePrototype, PropertyAttributes.Writable),
             });
         }

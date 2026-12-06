@@ -106,13 +106,13 @@ namespace UnitTests
             // In non-strict mode, caller doesn't exist.
             Assert.AreEqual(Undefined.Value, Evaluate("function f() { return arguments.caller; } f()"));
 
-            // In strict mode, caller throws an error.
-            Assert.AreEqual("TypeError", EvaluateExceptionType("function f() { 'use strict'; return arguments.caller; } f()"));
+            // Since ES2017, caller doesn't exist in strict mode either.
+            Assert.AreEqual(Undefined.Value, Evaluate("function f() { 'use strict'; return arguments.caller; } f()"));
 
-            // In strict mode, callee is not writable or configurable.
+            // In strict mode, callee throws an error and is not configurable.
             // Note: attempting to delete a non-configurable property results in an exception in strict mode.
-            Assert.AreEqual("TypeError", EvaluateExceptionType("function f() { 'use strict'; arguments.caller = 2; } f()"));
-            Assert.AreEqual("TypeError", EvaluateExceptionType("function f() { 'use strict'; return delete arguments.caller; } f()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("function f() { 'use strict'; return arguments.callee; } f()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("function f() { 'use strict'; return delete arguments.callee; } f()"));
         }
 
         [TestMethod]

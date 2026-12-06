@@ -299,6 +299,15 @@ namespace Jurassic.Compiler
                 this.lastSignificantToken = ReadIdentifier(c1);
                 return this.lastSignificantToken;
             }
+            else if (char.IsHighSurrogate((char)c1) && char.IsLowSurrogate((char)this.reader.Peek()))
+            {
+                // An identifier starting with a supplementary character.
+                int codePoint = char.ConvertToUtf32((char)c1, (char)ReadNextChar());
+                if (IsIdentifierStartChar(codePoint) == false)
+                    throw new SyntaxErrorException(string.Format("Unexpected character '{0}'.", char.ConvertFromUtf32(codePoint)), this.lineNumber, this.Source.Path);
+                this.lastSignificantToken = ReadIdentifier(codePoint);
+                return this.lastSignificantToken;
+            }
             else if (IsStringLiteralStartChar(c1) == true)
             {
                 // String literal.
@@ -359,7 +368,7 @@ namespace Jurassic.Compiler
                 {
                     // ECMAScript 6 extended unicode escape sequence.
                     string extendedCharacter = ReadExtendedUnicodeSequence();
-                    if (extendedCharacter.Length == 1 && (IsIdentifierStartChar(extendedCharacter[0]) == false || extendedCharacter[0] == '\\'))
+                    if (IsIdentifierStartChar(extendedCharacter.Length == 2 ? char.ConvertToUtf32(extendedCharacter, 0) : extendedCharacter[0]) == false || extendedCharacter[0] == '\\')
                         throw new SyntaxErrorException("Invalid character in identifier.", this.lineNumber, this.Source.Path);
                     name.Append(extendedCharacter);
                 }
@@ -371,6 +380,8 @@ namespace Jurassic.Compiler
                     name.Append((char)firstChar);
                 }
             }
+            else if (firstChar > 0xFFFF)
+                name.Append(char.ConvertFromUtf32(firstChar));
             else
                 name.Append((char)firstChar);
 
@@ -378,6 +389,20 @@ namespace Jurassic.Compiler
             while (true)
             {
                 int c = this.reader.Peek();
+                if (c != -1 && char.IsHighSurrogate((char)c))
+                {
+                    // A supplementary character (which cannot be the start of any other token).
+                    ReadNextChar();
+                    int low = this.reader.Peek();
+                    if (low == -1 || !char.IsLowSurrogate((char)low))
+                        throw new SyntaxErrorException(string.Format("Unexpected character '{0}'.", (char)c), this.lineNumber, this.Source.Path);
+                    ReadNextChar();
+                    int codePoint = char.ConvertToUtf32((char)c, (char)low);
+                    if (IsIdentifierChar(codePoint) == false)
+                        throw new SyntaxErrorException(string.Format("Unexpected character '{0}'.", char.ConvertFromUtf32(codePoint)), this.lineNumber, this.Source.Path);
+                    name.Append((char)c).Append((char)low);
+                    continue;
+                }
                 if (IsIdentifierChar(c) == false || c == -1)
                     break;
 
@@ -393,7 +418,7 @@ namespace Jurassic.Compiler
                     {
                         // ECMAScript 6 extended unicode escape sequence.
                         string extendedCharacter = ReadExtendedUnicodeSequence();
-                        if (extendedCharacter.Length == 1 && IsIdentifierChar(extendedCharacter[0]) == false)
+                        if (IsIdentifierChar(extendedCharacter.Length == 2 ? char.ConvertToUtf32(extendedCharacter, 0) : extendedCharacter[0]) == false)
                             throw new SyntaxErrorException("Invalid character in identifier.", this.lineNumber, this.Source.Path);
                         name.Append(extendedCharacter);
                     }
@@ -422,7 +447,12 @@ namespace Jurassic.Compiler
                 return IdentifierToken.CreateEscaped(name.ToString());
 
             // Check if the identifier is actually a keyword, boolean literal, or null literal.
-            return KeywordToken.FromString(name.ToString(), this.CompatibilityMode, this.StrictMode);
+            var result = KeywordToken.FromString(name.ToString(), this.CompatibilityMode, this.StrictMode);
+
+            // Reserved words cannot contain escape sequences (but they can be used as property names).
+            if (containsEscape && !(result is IdentifierToken))
+                return IdentifierToken.CreateEscapedReservedWord(name.ToString());
+            return result;
         }
 
         /// <summary>
@@ -551,6 +581,7 @@ namespace Jurassic.Compiler
                 case NumberParser.ParseCoreStatus.InvalidBinaryLiteral:
                     throw new SyntaxErrorException("Invalid binary literal.", this.lineNumber, this.Source.Path);
             }
+            CheckNumericLiteralEnd();
 
             // Return the result as an integer if possible, otherwise return it as a double.
             if (result == (double)(int)result)
@@ -622,8 +653,10 @@ namespace Jurassic.Compiler
                 var value = System.Numerics.BigInteger.Zero;
                 foreach (char c in digits)
                     value = value * radix + (c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+                CheckNumericLiteralEnd();
                 return new LiteralToken(new BigIntValue(value));
             }
+            CheckNumericLiteralEnd();
 
             // Otherwise, compute the number value the original way.
             var numberText = text.ToString();
@@ -631,6 +664,17 @@ namespace Jurassic.Compiler
             if (result == (double)(int)result && !(result == 0 && double.IsNegative(result)))
                 return new LiteralToken((int)result);
             return new LiteralToken(result);
+        }
+
+        /// <summary>
+        /// Throws a syntax error if a numeric literal is immediately followed by an identifier
+        /// or a digit, e.g. "3in".
+        /// </summary>
+        private void CheckNumericLiteralEnd()
+        {
+            int c = this.reader.Peek();
+            if (c != -1 && (IsIdentifierStartChar(c) || (c >= '0' && c <= '9')))
+                throw new SyntaxErrorException("Invalid or unexpected token after numeric literal.", this.lineNumber, this.Source.Path);
         }
 
         /// <summary>
@@ -1215,7 +1259,9 @@ namespace Jurassic.Compiler
         /// <c>false</c> otherwise. </returns>
         private static bool IsIdentifierStartChar(int c)
         {
-            UnicodeCategory cat = char.GetUnicodeCategory((char)c);
+            UnicodeCategory cat = c < 0 ? UnicodeCategory.OtherNotAssigned : CharUnicodeInfo.GetUnicodeCategory(c);
+            if (c == 0x2E2F)    // Vertical tilde is a modifier letter, but also Pattern_Syntax.
+                return false;
             return c == '$' || c == '_' || c == '\\' ||
                 cat == UnicodeCategory.UppercaseLetter ||
                 cat == UnicodeCategory.LowercaseLetter ||
@@ -1234,7 +1280,9 @@ namespace Jurassic.Compiler
         /// <c>false</c> otherwise. </returns>
         private static bool IsIdentifierChar(int c)
         {
-            UnicodeCategory cat = char.GetUnicodeCategory((char)c);
+            UnicodeCategory cat = c < 0 ? UnicodeCategory.OtherNotAssigned : CharUnicodeInfo.GetUnicodeCategory(c);
+            if (c == 0x2E2F)    // Vertical tilde is a modifier letter, but also Pattern_Syntax.
+                return false;
             return c == '$' || c == '\\' ||
                 cat == UnicodeCategory.UppercaseLetter ||
                 cat == UnicodeCategory.LowercaseLetter ||

@@ -109,7 +109,7 @@ namespace UnitTests
             
             // Negative tests.
             Assert.AreEqual("RangeError", EvaluateExceptionType("77.1234.toExponential(-1)"));
-            Assert.AreEqual("RangeError", EvaluateExceptionType("77.1234.toExponential(21)"));
+            Assert.AreEqual("RangeError", EvaluateExceptionType("77.1234.toExponential(101)"));
             
             // length
             Assert.AreEqual(1, Evaluate("NaN.toExponential.length"));
@@ -150,7 +150,7 @@ namespace UnitTests
 
             // Negative tests.
             Assert.AreEqual("RangeError", EvaluateExceptionType("77.1274.toFixed(-1)"));
-            Assert.AreEqual("RangeError", EvaluateExceptionType("77.1274.toFixed(21)"));
+            Assert.AreEqual("RangeError", EvaluateExceptionType("77.1274.toFixed(101)"));
 
             // length
             Assert.AreEqual(1, Evaluate("NaN.toFixed.length"));
@@ -250,7 +250,7 @@ namespace UnitTests
             // Precision out of range.
             Assert.AreEqual("RangeError", EvaluateExceptionType("77.1274.toPrecision(-1)"));
             Assert.AreEqual("RangeError", EvaluateExceptionType("77.1274.toPrecision(0)"));
-            Assert.AreEqual("RangeError", EvaluateExceptionType("77.1274.toPrecision(22)"));
+            Assert.AreEqual("RangeError", EvaluateExceptionType("77.1274.toPrecision(101)"));
 
             // length
             Assert.AreEqual(1, Evaluate("NaN.toPrecision.length"));

@@ -31,15 +31,27 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Creates a new empty string instance without any properties.
+        /// </summary>
+        /// <param name="prototype"> The next object in the prototype chain. </param>
+        private StringInstance(ObjectInstance prototype)
+            : base(prototype)
+        {
+            this.value = string.Empty;
+        }
+
+        /// <summary>
         /// Creates the string prototype object.
         /// </summary>
         /// <param name="engine"> The script environment. </param>
         /// <param name="constructor"> A reference to the constructor that owns the prototype. </param>
         internal static ObjectInstance CreatePrototype(ScriptEngine engine, StringConstructor constructor)
         {
-            var result = engine.Object.Construct();
+            // The prototype is itself a String object with the value "".
+            var result = new StringInstance(engine.Object.InstancePrototype);
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
+            properties.Add(new PropertyNameAndValue("length", 0, PropertyAttributes.Sealed));
             result.InitializeProperties(properties);
             return result;
         }
@@ -69,6 +81,14 @@ namespace Jurassic.Library
 
         //     OVERRIDES
         //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Indicates whether this object might have array-indexed properties.
+        /// </summary>
+        internal override bool MayHaveIndexedProperties
+        {
+            get { return true; }
+        }
 
         /// <summary>
         /// Gets a descriptor for the property with the given array index.

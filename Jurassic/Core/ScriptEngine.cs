@@ -302,6 +302,17 @@ namespace Jurassic
         }
 
         /// <summary>
+        /// The %ThrowTypeError% intrinsic, which is used for the "caller" and "arguments"
+        /// properties of Function.prototype and the "callee" property of strict mode arguments
+        /// objects.
+        /// </summary>
+        internal FunctionInstance ThrowTypeError
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
         /// The prototype shared by all iterators.
         /// </summary>
         internal ObjectInstance BaseIteratorPrototype

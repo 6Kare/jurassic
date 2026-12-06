@@ -28,6 +28,10 @@ namespace Jurassic.Compiler
         private bool isGenerator;
         private bool isAsync;
         private bool generatorDeclarationNotAllowed;
+
+        // Indicates whether the statement being parsed is in a single-statement context (e.g.
+        // the body of an if statement or a loop).
+        private bool isSingleStatementContext;
         private bool functionDeclarationIsIfStatementBody;
         private bool argumentsNotAllowed;
         private bool isStaticBlock;
@@ -360,6 +364,8 @@ namespace Jurassic.Compiler
             var token = this.nextToken;
             if (token is IdentifierToken)
             {
+                if (((IdentifierToken)token).IsEscapedReservedWord)
+                    throw new SyntaxErrorException($"Keyword '{((IdentifierToken)token).Name}' must not contain escaped characters.", this.LineNumber, this.SourcePath);
                 Consume();
                 return ((IdentifierToken)token).Name;
             }
@@ -547,6 +553,11 @@ namespace Jurassic.Compiler
         {
             // This is a new statement so clear any labels.
             this.labelsForCurrentStatement.Clear();
+            this.isSingleStatementContext = !addingToExistingBlock;
+
+            // Class declarations are disallowed in single-statement contexts.
+            if (!addingToExistingBlock && this.nextToken == KeywordToken.Class)
+                throw new SyntaxErrorException("Class declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
 
             // Function declarations are disallowed in single-statement contexts, except (in
             // non-strict code) for non-generator functions in the body of an if statement.
@@ -891,6 +902,8 @@ namespace Jurassic.Compiler
                 {
                     if (!(keyToken is IdentifierToken identifier))
                         throw new SyntaxErrorException($"Expected ':' but found {Token.ToText(this.nextToken)}.", this.LineNumber, this.SourcePath);
+                    if (identifier.IsEscapedReservedWord)
+                        throw new SyntaxErrorException($"Keyword '{identifier.Name}' must not contain escaped characters.", this.LineNumber, this.SourcePath);
                     ValidateVariableName(identifier.Name);
                     element.Target = new NameExpression(this.currentScope, identifier.Name) { IsInitialization = true };
                 }
@@ -1947,17 +1960,33 @@ namespace Jurassic.Compiler
                 // Read past the colon.
                 this.Expect(PunctuatorToken.Colon);
 
-                // A labelled generator or async function declaration is not allowed.
+                // A labelled generator or async function declaration is not allowed.  Labelled
+                // function declarations are only allowed in non-strict code, and not in a
+                // single-statement context.
                 if (this.nextToken == KeywordToken.Function)
+                {
+                    if (this.StrictMode || this.isSingleStatementContext)
+                        throw new SyntaxErrorException("Function declarations cannot be labelled here.", this.LineNumber, this.SourcePath);
                     this.generatorDeclarationNotAllowed = true;
+                }
                 if (this.nextToken == IdentifierToken.Async && GetAsyncFunctionAhead() == AsyncFunctionAhead.Function)
                     throw new SyntaxErrorException("Async function declarations cannot be labelled.", this.LineNumber, this.SourcePath);
+                if (this.nextToken == KeywordToken.Class)
+                    throw new SyntaxErrorException("Class declarations cannot be labelled.", this.LineNumber, this.SourcePath);
 
                 // Read the rest of the statement.
-                return ParseStatementNoNewContext();
+                var labelledStatement = ParseStatementNoNewContext();
+
+                // Lexical declarations cannot be labelled.
+                if (labelledStatement is VarLetOrConstStatement labelledDeclaration && labelledDeclaration.Keyword != KeywordToken.Var)
+                    throw new SyntaxErrorException("Lexical declarations cannot be labelled.", this.LineNumber, this.SourcePath);
+                return labelledStatement;
             }
-            else if (this.nextToken is IdentifierToken && expression is NameExpression nameExpression && nameExpression.Name == "let" && !nameExpression.IsEscapedLet)
+            else if (this.nextToken is IdentifierToken && expression is NameExpression nameExpression && nameExpression.Name == "let" && !nameExpression.IsEscapedLet &&
+                !(this.consumedLineTerminator && (this.isSingleStatementContext || this.labelsForCurrentStatement.Count > 0)))
             {
+                // Where a declaration is not allowed, "let" followed by a new line is an
+                // expression statement (with automatic semicolon insertion).
                 return ParseVarLetOrConst(KeywordToken.Let, consumeKeyword: false);
             }
             else
@@ -2230,6 +2259,9 @@ namespace Jurassic.Compiler
                     {
                         // If the token is an identifier, convert it to a NameExpression.
                         var identifierName = ((IdentifierToken)this.nextToken).Name;
+                        if (((IdentifierToken)this.nextToken).IsEscapedReservedWord &&
+                            !(unboundOperator != null && unboundOperator.OperatorType == OperatorType.MemberAccess && this.expressionState == ParserExpressionState.Literal))
+                            throw new SyntaxErrorException($"Keyword '{identifierName}' must not contain escaped characters.", this.LineNumber, this.SourcePath);
                         terminal = new NameExpression(this.currentScope, identifierName)
                         {
                             IsEscapedLet = identifierName == "let" && this.nextToken != IdentifierToken.Let,
@@ -2699,7 +2731,8 @@ namespace Jurassic.Compiler
                 {
                     // A shorthand property with an initializer, e.g. "({ a = 1 } = o)".  Only
                     // valid in a destructuring assignment pattern.
-                    if ((this.isGenerator && propertyName.StaticName == "yield") || ((this.isAsync || this.isStaticBlock) && propertyName.StaticName == "await") ||
+                    if (((IdentifierToken)keyToken).IsEscapedReservedWord ||
+                        (this.isGenerator && propertyName.StaticName == "yield") || ((this.isAsync || this.isStaticBlock) && propertyName.StaticName == "await") ||
                         (this.argumentsNotAllowed && propertyName.StaticName == "arguments"))
                         throw new SyntaxErrorException($"Unexpected '{propertyName.StaticName}' in shorthand property.", this.LineNumber, this.SourcePath);
                     this.Consume();
@@ -2710,7 +2743,7 @@ namespace Jurassic.Compiler
                 else if (propertyName.HasStaticName && (this.nextToken == PunctuatorToken.Comma || this.nextToken == PunctuatorToken.RightBrace))
                 {
                     // The name must be an identifier reference.
-                    if (!(keyToken is IdentifierToken) ||
+                    if (!(keyToken is IdentifierToken) || ((IdentifierToken)keyToken).IsEscapedReservedWord ||
                         (this.isGenerator && propertyName.StaticName == "yield") || ((this.isAsync || this.isStaticBlock) && propertyName.StaticName == "await") ||
                         (this.argumentsNotAllowed && propertyName.StaticName == "arguments"))
                         throw new SyntaxErrorException($"Unexpected '{propertyName.StaticName}' in shorthand property.", this.LineNumber, this.SourcePath);

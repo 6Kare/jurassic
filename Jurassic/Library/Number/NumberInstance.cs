@@ -1,4 +1,5 @@
-﻿using System.Globalization;
+﻿using System;
+using System.Globalization;
 
 namespace Jurassic.Library
 {
@@ -38,7 +39,8 @@ namespace Jurassic.Library
         /// <param name="constructor"> A reference to the constructor that owns the prototype. </param>
         internal static ObjectInstance CreatePrototype(ScriptEngine engine, NumberConstructor constructor)
         {
-            var result = engine.Object.Construct();
+            // The prototype is itself a Number object with the value 0.
+            var result = new NumberInstance(engine.Object.InstancePrototype, 0);
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
             result.InitializeProperties(properties);
@@ -67,7 +69,7 @@ namespace Jurassic.Library
         /// Returns a string representing a number represented in exponential notation.
         /// </summary>
         /// <param name="fractionDigits"> Number of digits after the decimal point. Must be in the
-        /// range 0 – 20, inclusive.  Defaults to the number of digits necessary to specify the
+        /// range 0 – 100, inclusive.  Defaults to the number of digits necessary to specify the
         /// number. </param>
         /// <returns> A string representation of a number in exponential notation. The string
         /// contains one digit before the significand's decimal point, and may contain
@@ -82,19 +84,22 @@ namespace Jurassic.Library
             // Convert the parameter to an integer.
             int fractionDigits2 = TypeConverter.ToInteger(fractionDigits);
 
-            // Check the parameter is within range.
-            if (fractionDigits2 < 0 || fractionDigits2 > 20)
-                throw new JavaScriptException(ErrorType.RangeError, "toExponential() argument must be between 0 and 20.");
+            // NaN and infinity are formatted the same way as toString().
+            if (double.IsNaN(this.value) || double.IsInfinity(this.value))
+                return NumberFormatter.ToString(this.value, 10, NumberFormatter.Style.Regular);
 
-            // NumberFormatter does the hard work.
-            return NumberFormatter.ToString(this.value, 10, NumberFormatter.Style.Exponential, fractionDigits2);
+            // Check the parameter is within range.
+            if (fractionDigits2 < 0 || fractionDigits2 > 100)
+                throw new JavaScriptException(ErrorType.RangeError, "toExponential() argument must be between 0 and 100.");
+
+            return NumberFormatter.ToExponentialExact(this.value, fractionDigits2);
         }
 
         /// <summary>
         /// Returns a string representing a number in fixed-point notation.
         /// </summary>
         /// <param name="fractionDigits"> Number of digits after the decimal point. Must be in the
-        /// range 0 – 20, inclusive. </param>
+        /// range 0 – 100, inclusive. </param>
         /// <returns> A string representation of a number in fixed-point notation. The string
         /// contains one digit before the significand's decimal point, and must contain
         /// fractionDigits digits after it.
@@ -104,11 +109,14 @@ namespace Jurassic.Library
         public string ToFixed(int fractionDigits = 0)
         {
             // Check the parameter is within range.
-            if (fractionDigits < 0 || fractionDigits > 20)
-                throw new JavaScriptException(ErrorType.RangeError, "toFixed() argument must be between 0 and 20.");
+            if (fractionDigits < 0 || fractionDigits > 100)
+                throw new JavaScriptException(ErrorType.RangeError, "toFixed() argument must be between 0 and 100.");
 
-            // NumberFormatter does the hard work.
-            return NumberFormatter.ToString(this.value, 10, NumberFormatter.Style.Fixed, fractionDigits);
+            // NaN, infinity and large numbers are formatted the same way as toString().
+            if (double.IsNaN(this.value) || Math.Abs(this.value) >= 1e21)
+                return NumberFormatter.ToString(this.value, 10, NumberFormatter.Style.Regular);
+
+            return NumberFormatter.ToFixedExact(this.value, fractionDigits);
         }
 
         /// <summary>
@@ -126,7 +134,7 @@ namespace Jurassic.Library
         /// Returns a string containing a number represented either in exponential or fixed-point
         /// notation with a specified number of digits.
         /// </summary>
-        /// <param name="precision"> The number of significant digits. Must be in the range 1 – 21,
+        /// <param name="precision"> The number of significant digits. Must be in the range 1 – 100,
         /// inclusive. </param>
         /// <returns> A string containing a number represented either in exponential or fixed-point
         /// notation with a specified number of digits. </returns>
@@ -146,12 +154,15 @@ namespace Jurassic.Library
             // Convert the parameter to an integer.
             int precision2 = TypeConverter.ToInteger(precision);
 
-            // Check the precision is in range.
-            if (precision2 < 1 || precision2 > 21)
-                throw new JavaScriptException(ErrorType.RangeError, "toPrecision() argument must be between 0 and 21.");
+            // NaN and infinity are formatted the same way as toString().
+            if (double.IsNaN(this.value) || double.IsInfinity(this.value))
+                return this.ToStringJS();
 
-            // NumberFormatter does the hard work.
-            return NumberFormatter.ToString(this.value, 10, NumberFormatter.Style.Precision, precision2);
+            // Check the precision is in range.
+            if (precision2 < 1 || precision2 > 100)
+                throw new JavaScriptException(ErrorType.RangeError, "toPrecision() argument must be between 1 and 100.");
+
+            return NumberFormatter.ToPrecisionExact(this.value, precision2);
         }
 
         /// <summary>

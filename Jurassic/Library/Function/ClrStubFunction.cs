@@ -56,8 +56,8 @@ namespace Jurassic.Library
 
             // Set name and length properties.
             var properties = new List<PropertyNameAndValue>(2);
-            properties.Add(new PropertyNameAndValue("name", name, PropertyAttributes.Configurable));
             properties.Add(new PropertyNameAndValue("length", length, PropertyAttributes.Configurable));
+            properties.Add(new PropertyNameAndValue("name", name, PropertyAttributes.Configurable));
             InitializeProperties(properties);
         }
 
@@ -87,8 +87,8 @@ namespace Jurassic.Library
         {
             if (name == null)
                 throw new ArgumentNullException("name");
-            properties.Add(new PropertyNameAndValue("name", name, PropertyAttributes.Configurable));
             properties.Add(new PropertyNameAndValue("length", length, PropertyAttributes.Configurable));
+            properties.Add(new PropertyNameAndValue("name", name, PropertyAttributes.Configurable));
             if (instancePrototype != null)
                 properties.Add(new PropertyNameAndValue("prototype", instancePrototype, PropertyAttributes.Sealed));
         }

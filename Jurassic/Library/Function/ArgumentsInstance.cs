@@ -58,25 +58,17 @@ namespace Jurassic.Library
                         int previousIndex;
                         if (mappedNames.TryGetValue(callee.ArgumentNames[i], out previousIndex) == true)
                         {
-                            // The argument name has appeared before.  Remove the getter/setter.
-                            this.DefineProperty(previousIndex.ToString(), new PropertyDescriptor(argumentValues[previousIndex], PropertyAttributes.FullAccess), false);
-
-                            // The argument is no longer mapped.
+                            // The argument name has appeared before: only the last one is mapped.
                             this.mappedArguments[previousIndex] = false;
                         }
 
                         // Add the argument name and index to the hashtable.
                         mappedNames[callee.ArgumentNames[i]] = i;
 
-                        // The argument is mapped by default.
+                        // The argument is mapped by default.  The value of the property is read
+                        // from (and written to) the corresponding variable while it is mapped.
+                        this[(uint)i] = argumentValues[i];
                         this.mappedArguments[i] = true;
-
-                        // Define a getter and setter so that the property value reflects that of the argument.
-                        var getter = new UserDefinedFunction(this.Engine.Function.InstancePrototype, "ArgumentGetter", new string[0], this.bindings, "return " + callee.ArgumentNames[i], ArgumentGetter, true);
-                        getter["argumentIndex"] = i;
-                        var setter = new UserDefinedFunction(this.Engine.Function.InstancePrototype, "ArgumentSetter", new string[] { "value" }, this.bindings, callee.ArgumentNames[i] + " = value", ArgumentSetter, true);
-                        setter["argumentIndex"] = i;
-                        this.DefineProperty(i.ToString(), new PropertyDescriptor(getter, setter, PropertyAttributes.FullAccess), false);
                     }
                     else
                     {
@@ -91,9 +83,8 @@ namespace Jurassic.Library
                 for (int i = 0; i < argumentValues.Length; i++)
                     this[(uint)i] = argumentValues[i];
 
-                // In strict mode, accessing caller or callee is illegal.
-                var throwErrorFunction = new ThrowTypeErrorFunction(this.Engine.Function.InstancePrototype);
-                this.DefineProperty("caller", new PropertyDescriptor(throwErrorFunction, throwErrorFunction, PropertyAttributes.Sealed), false);
+                // In strict mode, accessing callee is illegal.
+                var throwErrorFunction = this.Engine.ThrowTypeError;
                 this.DefineProperty("callee", new PropertyDescriptor(throwErrorFunction, throwErrorFunction, PropertyAttributes.Sealed), false);
             }
         }
@@ -104,32 +95,80 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
-        /// Used to retrieve the value of an argument.
+        /// Determines whether the element with the given index is mapped to a parameter variable.
         /// </summary>
-        /// <param name="context"> The script engine, this value, etc. </param>
-        /// <param name="argumentValues"> The arguments that were passed to the function. </param>
-        /// <returns> The result of calling the method. </returns>
-        private object ArgumentGetter(ExecutionContext context, object[] argumentValues)
+        /// <param name="index"> The array index of the element. </param>
+        /// <returns> <c>true</c> if the element is mapped; <c>false</c> otherwise. </returns>
+        private bool IsMapped(uint index)
         {
-            int argumentIndex = TypeConverter.ToInteger(context.ExecutingFunction.GetPropertyValue("argumentIndex"));
-            return this.bindings.GetValue(this.callee.ArgumentNames[argumentIndex], 0, null);
+            return this.mappedArguments != null && index < this.mappedArguments.Length && this.mappedArguments[index];
         }
 
         /// <summary>
-        /// Used to set the value of an argument.
+        /// Gets a descriptor for the property with the given array index.
         /// </summary>
-        /// <param name="context"> The script engine, this value, etc. </param>
-        /// <param name="argumentValues"> The arguments that were passed to the function. </param>
-        /// <returns> The result of calling the method. </returns>
-        private object ArgumentSetter(ExecutionContext context, object[] argumentValues)
+        /// <param name="index"> The array index of the property. </param>
+        /// <returns> A property descriptor containing the property value and attributes. </returns>
+        /// <remarks> The prototype chain is not searched. </remarks>
+        public override PropertyDescriptor GetOwnPropertyDescriptor(uint index)
         {
-            int argumentIndex = TypeConverter.ToInteger(context.ExecutingFunction.GetPropertyValue("argumentIndex"));
-            if (argumentValues != null && argumentValues.Length >= 1)
+            var descriptor = base.GetOwnPropertyDescriptor(index);
+            if (descriptor.Exists && IsMapped(index))
+                return new PropertyDescriptor(this.bindings.GetValue(this.callee.ArgumentNames[(int)index], 0, null), descriptor.Attributes);
+            return descriptor;
+        }
+
+        /// <summary>
+        /// Sets the value of the property with the given array index.
+        /// </summary>
+        /// <param name="index"> The array index of the property to set. </param>
+        /// <param name="value"> The value to set the property to. </param>
+        /// <param name="thisValue"> The value of the "this" keyword inside a setter. </param>
+        /// <param name="throwOnError"> <c>true</c> to throw an exception if the property could not
+        /// be set. </param>
+        /// <returns> <c>false</c> if an error occurred. </returns>
+        public override bool SetPropertyValue(uint index, object value, object thisValue, bool throwOnError)
+        {
+            if (!base.SetPropertyValue(index, value, thisValue, throwOnError))
+                return false;
+            if (IsMapped(index) && thisValue == this)
+                this.bindings.SetValue(this.callee.ArgumentNames[(int)index], value ?? Undefined.Value, 0, null);
+            return true;
+        }
+
+        /// <summary>
+        /// Defines or redefines the value and attributes of a property.
+        /// </summary>
+        /// <param name="key"> The property key of the property to modify. </param>
+        /// <param name="descriptor"> The property value and attributes. </param>
+        /// <param name="throwOnError"> <c>true</c> to throw an exception if the property could not
+        /// be set. </param>
+        /// <returns> <c>true</c> if the property was successfully modified; <c>false</c> otherwise. </returns>
+        public override bool DefineProperty(object key, PropertyDescriptor descriptor, bool throwOnError)
+        {
+            uint index = ArrayInstance.ParseArrayIndex(key);
+            if (index == uint.MaxValue || !IsMapped(index))
+                return base.DefineProperty(key, descriptor, throwOnError);
+
+            // Bring the stored value up to date with the variable (a mapped element is always writable).
+            string name = this.callee.ArgumentNames[(int)index];
+            base.SetPropertyValue(index, this.bindings.GetValue(name, 0, null), this, throwOnError: false);
+
+            if (!base.DefineProperty(key, descriptor, throwOnError))
+                return false;
+
+            if (descriptor.IsAccessor)
             {
-                object value = argumentValues[0];
-                this.bindings.SetValue(this.callee.ArgumentNames[argumentIndex], value, 0, null);
+                // Accessor properties are not mapped.
+                this.mappedArguments[index] = false;
             }
-            return Undefined.Value;
+            else
+            {
+                this.bindings.SetValue(name, descriptor.Value ?? Undefined.Value, 0, null);
+                if (!descriptor.IsWritable)
+                    this.mappedArguments[index] = false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -143,17 +182,14 @@ namespace Jurassic.Library
         /// <paramref name="throwOnError"/> was <c>false</c>. </returns>
         public override bool Delete(uint index, bool throwOnError)
         {
+            if (!base.Delete(index, throwOnError))
+                return false;
+
             // Break the mapping between the array element of this object and the corresponding
             // variable name.
-            if (this.mappedArguments != null && index < this.mappedArguments.Length && this.mappedArguments[index] == true)
-            {
+            if (IsMapped(index))
                 this.mappedArguments[index] = false;
-                var currentValue = this.bindings.GetValue(this.callee.ArgumentNames[(int)index], 0, null);
-                DefineProperty(index.ToString(), new PropertyDescriptor(currentValue, PropertyAttributes.FullAccess), false);
-            }
-
-            // Delegate to the base class implementation.
-            return base.Delete(index, throwOnError);
+            return true;
         }
 
 

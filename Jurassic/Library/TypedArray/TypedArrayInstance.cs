@@ -315,6 +315,14 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
+        /// Indicates whether this object might have array-indexed properties.
+        /// </summary>
+        internal override bool MayHaveIndexedProperties
+        {
+            get { return true; }
+        }
+
+        /// <summary>
         /// Gets a descriptor for the property with the given array index.
         /// </summary>
         /// <param name="index"> The array index of the property. </param>

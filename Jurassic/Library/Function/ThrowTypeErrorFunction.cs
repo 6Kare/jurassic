@@ -11,6 +11,9 @@ namespace Jurassic.Library
     {
         private string message;
 
+        // Indicates whether this is the %ThrowTypeError% intrinsic.
+        private bool isIntrinsic;
+
 
 
         //     INITIALIZATION
@@ -33,10 +36,24 @@ namespace Jurassic.Library
         internal ThrowTypeErrorFunction(ObjectInstance prototype, string message)
             : base(prototype)
         {
-            this.FastSetProperty("name", "ThrowTypeError", PropertyAttributes.Configurable);
             this.FastSetProperty("length", 0, PropertyAttributes.Configurable);
+            this.FastSetProperty("name", "ThrowTypeError", PropertyAttributes.Configurable);
             this.PreventExtensions(throwOnError: false);    // Should never throw.
             this.message = message;
+        }
+
+        /// <summary>
+        /// Creates the %ThrowTypeError% intrinsic.
+        /// </summary>
+        /// <param name="prototype"> The next object in the prototype chain (Function.prototype). </param>
+        /// <returns> A new ThrowTypeErrorFunction instance. </returns>
+        internal static ThrowTypeErrorFunction CreateIntrinsic(ObjectInstance prototype)
+        {
+            var result = new ThrowTypeErrorFunction(prototype, "The 'caller', 'callee' and 'arguments' properties cannot be accessed on strict mode functions or the arguments objects for calls to them.");
+            result.FastSetProperty("length", 0, PropertyAttributes.Sealed, overwriteAttributes: true);
+            result.FastSetProperty("name", string.Empty, PropertyAttributes.Sealed, overwriteAttributes: true);
+            result.isIntrinsic = true;
+            return result;
         }
 
 
@@ -51,6 +68,11 @@ namespace Jurassic.Library
         /// <returns> The value that was returned from the function. </returns>
         public override object CallLateBound(object thisObject, params object[] argumentValues)
         {
+            // Non-strict functions do not have their own "caller" and "arguments" properties, so
+            // they inherit the accessors on Function.prototype.  For compatibility with existing
+            // code these return undefined.
+            if (this.isIntrinsic && thisObject is UserDefinedFunction function && !function.StrictMode)
+                return Undefined.Value;
             throw new JavaScriptException(ErrorType.TypeError, this.message);
         }
     }

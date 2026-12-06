@@ -82,6 +82,27 @@ namespace Jurassic.Compiler
             get;
             private set;
         }
+
+        /// <summary>
+        /// Creates a new identifier token for a reserved word that contains escape sequences,
+        /// e.g. "f\u0061lse".  It can be used as a property name, but not as an identifier.
+        /// </summary>
+        /// <param name="name"> The name of the identifer. </param>
+        /// <returns> A new IdentifierToken instance. </returns>
+        public static IdentifierToken CreateEscapedReservedWord(string name)
+        {
+            return new IdentifierToken(name) { IsEscaped = true, IsEscapedReservedWord = true };
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether the token is a reserved word written with escape
+        /// sequences, which can only be used as a property name.
+        /// </summary>
+        public bool IsEscapedReservedWord
+        {
+            get;
+            private set;
+        }
     }
 
 }

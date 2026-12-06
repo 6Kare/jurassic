@@ -47,8 +47,14 @@
             var engine = obj.Engine;
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
-            properties.Add(new PropertyNameAndValue("name", "Empty", PropertyAttributes.Configurable));
             properties.Add(new PropertyNameAndValue("length", 0, PropertyAttributes.Configurable));
+            properties.Add(new PropertyNameAndValue("name", "Empty", PropertyAttributes.Configurable));
+
+            // The "caller" and "arguments" properties throw (except for non-strict functions).
+            engine.ThrowTypeError = ThrowTypeErrorFunction.CreateIntrinsic(obj);
+            var thrower = new PropertyAccessorValue(engine.ThrowTypeError, engine.ThrowTypeError);
+            properties.Add(new PropertyNameAndValue("caller", thrower, PropertyAttributes.IsAccessorProperty | PropertyAttributes.Configurable));
+            properties.Add(new PropertyNameAndValue("arguments", thrower, PropertyAttributes.IsAccessorProperty | PropertyAttributes.Configurable));
             obj.InitializeProperties(properties);
         }
 

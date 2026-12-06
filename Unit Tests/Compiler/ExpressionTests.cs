@@ -1234,11 +1234,12 @@ namespace UnitTests
                 CompatibilityMode = CompatibilityMode.Latest;
             }
 
-            // 'arguments' and 'caller' must be undefined in strict mode.
-            Assert.AreEqual(Undefined.Value, Evaluate("'use strict'; function test(){ function inner(){ return test.arguments; } return inner(); } test()"));
-            Assert.AreEqual(Undefined.Value, Evaluate("'use strict'; function test(){ function inner(){ return inner.caller; } return inner(); } test()"));
-            Assert.AreEqual(Undefined.Value, Evaluate("'use strict'; function test(){ function inner(){ test.arguments = 5; } return inner(); } test()"));
-            Assert.AreEqual(Undefined.Value, Evaluate("'use strict'; function test(){ function inner(){ inner.caller = 5; } return inner(); } test()"));
+            // 'arguments' and 'caller' throw for strict mode functions (they inherit the
+            // %ThrowTypeError% accessors on Function.prototype).
+            Assert.AreEqual("TypeError", EvaluateExceptionType("'use strict'; function test(){ function inner(){ return test.arguments; } return inner(); } test()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("'use strict'; function test(){ function inner(){ return inner.caller; } return inner(); } test()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("'use strict'; function test(){ function inner(){ test.arguments = 5; } return inner(); } test()"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("'use strict'; function test(){ function inner(){ inner.caller = 5; } return inner(); } test()"));
         }
 
         [TestMethod]
@@ -1469,7 +1470,7 @@ namespace UnitTests
                 x.prop16383"));
 
             Assert.AreEqual("ReferenceError: abcdefghij is not defined.", EvaluateExceptionMessage("abcdefghij"));
-            Assert.AreEqual("SyntaxError: Expected operator but found 'toString'", EvaluateExceptionMessage("5.toString"));
+            Assert.AreEqual("SyntaxError: Invalid or unexpected token after numeric literal.", EvaluateExceptionMessage("5.toString"));
             Assert.AreEqual("ReferenceError: qwerty345 is not defined.", EvaluateExceptionMessage("qwerty345.prop"));
             Assert.AreEqual("TypeError: Null cannot be converted to an object", EvaluateExceptionMessage("null.prop"));
             Assert.AreEqual("TypeError: undefined cannot be converted to an object", EvaluateExceptionMessage("undefined.prop"));

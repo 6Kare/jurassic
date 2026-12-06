@@ -30,7 +30,8 @@
         /// <param name="constructor"> A reference to the constructor that owns the prototype. </param>
         internal static ObjectInstance CreatePrototype(ScriptEngine engine, BooleanConstructor constructor)
         {
-            var result = engine.Object.Construct();
+            // The prototype is itself a Boolean object with the value false.
+            var result = new BooleanInstance(engine.Object.InstancePrototype, false);
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
             result.InitializeProperties(properties);

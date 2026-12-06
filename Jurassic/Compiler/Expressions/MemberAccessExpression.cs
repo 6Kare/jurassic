@@ -157,12 +157,10 @@ namespace Jurassic.Compiler
                 // Array indexer
                 // -------------
 
-                // Load the left-hand side and convert to an object instance.
-                GenerateBase(generator, optimizationInfo, nullLabel);
-
-                // Load the right-hand side and convert to a uint32.
+                // Load the left-hand side and convert to an object instance, then load the
+                // right-hand side and convert to a uint32.
                 var rhs = this.GetOperand(1);
-                rhs.GenerateCode(generator, optimizationInfo);
+                GenerateBaseAndKey(generator, optimizationInfo, nullLabel);
                 EmitConversion.ToUInt32(generator, rhs.ResultType);
             }
             else if (memberAccessType == TypeOfMemberAccess.Static)
@@ -188,14 +186,43 @@ namespace Jurassic.Compiler
                 // Dynamic property access
                 // -----------------------
 
-                // Load the left-hand side and convert to an object instance.
-                GenerateBase(generator, optimizationInfo, nullLabel);
-
-                // Load the value and convert it to a property key.
+                // Load the left-hand side and convert to an object instance, then load the
+                // value and convert it to a property key.
                 var rhs = this.GetOperand(1);
-                rhs.GenerateCode(generator, optimizationInfo);
+                GenerateBaseAndKey(generator, optimizationInfo, nullLabel);
                 EmitConversion.ToPropertyKey(generator, rhs.ResultType);
             }
+        }
+
+        /// <summary>
+        /// Outputs the object that is being accessed, converted to an object instance, followed
+        /// by the (unconverted) value of the property key expression.  The key expression is
+        /// evaluated before the object is converted, so that an exception thrown by the key
+        /// expression takes precedence over the TypeError for a null or undefined object.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="nullLabel"> The label to branch to if the optional chain this expression
+        /// belongs to short-circuits, or <c>null</c>. </param>
+        private void GenerateBaseAndKey(ILGenerator generator, OptimizationInfo optimizationInfo, ILLabel nullLabel)
+        {
+            var lhs = this.GetOperand(0);
+            var rhs = this.GetOperand(1);
+            if (rhs is LiteralExpression || rhs is NameExpression || lhs.ResultType == PrimitiveType.Object)
+            {
+                // Evaluating the key cannot throw (or the object cannot be null).
+                GenerateBase(generator, optimizationInfo, nullLabel);
+                rhs.GenerateCode(generator, optimizationInfo);
+                return;
+            }
+
+            GenerateBase(generator, optimizationInfo, nullLabel, convertToObject: false);
+            rhs.GenerateCode(generator, optimizationInfo);
+            var key = generator.CreateTemporaryVariable(rhs.ResultType);
+            generator.StoreVariable(key);
+            EmitConversion.ToObject(generator, PrimitiveType.Any, optimizationInfo);
+            generator.LoadVariable(key);
+            generator.ReleaseTemporaryVariable(key);
         }
 
         /// <summary>

@@ -30,6 +30,11 @@ namespace Jurassic.Library
             /// Indicates whether properties can be added to this object.
             /// </summary>
             Extensible = 1,
+
+            /// <summary>
+            /// Indicates whether a property with an array index key was ever added to this object.
+            /// </summary>
+            HasIndexedProperties = 2,
         }
 
         // Stores flags related to this object.
@@ -190,6 +195,15 @@ namespace Jurassic.Library
         internal virtual bool IsExtensible
         {
             get { return (this.flags & ObjectFlags.Extensible) != 0; }
+        }
+
+        /// <summary>
+        /// Indicates whether this object might have array-indexed properties.  Used to avoid
+        /// searching the prototype chain when an array element is created.
+        /// </summary>
+        internal virtual bool MayHaveIndexedProperties
+        {
+            get { return (this.flags & ObjectFlags.HasIndexedProperties) != 0; }
         }
 
         /// <summary>
@@ -794,7 +808,7 @@ namespace Jurassic.Library
                     uint lengthUint32 = TypeConverter.ToUint32(length);
                     if (length != (double)lengthUint32)
                         throw new JavaScriptException(ErrorType.RangeError, "Invalid array length");
-                    ((ArrayInstance)this).Length = lengthUint32;
+                    return ((ArrayInstance)this).TrySetLength(lengthUint32, throwOnError);
                 }
                 return true;
             }
@@ -814,6 +828,14 @@ namespace Jurassic.Library
                         ((PropertyAccessorValue)descriptor.Value).SetValue(thisValue, value);
                         exists = true;
                         return true;
+                    }
+                    if (descriptor.IsWritable == false)
+                    {
+                        // An inherited read-only property prevents the creation of a new property.
+                        exists = true;
+                        if (throwOnError == true)
+                            throw new JavaScriptException(ErrorType.TypeError, string.Format("The property '{0}' is read-only.", key));
+                        return false;
                     }
                     propertyExistsInPrototype = true;
                     break;
@@ -851,6 +873,14 @@ namespace Jurassic.Library
             var propertyInfo = this.schema.GetPropertyIndexAndAttributes(indexStr);
             if (propertyInfo.Exists == false)
                 return true;    // Property doesn't exist - delete succeeded!
+
+            // Check if the property can be deleted.
+            if (propertyInfo.IsConfigurable == false)
+            {
+                if (throwOnError == true)
+                    throw new JavaScriptException(ErrorType.TypeError, string.Format("The property '{0}' cannot be deleted.", indexStr));
+                return false;
+            }
 
             // Delete the property.
             this.schema = this.schema.DeleteProperty(indexStr);
@@ -978,6 +1008,11 @@ namespace Jurassic.Library
 
             // Do not store nulls - null represents a non-existant value.
             value = value ?? Undefined.Value;
+
+            // Remember if an array index property was added (see MayHaveIndexedProperties).
+            if (key is string keyString && keyString.Length > 0 && keyString[0] >= '0' && keyString[0] <= '9' &&
+                ArrayInstance.ParseArrayIndex(keyString) != uint.MaxValue)
+                this.flags |= ObjectFlags.HasIndexedProperties;
 
             // Add a new property to the schema.
             this.schema = this.schema.AddProperty(key, attributes);
