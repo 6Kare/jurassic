@@ -190,7 +190,7 @@ namespace Jurassic.Library
 				case 0:
 					return Sort(TypeConverter.ToObject(engine, thisObj), null);
 				default:
-					return Sort(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : TypeConverter.ToObject<FunctionInstance>(engine, args[0]));
+					return Sort(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0]);
 			}
 		}
 
@@ -215,11 +215,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return IndexOf(TypeConverter.ToObject(engine, thisObj), Undefined.Value, 0);
+					return IndexOf(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
 				case 1:
-					return IndexOf(TypeConverter.ToObject(engine, thisObj), args[0], 0);
+					return IndexOf(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
-					return IndexOf(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? 0 : TypeConverter.ToInteger(args[1]));
+					return IndexOf(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
@@ -234,7 +234,7 @@ namespace Jurassic.Library
 				case 1:
 					return LastIndexOf(TypeConverter.ToObject(engine, thisObj), args[0]);
 				default:
-					return LastIndexOf(TypeConverter.ToObject(engine, thisObj), args[0], TypeConverter.ToInteger(args[1]));
+					return LastIndexOf(TypeConverter.ToObject(engine, thisObj), args[0], args[1]);
 			}
 		}
 
@@ -245,11 +245,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Every(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
 				case 1:
-					return Every(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null);
+					return Every(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
-					return Every(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject(engine, args[1]));
+					return Every(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
@@ -260,11 +260,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Some(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
 				case 1:
-					return Some(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null);
+					return Some(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
-					return Some(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject(engine, args[1]));
+					return Some(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
@@ -275,11 +275,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					ForEach(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null); return Undefined.Value;
 				case 1:
-					ForEach(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null); return Undefined.Value;
+					ForEach(TypeConverter.ToObject(engine, thisObj), args[0], null); return Undefined.Value;
 				default:
-					ForEach(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject(engine, args[1])); return Undefined.Value;
+					ForEach(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]); return Undefined.Value;
 			}
 		}
 
@@ -290,11 +290,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Map(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
 				case 1:
-					return Map(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null);
+					return Map(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
-					return Map(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject(engine, args[1]));
+					return Map(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
@@ -305,11 +305,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Find(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
 				case 1:
-					return Find(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null);
+					return Find(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
-					return Find(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject(engine, args[1]));
+					return Find(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
@@ -320,11 +320,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Filter(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
 				case 1:
-					return Filter(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null);
+					return Filter(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
-					return Filter(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject(engine, args[1]));
+					return Filter(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
@@ -335,11 +335,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Reduce(TypeConverter.ToObject(engine, thisObj), Undefined.Value, new object[0]);
 				case 1:
-					return Reduce(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null);
+					return Reduce(TypeConverter.ToObject(engine, thisObj), args[0], new object[0]);
 				default:
-					return Reduce(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+					return Reduce(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.SliceArray(args, 1));
 			}
 		}
 
@@ -350,11 +350,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return ReduceRight(TypeConverter.ToObject(engine, thisObj), Undefined.Value, new object[0]);
 				case 1:
-					return ReduceRight(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null);
+					return ReduceRight(TypeConverter.ToObject(engine, thisObj), args[0], new object[0]);
 				default:
-					return ReduceRight(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+					return ReduceRight(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.SliceArray(args, 1));
 			}
 		}
 
@@ -399,11 +399,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return FindIndex(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
 				case 1:
-					return FindIndex(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), null);
+					return FindIndex(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
-					return FindIndex(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject(engine, args[1]));
+					return FindIndex(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
@@ -438,11 +438,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return Includes(TypeConverter.ToObject(engine, thisObj), Undefined.Value, 0);
+					return Includes(TypeConverter.ToObject(engine, thisObj), Undefined.Value, null);
 				case 1:
-					return Includes(TypeConverter.ToObject(engine, thisObj), args[0], 0);
+					return Includes(TypeConverter.ToObject(engine, thisObj), args[0], null);
 				default:
-					return Includes(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? 0 : TypeConverter.ToInteger(args[1]));
+					return Includes(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 	}

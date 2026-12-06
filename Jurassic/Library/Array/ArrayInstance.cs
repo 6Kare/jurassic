@@ -1484,54 +1484,125 @@ namespace Jurassic.Library
         /// zero if the first argument is greater than Defaults to an ascending ASCII ordering. </param>
         /// <returns> The array that was sorted. </returns>
         [JSInternalFunction(Name = "sort", Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject, Length = 1)]
-        public static ObjectInstance Sort(ObjectInstance thisObj, FunctionInstance comparisonFunction = null)
+        public static ObjectInstance Sort(ObjectInstance thisObj, object comparisonFunction = null)
         {
-            Comparison<object> comparer;
-            if (comparisonFunction == null)
+            // The comparison function is checked before the length is read.
+            FunctionInstance comparer = null;
+            if (comparisonFunction != null && comparisonFunction != Undefined.Value)
             {
-                // Default comparer.
-                comparer = (a, b) =>
-                {
-                    if (a == null && b == null)
-                        return 0;
-                    if (a == null)
-                        return 1;
-                    if (b == null)
-                        return -1;
-                    if (a == Undefined.Value && b == Undefined.Value)
-                        return 0;
-                    if (a == Undefined.Value)
-                        return 1;
-                    if (b == Undefined.Value)
-                        return -1;
-                    return string.Compare(TypeConverter.ToString(a), TypeConverter.ToString(b), StringComparison.Ordinal);
-                };
+                comparer = comparisonFunction as FunctionInstance;
+                if (comparer == null)
+                    throw new JavaScriptException(ErrorType.TypeError, "The comparison function passed to Array.prototype.sort must be a function.");
             }
-            else
+            double length = GetLengthOfArrayLike(thisObj);
+
+            // Read the elements, skipping holes.  Undefined values are sorted to the end.
+            var items = new List<object>();
+            int undefinedCount = 0;
+            for (double k = 0; k < length; k++)
             {
-                // Custom comparer.
-                comparer = (a, b) =>
-                {
-                    if (a == null && b == null)
-                        return 0;
-                    if (a == null)
-                        return 1;
-                    if (b == null)
-                        return -1;
-                    if (a == Undefined.Value && b == Undefined.Value)
-                        return 0;
-                    if (a == Undefined.Value)
-                        return 1;
-                    if (b == Undefined.Value)
-                        return -1;
-                    var v = TypeConverter.ToNumber(comparisonFunction.CallFromNative("sort", null, a, b));
-                    if (double.IsNaN(v))
-                        return 0;
-                    return Math.Sign(v);
-                };
+                object element = GetElementIfPresent(thisObj, k);
+                if (element == null)
+                    continue;
+                if (element == Undefined.Value)
+                    undefinedCount++;
+                else
+                    items.Add(element);
             }
 
-            return new ArrayInstanceAdapter(thisObj).Sort(comparer);
+            // Sort the defined values (the sort is stable).
+            Comparison<object> comparison;
+            if (comparer == null)
+                comparison = (a, b) => string.CompareOrdinal(TypeConverter.ToString(a), TypeConverter.ToString(b));
+            else
+                comparison = (a, b) =>
+                {
+                    double v = TypeConverter.ToNumber(comparer.CallFromNative("sort", Undefined.Value, a, b));
+                    return v < 0 ? -1 : (v > 0 ? 1 : 0);
+                };
+            var sorted = MergeSort(items, comparison);
+
+            // Write the sorted values back, followed by the undefined values, then delete the
+            // indices that were holes.
+            double index = 0;
+            foreach (var item in sorted)
+                SetElementOrThrow(thisObj, index++, item);
+            for (int i = 0; i < undefinedCount; i++)
+                SetElementOrThrow(thisObj, index++, Undefined.Value);
+            for (; index < length; index++)
+            {
+                if (thisObj is ArrayInstance array && index < uint.MaxValue)
+                    array.Delete((uint)index, throwOnError: true);
+                else
+                    thisObj.Delete(IndexToKey(index), throwOnError: true);
+            }
+            return thisObj;
+        }
+
+        /// <summary>
+        /// Sorts a list using a stable merge sort.
+        /// </summary>
+        /// <param name="items"> The items to sort. </param>
+        /// <param name="comparison"> The comparison function. </param>
+        /// <returns> The sorted items (which may be the same list). </returns>
+        private static List<object> MergeSort(List<object> items, Comparison<object> comparison)
+        {
+            int count = items.Count;
+            if (count <= 1)
+                return items;
+
+            // Insertion sort small runs, then merge them bottom-up.
+            const int runLength = 8;
+            for (int start = 0; start < count; start += runLength)
+            {
+                int end = Math.Min(start + runLength, count);
+                for (int i = start + 1; i < end; i++)
+                {
+                    object value = items[i];
+                    int j = i - 1;
+                    while (j >= start && comparison(items[j], value) > 0)
+                    {
+                        items[j + 1] = items[j];
+                        j--;
+                    }
+                    items[j + 1] = value;
+                }
+            }
+            var source = items;
+            var target = new List<object>(items);
+            for (int width = runLength; width < count; width *= 2)
+            {
+                for (int left = 0; left < count; left += width * 2)
+                {
+                    int middle = Math.Min(left + width, count);
+                    int right = Math.Min(left + width * 2, count);
+                    int i = left, j = middle, k = left;
+                    while (i < middle && j < right)
+                        target[k++] = comparison(source[i], source[j]) <= 0 ? source[i++] : source[j++];
+                    while (i < middle)
+                        target[k++] = source[i++];
+                    while (j < right)
+                        target[k++] = source[j++];
+                }
+                var temp = source;
+                source = target;
+                target = temp;
+            }
+            return source;
+        }
+
+        /// <summary>
+        /// Implements Set(O, index, value, true) for an array index.
+        /// </summary>
+        /// <param name="obj"> The object to modify. </param>
+        /// <param name="index"> The array index. </param>
+        /// <param name="value"> The value to set. </param>
+        private static void SetElementOrThrow(ObjectInstance obj, double index, object value)
+        {
+            if (obj is ArrayInstance && index < uint.MaxValue)
+                obj.SetPropertyValue((uint)index, value, throwOnError: true);
+            else
+                obj.SetPropertyValue(IndexToKey(index), value, obj, throwOnError: true);
         }
 
         /// <summary>
@@ -1566,9 +1637,22 @@ namespace Jurassic.Library
         /// <returns> The index of the given search element in the array, or <c>-1</c> if the
         /// element wasn't found. </returns>
         [JSInternalFunction(Name = "indexOf", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static int IndexOf(ObjectInstance thisObj, object searchElement, int fromIndex = 0)
+        public static double IndexOf(ObjectInstance thisObj, object searchElement, object fromIndex = null)
         {
-            return new ArrayInstanceAdapter(thisObj).IndexOf(searchElement, fromIndex);
+            double length = GetLengthOfArrayLike(thisObj);
+            if (length == 0)
+                return -1;
+            double n = ToIntegerOrInfinity(fromIndex ?? Undefined.Value);
+            if (double.IsPositiveInfinity(n))
+                return -1;
+            double k = n >= 0 ? n : Math.Max(length + n, 0);
+            for (; k < length; k++)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null && TypeComparer.StrictEquals(element, searchElement))
+                    return k;
+            }
+            return -1;
         }
 
         /// <summary>
@@ -1580,9 +1664,10 @@ namespace Jurassic.Library
         /// <returns> The index of the given search element in the array, or <c>-1</c> if the
         /// element wasn't found. </returns>
         [JSInternalFunction(Name = "lastIndexOf", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static int LastIndexOf(ObjectInstance thisObj, object searchElement)
+        public static double LastIndexOf(ObjectInstance thisObj, object searchElement)
         {
-            return LastIndexOf(thisObj, searchElement, int.MaxValue);
+            double length = GetLengthOfArrayLike(thisObj);
+            return LastIndexOf(thisObj, searchElement, length, length - 1);
         }
 
         /// <summary>
@@ -1595,9 +1680,29 @@ namespace Jurassic.Library
         /// <returns> The index of the given search element in the array, or <c>-1</c> if the
         /// element wasn't found. </returns>
         [JSInternalFunction(Name = "lastIndexOf", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static int LastIndexOf(ObjectInstance thisObj, object searchElement, int fromIndex)
+        public static double LastIndexOf(ObjectInstance thisObj, object searchElement, object fromIndex)
         {
-            return new ArrayInstanceAdapter(thisObj).LastIndexOf(searchElement, fromIndex);
+            double length = GetLengthOfArrayLike(thisObj);
+            if (length == 0)
+                return -1;
+            return LastIndexOf(thisObj, searchElement, length, ToIntegerOrInfinity(fromIndex ?? Undefined.Value));
+        }
+
+        /// <summary>
+        /// Implements the search loop of Array.prototype.lastIndexOf.
+        /// </summary>
+        private static double LastIndexOf(ObjectInstance thisObj, object searchElement, double length, double n)
+        {
+            if (length == 0 || double.IsNegativeInfinity(n))
+                return -1;
+            double k = n >= 0 ? Math.Min(n, length - 1) : length + n;
+            for (; k >= 0; k--)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null && TypeComparer.StrictEquals(element, searchElement))
+                    return k;
+            }
+            return -1;
         }
 
         /// <summary>
@@ -1613,9 +1718,18 @@ namespace Jurassic.Library
         /// <returns> <c>true</c> if every element of the array matches criteria defined by the
         /// given user-defined function; <c>false</c> otherwise. </returns>
         [JSInternalFunction(Name = "every", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static bool Every(ObjectInstance thisObj, FunctionInstance callbackFunction, ObjectInstance context = null)
+        public static bool Every(ObjectInstance thisObj, object callbackFunction, object context = null)
         {
-            return new ArrayInstanceAdapter(thisObj).Every(callbackFunction, context);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "every");
+            context = context ?? Undefined.Value;
+            for (double k = 0; k < length; k++)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null && !TypeConverter.ToBoolean(callback.CallFromNative("every", context, element, IndexToValue(k), thisObj)))
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -1631,9 +1745,18 @@ namespace Jurassic.Library
         /// <returns> <c>true</c> if at least one element of the array matches criteria defined by
         /// the given user-defined function; <c>false</c> otherwise. </returns>
         [JSInternalFunction(Name = "some", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static bool Some(ObjectInstance thisObj, FunctionInstance callbackFunction, ObjectInstance context = null)
+        public static bool Some(ObjectInstance thisObj, object callbackFunction, object context = null)
         {
-            return new ArrayInstanceAdapter(thisObj).Some(callbackFunction, context);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "some");
+            context = context ?? Undefined.Value;
+            for (double k = 0; k < length; k++)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null && TypeConverter.ToBoolean(callback.CallFromNative("some", context, element, IndexToValue(k), thisObj)))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -1645,9 +1768,17 @@ namespace Jurassic.Library
         /// index of the element, and the array that is being operated on. </param>
         /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
         [JSInternalFunction(Name = "forEach", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static void ForEach(ObjectInstance thisObj, FunctionInstance callbackFunction, ObjectInstance context = null)
+        public static void ForEach(ObjectInstance thisObj, object callbackFunction, object context = null)
         {
-            new ArrayInstanceAdapter(thisObj).ForEach(callbackFunction, context);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "forEach");
+            context = context ?? Undefined.Value;
+            for (double k = 0; k < length; k++)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null)
+                    callback.CallFromNative("forEach", context, element, IndexToValue(k), thisObj);
+            }
         }
 
         /// <summary>
@@ -1663,9 +1794,19 @@ namespace Jurassic.Library
         /// <returns> A new array with the results of calling the given function on every element
         /// in the array. </returns>
         [JSInternalFunction(Name = "map", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static ObjectInstance Map(ObjectInstance thisObj, FunctionInstance callbackFunction, ObjectInstance context = null)
+        public static ObjectInstance Map(ObjectInstance thisObj, object callbackFunction, object context = null)
         {
-            return new ArrayInstanceAdapter(thisObj).Map(callbackFunction, context);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "map");
+            context = context ?? Undefined.Value;
+            var result = ArraySpeciesCreate(thisObj, length);
+            for (double k = 0; k < length; k++)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null)
+                    CreateDataPropertyOrThrow(result, k, callback.CallFromNative("map", context, element, IndexToValue(k), thisObj));
+            }
+            return result;
         }
 
         /// <summary>
@@ -1680,9 +1821,18 @@ namespace Jurassic.Library
         /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
         /// <returns> The first element that results in the callback returning <c>true</c>. </returns>
         [JSInternalFunction(Name = "find", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static object Find(ObjectInstance thisObj, FunctionInstance callbackFunction, ObjectInstance context = null)
+        public static object Find(ObjectInstance thisObj, object callbackFunction, object context = null)
         {
-            return new ArrayInstanceAdapter(thisObj).Find(callbackFunction, context);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "find");
+            context = context ?? Undefined.Value;
+            for (double k = 0; k < length; k++)
+            {
+                object element = GetElement(thisObj, k);
+                if (TypeConverter.ToBoolean(callback.CallFromNative("find", context, element, IndexToValue(k), thisObj)))
+                    return element;
+            }
+            return Undefined.Value;
         }
 
         /// <summary>
@@ -1698,9 +1848,20 @@ namespace Jurassic.Library
         /// <returns> A copy of this array but with only those elements which produce <c>true</c>
         /// when passed to the provided function. </returns>
         [JSInternalFunction(Name = "filter", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static ObjectInstance Filter(ObjectInstance thisObj, FunctionInstance callbackFunction, ObjectInstance context = null)
+        public static ObjectInstance Filter(ObjectInstance thisObj, object callbackFunction, object context = null)
         {
-            return new ArrayInstanceAdapter(thisObj).Filter(callbackFunction, context);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "filter");
+            context = context ?? Undefined.Value;
+            var result = ArraySpeciesCreate(thisObj, 0);
+            double to = 0;
+            for (double k = 0; k < length; k++)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null && TypeConverter.ToBoolean(callback.CallFromNative("filter", context, element, IndexToValue(k), thisObj)))
+                    CreateDataPropertyOrThrow(result, to++, element);
+            }
+            return result;
         }
 
         /// <summary>
@@ -1712,13 +1873,34 @@ namespace Jurassic.Library
         /// value, the value of the element, the index of the element, and the array that is being
         /// operated on.  The return value for this function is the new accumulated value and is
         /// passed to the next invocation of the function. </param>
-        /// <param name="initialValue"> The initial accumulated value. </param>
+        /// <param name="initialValue"> The initial accumulated value.  Pass no value (rather than
+        /// <c>undefined</c>) to use the first element of the array. </param>
         /// <returns> The accumulated value returned from the last invocation of the callback
         /// function. </returns>
         [JSInternalFunction(Name = "reduce", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static object Reduce(ObjectInstance thisObj, FunctionInstance callbackFunction, object initialValue = null)
+        public static object Reduce(ObjectInstance thisObj, object callbackFunction, params object[] initialValue)
         {
-            return new ArrayInstanceAdapter(thisObj).Reduce(callbackFunction, initialValue);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "reduce");
+            double k = 0;
+            object accumulator;
+            if (initialValue.Length > 0)
+                accumulator = initialValue[0] ?? Undefined.Value;
+            else
+            {
+                accumulator = null;
+                for (; accumulator == null && k < length; k++)
+                    accumulator = GetElementIfPresent(thisObj, k);
+                if (accumulator == null)
+                    throw new JavaScriptException(ErrorType.TypeError, "Reduce of empty array with no initial value.");
+            }
+            for (; k < length; k++)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null)
+                    accumulator = callback.CallFromNative("reduce", Undefined.Value, accumulator, element, IndexToValue(k), thisObj);
+            }
+            return accumulator;
         }
 
         /// <summary>
@@ -1731,13 +1913,34 @@ namespace Jurassic.Library
         /// value, the value of the element, the index of the element, and the array that is being
         /// operated on.  The return value for this function is the new accumulated value and is
         /// passed to the next invocation of the function. </param>
-        /// <param name="initialValue"> The initial accumulated value. </param>
+        /// <param name="initialValue"> The initial accumulated value.  Pass no value (rather than
+        /// <c>undefined</c>) to use the last element of the array. </param>
         /// <returns> The accumulated value returned from the last invocation of the callback
         /// function. </returns>
         [JSInternalFunction(Name = "reduceRight", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static object ReduceRight(ObjectInstance thisObj, FunctionInstance callbackFunction, object initialValue = null)
+        public static object ReduceRight(ObjectInstance thisObj, object callbackFunction, params object[] initialValue)
         {
-            return new ArrayInstanceAdapter(thisObj).ReduceRight(callbackFunction, initialValue);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "reduceRight");
+            double k = length - 1;
+            object accumulator;
+            if (initialValue.Length > 0)
+                accumulator = initialValue[0] ?? Undefined.Value;
+            else
+            {
+                accumulator = null;
+                for (; accumulator == null && k >= 0; k--)
+                    accumulator = GetElementIfPresent(thisObj, k);
+                if (accumulator == null)
+                    throw new JavaScriptException(ErrorType.TypeError, "Reduce of empty array with no initial value.");
+            }
+            for (; k >= 0; k--)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null)
+                    accumulator = callback.CallFromNative("reduceRight", Undefined.Value, accumulator, element, IndexToValue(k), thisObj);
+            }
+            return accumulator;
         }
 
         /// <summary>
@@ -1784,9 +1987,18 @@ namespace Jurassic.Library
         /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
         /// <returns> The first element that results in the callback returning <c>true</c>. </returns>
         [JSInternalFunction(Name = "findIndex", Length = 1, Flags = JSFunctionFlags.HasThisObject)]
-        public static int FindIndex(ObjectInstance thisObj, FunctionInstance callbackFunction, ObjectInstance context = null)
+        public static double FindIndex(ObjectInstance thisObj, object callbackFunction, object context = null)
         {
-            return new ArrayInstanceAdapter(thisObj).FindIndex(callbackFunction, context);
+            double length = GetLengthOfArrayLike(thisObj);
+            var callback = GetCallback(callbackFunction, "findIndex");
+            context = context ?? Undefined.Value;
+            for (double k = 0; k < length; k++)
+            {
+                object element = GetElement(thisObj, k);
+                if (TypeConverter.ToBoolean(callback.CallFromNative("findIndex", context, element, IndexToValue(k), thisObj)))
+                    return k;
+            }
+            return -1;
         }
 
         /// <summary>
@@ -1832,9 +2044,21 @@ namespace Jurassic.Library
         /// <returns> <c>true</c> given search element in the array, or <c>false</c> if the element
         /// wasn't found. </returns>
         [JSInternalFunction(Name = "includes", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
-        public static bool Includes(ObjectInstance thisObj, object searchElement, int fromIndex = 0)
+        public static bool Includes(ObjectInstance thisObj, object searchElement, object fromIndex = null)
         {
-            return new ArrayInstanceAdapter(thisObj).Includes(searchElement, fromIndex);
+            double length = GetLengthOfArrayLike(thisObj);
+            if (length == 0)
+                return false;
+            double n = ToIntegerOrInfinity(fromIndex ?? Undefined.Value);
+            if (double.IsPositiveInfinity(n))
+                return false;
+            double k = n >= 0 ? n : Math.Max(length + n, 0);
+            for (; k < length; k++)
+            {
+                if (TypeComparer.SameValueZero(GetElement(thisObj, k), searchElement))
+                    return true;
+            }
+            return false;
         }
 
 
@@ -1852,6 +2076,184 @@ namespace Jurassic.Library
             if (thisObj is ArrayInstance)
                 return ((ArrayInstance)thisObj).length;
             return TypeConverter.ToUint32(thisObj["length"]);
+        }
+
+        /// <summary>
+        /// The largest length of an array-like object (2^53 - 1).
+        /// </summary>
+        private const double MaxArrayLikeLength = 9007199254740991;
+
+        /// <summary>
+        /// Implements the LengthOfArrayLike abstract operation.
+        /// </summary>
+        /// <param name="obj"> The array-like object. </param>
+        /// <returns> The value of the length property, converted with ToLength. </returns>
+        internal static double GetLengthOfArrayLike(ObjectInstance obj)
+        {
+            if (obj is ArrayInstance array)
+                return array.length;
+            return ToLength(obj["length"]);
+        }
+
+        /// <summary>
+        /// Implements the ToLength abstract operation.
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> An integer between 0 and 2^53 - 1. </returns>
+        internal static double ToLength(object value)
+        {
+            double length = ToIntegerOrInfinity(value);
+            if (length <= 0)
+                return 0;
+            return Math.Min(length, MaxArrayLikeLength);
+        }
+
+        /// <summary>
+        /// Implements the ToIntegerOrInfinity abstract operation.
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> The value truncated towards zero; <c>NaN</c> and <c>-0</c> become <c>+0</c>. </returns>
+        internal static double ToIntegerOrInfinity(object value)
+        {
+            double number = TypeConverter.ToNumber(value);
+            if (double.IsNaN(number))
+                return 0;
+            return Math.Truncate(number) + 0.0;
+        }
+
+        /// <summary>
+        /// Converts an array index to the value passed to a callback function.
+        /// </summary>
+        /// <param name="index"> The array index. </param>
+        /// <returns> The index as a boxed integer, if it fits, or a boxed double. </returns>
+        private static object IndexToValue(double index)
+        {
+            if (index <= int.MaxValue)
+                return (int)index;
+            return index;
+        }
+
+        /// <summary>
+        /// Converts an array index to a property key.
+        /// </summary>
+        /// <param name="index"> The array index. </param>
+        /// <returns> The property key. </returns>
+        private static string IndexToKey(double index)
+        {
+            return TypeConverter.ToString(index);
+        }
+
+        /// <summary>
+        /// Checks that the given value is callable.
+        /// </summary>
+        /// <param name="callbackFunction"> The value to check. </param>
+        /// <param name="methodName"> The name of the method, for the error message. </param>
+        /// <returns> The callback function. </returns>
+        private static FunctionInstance GetCallback(object callbackFunction, string methodName)
+        {
+            if (callbackFunction is FunctionInstance function)
+                return function;
+            throw new JavaScriptException(ErrorType.TypeError, $"The callback passed to Array.prototype.{methodName} is not a function.");
+        }
+
+        /// <summary>
+        /// Gets the value of the element with the given index if the element exists (the
+        /// HasProperty and Get steps of the array iteration methods).
+        /// </summary>
+        /// <param name="obj"> The array-like object. </param>
+        /// <param name="index"> The array index. </param>
+        /// <returns> The value of the element, or <c>null</c> if the element does not exist in the
+        /// object or its prototype chain. </returns>
+        private static object GetElementIfPresent(ObjectInstance obj, double index)
+        {
+            if (obj is ArrayInstance array && index < uint.MaxValue)
+            {
+                // Combining the two steps is not observable for an own element.  Holes take the
+                // slow path, as the prototype chain may contain a proxy.
+                uint i = (uint)index;
+                if (!array.hasSpecialElements && array.dense != null && i < array.length)
+                {
+                    object value = array.dense[i];
+                    if (value != null)
+                        return value;
+                }
+                else if (array.GetElementValue(i) != null)
+                    return array.GetPropertyValue(i);
+            }
+            string key = IndexToKey(index);
+            if (!obj.HasProperty(key))
+                return null;
+            return obj.GetPropertyValue(key) ?? Undefined.Value;
+        }
+
+        /// <summary>
+        /// Gets the value of the element with the given index.
+        /// </summary>
+        /// <param name="obj"> The array-like object. </param>
+        /// <param name="index"> The array index. </param>
+        /// <returns> The value of the element, or <c>undefined</c> if the element does not exist. </returns>
+        private static object GetElement(ObjectInstance obj, double index)
+        {
+            object value = obj is ArrayInstance && index < uint.MaxValue ? obj.GetPropertyValue((uint)index) : obj.GetPropertyValue(IndexToKey(index));
+            return value ?? Undefined.Value;
+        }
+
+        /// <summary>
+        /// Implements the CreateDataPropertyOrThrow abstract operation for an array index.
+        /// </summary>
+        /// <param name="obj"> The object to define the property on. </param>
+        /// <param name="index"> The array index. </param>
+        /// <param name="value"> The value of the new property. </param>
+        private static void CreateDataPropertyOrThrow(ObjectInstance obj, double index, object value)
+        {
+            if (obj is ArrayInstance array && !array.hasSpecialElements && index < uint.MaxValue && array.IsExtensible)
+            {
+                // No element has special attributes, so redefining any element always succeeds.
+                array.StoreElement((uint)index, value ?? Undefined.Value);
+                return;
+            }
+            obj.DefineProperty(IndexToKey(index), new PropertyDescriptor(value ?? Undefined.Value, PropertyAttributes.FullAccess), throwOnError: true);
+        }
+
+        /// <summary>
+        /// Implements the ArraySpeciesCreate abstract operation.
+        /// </summary>
+        /// <param name="original"> The object the new array is derived from. </param>
+        /// <param name="length"> The length of the new array. </param>
+        /// <returns> A new array, or an object created by the species constructor. </returns>
+        internal static ObjectInstance ArraySpeciesCreate(ObjectInstance original, double length)
+        {
+            var engine = original.Engine;
+            if (!(original is ArrayInstance))
+                return ArrayCreate(engine, length);
+            object constructor = original["constructor"];
+            if (constructor is ObjectInstance constructorObject)
+            {
+                constructor = constructorObject[Symbol.Species];
+                if (constructor == Null.Value)
+                    constructor = Undefined.Value;
+            }
+            if (constructor == null || constructor == Undefined.Value)
+                return ArrayCreate(engine, length);
+            if (!(constructor is FunctionInstance constructorFunction) || !constructorFunction.IsConstructor)
+                throw new JavaScriptException(ErrorType.TypeError, "object.constructor[Symbol.species] is not a constructor.");
+            if (constructorFunction == engine.Array)
+                return ArrayCreate(engine, length);
+            return constructorFunction.ConstructLateBound(constructorFunction, length);
+        }
+
+        /// <summary>
+        /// Implements the ArrayCreate abstract operation.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="length"> The length of the new array. </param>
+        /// <returns> A new array with the given length. </returns>
+        private static ArrayInstance ArrayCreate(ScriptEngine engine, double length)
+        {
+            if (length > uint.MaxValue)
+                throw new JavaScriptException(ErrorType.RangeError, "Invalid array length.");
+            uint arrayLength = (uint)length;
+            return new ArrayInstance(engine.Array.InstancePrototype, arrayLength, arrayLength);
         }
 
         /// <summary>
