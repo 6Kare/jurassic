@@ -90,7 +90,7 @@ namespace Jurassic.Compiler
                     type == OperatorType.PreDecrement)
                     return this.GetOperand(0).ResultType == PrimitiveType.Int32 ? PrimitiveType.Int32 : PrimitiveType.Number;
                 if (type == OperatorType.Assignment)
-                    return this.GetOperand(1).ResultType;
+                    return this.GetOperand(0) is PatternExpression ? PrimitiveType.Any : this.GetOperand(1).ResultType;
                 var compoundOperator = new BinaryExpression(GetCompoundBaseOperator(type), this.GetOperand(0), this.GetOperand(1));
                 return compoundOperator.ResultType;
             }
@@ -177,11 +177,20 @@ namespace Jurassic.Compiler
         /// <param name="target"> The target to modify. </param>
         private void GenerateAssignment(ILGenerator generator, OptimizationInfo optimizationInfo, IReferenceExpression target)
         {
+            if (target is PatternExpression pattern)
+            {
+                GeneratePatternAssignment(generator, optimizationInfo, pattern);
+                return;
+            }
+
             // Evaluate the left hand side first!
             target.GenerateReference(generator, optimizationInfo);
 
-            // Load the value to assign.
+            // Load the value to assign.  The reference of a name is empty, so if the stack was
+            // empty, it still is (e.g. "result = [a] = value").
             var rhs = this.GetOperand(1);
+            if (optimizationInfo.EmptyStackExpression == this && target is NameExpression)
+                optimizationInfo.EmptyStackExpression = rhs;
             rhs.GenerateCode(generator, optimizationInfo);
 
             ILLocalVariable result = null;
@@ -204,6 +213,38 @@ namespace Jurassic.Compiler
             }
             else
                 optimizationInfo.ReturnValueWasNotGenerated = true;
+        }
+
+        /// <summary>
+        /// Generates CIL for a destructuring assignment, e.g. "[a, b] = [b, a]".
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="pattern"> The pattern to assign to. </param>
+        private void GeneratePatternAssignment(ILGenerator generator, OptimizationInfo optimizationInfo, PatternExpression pattern)
+        {
+            var rhs = this.GetOperand(1);
+            rhs.GenerateCode(generator, optimizationInfo);
+            EmitConversion.ToAny(generator, rhs.ResultType);
+
+            // If the stack is empty here (an expression statement), an array pattern can close
+            // its iterator if an element throws.  Otherwise the stack can contain values of the
+            // enclosing expression.
+            bool stackMayBeNonEmpty = optimizationInfo.EmptyStackExpression != this;
+            if (optimizationInfo.IgnoreReturnValue == this)
+            {
+                pattern.GenerateSet(generator, optimizationInfo, PrimitiveType.Any, stackMayBeNonEmpty);
+                optimizationInfo.ReturnValueWasNotGenerated = true;
+                return;
+            }
+
+            // The value of the expression is the right-hand side.
+            var result = generator.CreateTemporaryVariable(typeof(object));
+            generator.StoreVariable(result);
+            generator.LoadVariable(result);
+            pattern.GenerateSet(generator, optimizationInfo, PrimitiveType.Any, stackMayBeNonEmpty);
+            generator.LoadVariable(result);
+            generator.ReleaseTemporaryVariable(result);
         }
 
         /// <summary>
@@ -432,6 +473,16 @@ namespace Jurassic.Compiler
         /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
         public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
         {
+            // "a = function () {}" names the function "a".
+            if (OperatorType == OperatorType.Assignment && OperandCount > 1 && GetOperandWithParentheses(0) is NameExpression target)
+                FunctionExpression.InferName(GetOperand(1), target.Name);
+
+            // An array or object literal on the left of "=" is a destructuring pattern (but not
+            // a parenthesized one).
+            if (OperatorType == OperatorType.Assignment && OperandCount > 0 &&
+                (GetOperandWithParentheses(0) is ArrayLiteralExpression || GetOperandWithParentheses(0) is ObjectLiteralExpression))
+                SetOperand(0, PatternExpression.FromLiteral(GetOperand(0), lineNumber, sourcePath));
+
             if (OperandCount > 0 && !(GetOperand(0) is IReferenceExpression))
             {
                 if (Operator.HasLHSOperand && Operator.HasRHSOperand)

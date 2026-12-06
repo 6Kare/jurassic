@@ -72,7 +72,7 @@ namespace Jurassic.Compiler
                 {
                     // Create a new assignment expression and generate code for it.
                     var initializationStatement = new ExpressionStatement(
-                        new AssignmentExpression(this.Scope, declaration.VariableName, initExpression));
+                        declaration.CreateAssignment(this.Scope, initExpression));
                     initializationStatement.SourceSpan = declaration.SourceSpan;
                     initializationStatement.GenerateCode(generator, optimizationInfo);
                 }
@@ -91,7 +91,7 @@ namespace Jurassic.Compiler
             {
                 foreach (var declaration in this.Declarations)
                     if (declaration.InitExpression != null)
-                        yield return new AssignmentExpression(this.Scope, declaration.VariableName, declaration.InitExpression);
+                        yield return declaration.CreateAssignment(this.Scope, declaration.InitExpression);
             }
         }
 
@@ -111,7 +111,7 @@ namespace Jurassic.Compiler
                 if (first == false)
                     result.Append(", ");
                 first = false;
-                result.Append(declaration.VariableName);
+                result.Append((object)declaration.Pattern ?? declaration.VariableName);
                 if (declaration.InitExpression != null)
                 {
                     result.Append(" = ");
@@ -135,6 +135,17 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Creates a declaration with a destructuring pattern, e.g. "var [a, b] = c".
+        /// </summary>
+        /// <param name="keyword"> The type of declaration. </param>
+        /// <param name="pattern"> The pattern. </param>
+        public VariableDeclaration(KeywordToken keyword, PatternExpression pattern)
+        {
+            Keyword = keyword;
+            Pattern = pattern;
+        }
+
+        /// <summary>
         /// Gets the type of declaration.
         /// </summary>
         public KeywordToken Keyword { get; private set; }
@@ -143,6 +154,28 @@ namespace Jurassic.Compiler
         /// Gets the name of the variable that is being declared.
         /// </summary>
         public string VariableName { get; private set; }
+
+        /// <summary>
+        /// Gets the destructuring pattern that is being declared, or <c>null</c> if the
+        /// declaration has a variable name.
+        /// </summary>
+        public PatternExpression Pattern { get; private set; }
+
+        /// <summary>
+        /// Creates an expression that assigns a value to the variable or pattern.
+        /// </summary>
+        /// <param name="scope"> The scope the variables are defined within. </param>
+        /// <param name="value"> The value to assign. </param>
+        /// <returns> An assignment expression. </returns>
+        public AssignmentExpression CreateAssignment(Scope scope, Expression value)
+        {
+            if (this.Pattern == null)
+                return new AssignmentExpression(scope, this.VariableName, value);
+            var result = new AssignmentExpression(Operator.Assignment);
+            result.Push(this.Pattern);
+            result.Push(value);
+            return result;
+        }
 
         /// <summary>
         /// Gets or sets the initial value of the variable.  Can be <c>null</c>.

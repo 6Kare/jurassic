@@ -104,6 +104,12 @@ namespace Jurassic.Compiler
         public Expression IgnoreReturnValue { get; set; }
 
         /// <summary>
+        /// Indicates that the IL evaluation stack is empty when the code for the given expression
+        /// starts (it is an expression statement, or an item of one that is a comma list).
+        /// </summary>
+        public Expression EmptyStackExpression { get; set; }
+
+        /// <summary>
         /// For suspendable functions (generators), generates the code to suspend and resume;
         /// <c>null</c> otherwise.  JavaScript variables of suspendable functions are not stored
         /// in IL locals (see <see cref="OptimizeDeclarativeScopes"/>).

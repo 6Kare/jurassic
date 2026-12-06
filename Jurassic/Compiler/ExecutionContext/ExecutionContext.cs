@@ -257,6 +257,19 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Creates a new instance of the 'arguments' object for a function whose parameter list
+        /// is not simple (it has default values, a rest parameter or a destructuring pattern):
+        /// the items are not connected to the parameter variables.
+        /// </summary>
+        /// <param name="functionScope"> The top-level scope for the function. </param>
+        /// <param name="arguments"> The argument values that were passed to the function. </param>
+        /// <returns> A new instance of the 'arguments' object. </returns>
+        internal ArgumentsInstance CreateUnmappedArgumentsInstance(RuntimeScope functionScope, object[] arguments)
+        {
+            return new ArgumentsInstance(Engine.Object.InstancePrototype, ExecutingFunction, functionScope, arguments, mapped: false);
+        }
+
+        /// <summary>
         /// Creates a new RuntimeScope instance, which is used for passing captured variables
         /// between methods.
         /// </summary>

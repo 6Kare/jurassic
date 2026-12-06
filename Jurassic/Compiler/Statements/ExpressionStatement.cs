@@ -67,6 +67,7 @@ namespace Jurassic.Compiler
             // Generate code for the start of the statement.
             var statementLocals = new StatementLocals();
             GenerateStartOfStatement(generator, optimizationInfo, statementLocals);
+            optimizationInfo.EmptyStackExpression = this.Expression;
 
             if (this.ContributesToEvalResult == true && optimizationInfo.EvalResult != null)
             {

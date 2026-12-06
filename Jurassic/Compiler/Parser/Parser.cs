@@ -206,9 +206,23 @@ namespace Jurassic.Compiler
         /// <param name="sourcePath"> The source path for the error. </param>
         internal static void CheckGeneratorOrAsyncParameters(IList<FunctionArgument> arguments, bool isGenerator, bool isAsync, int lineNumber, string sourcePath)
         {
-            if (isGenerator && arguments.Any(a => a.Name == "yield" || (a.DefaultValue != null && ContainsYield(a.DefaultValue))))
+            if (isGenerator && arguments.Any(a => a.BoundNames.Contains("yield") ||
+                    (a.DefaultValue != null && ContainsYield(a.DefaultValue)) || (a.Pattern != null && ContainsYield(a.Pattern))))
                 throw new SyntaxErrorException("Generator parameters cannot contain 'yield'.", lineNumber, sourcePath);
-            if (isAsync && arguments.Any(a => a.Name == "await" || (a.DefaultValue != null && ContainsAwait(a.DefaultValue))))
+            if (isAsync)
+                CheckAsyncParameters(arguments, lineNumber, sourcePath);
+        }
+
+        /// <summary>
+        /// Throws a syntax error if the parameters of an async function contain "await".
+        /// </summary>
+        /// <param name="arguments"> The parameters. </param>
+        /// <param name="lineNumber"> The line number for the error. </param>
+        /// <param name="sourcePath"> The source path for the error. </param>
+        private static void CheckAsyncParameters(IList<FunctionArgument> arguments, int lineNumber, string sourcePath)
+        {
+            if (arguments.Any(a => a.BoundNames.Contains("await") ||
+                    (a.DefaultValue != null && ContainsAwait(a.DefaultValue)) || (a.Pattern != null && ContainsAwait(a.Pattern))))
                 throw new SyntaxErrorException("Async function parameters cannot contain 'await'.", lineNumber, sourcePath);
         }
 
@@ -555,6 +569,13 @@ namespace Jurassic.Compiler
             if (this.nextToken == IdentifierToken.Async && GetAsyncFunctionAhead() == AsyncFunctionAhead.Function)
                 return ParseFunctionDeclaration();
 
+            // "let [" and "let {" always start a let declaration.
+            if (IsLetPatternAhead())
+            {
+                this.Consume();
+                return ParseVarLetOrConst(KeywordToken.Let, consumeKeyword: false);
+            }
+
             // The statement is either a label or an expression.
             return ParseLabelOrExpressionStatement();
         }
@@ -562,12 +583,13 @@ namespace Jurassic.Compiler
         /// <summary>
         /// Parses a block of statements.
         /// </summary>
+        /// <param name="scope"> The scope of the block, or <c>null</c> to create one. </param>
         /// <returns> A BlockStatement containing the statements. </returns>
         /// <remarks> The value of a block statement is the value of the last statement in the block,
         /// or undefined if there are no statements in the block. </remarks>
-        private BlockStatement ParseBlock()
+        private BlockStatement ParseBlock(Scope scope = null)
         {
-            var scope = Scope.CreateBlockScope(this.currentScope);
+            scope = scope ?? Scope.CreateBlockScope(this.currentScope);
             using (CreateScopeContext(scope))
             {
 
@@ -617,16 +639,20 @@ namespace Jurassic.Compiler
             // There can be multiple declarations.
             while (true)
             {
-                // The next token must be a variable name.
-                var declaration = new VariableDeclaration(keyword, ExpectIdentifier());
-                ValidateVariableName(declaration.VariableName);
-                if (keyword == KeywordToken.Let && declaration.VariableName == "let")
-                    throw new SyntaxErrorException("'let' is not allowed here.", this.LineNumber, this.SourcePath);
-
-                // Add the variable to the current function's list of local variables.
-                if (keyword != KeywordToken.Var && this.currentScope.HasDeclaredVariable(declaration.VariableName))
-                    throw new SyntaxErrorException($"Identifier '{declaration.VariableName}' has already been declared.", this.LineNumber, this.SourcePath);
-                this.currentScope.DeclareVariable(keyword, declaration.VariableName);
+                // The next token must be a variable name or a destructuring pattern.
+                VariableDeclaration declaration;
+                if (this.nextToken == PunctuatorToken.LeftBracket || this.nextToken == PunctuatorToken.LeftBrace)
+                {
+                    declaration = new VariableDeclaration(keyword, ParseBindingPattern());
+                    foreach (var name in declaration.Pattern.BoundNames)
+                        DeclareBoundName(keyword, name);
+                }
+                else
+                {
+                    declaration = new VariableDeclaration(keyword, ExpectIdentifier());
+                    ValidateVariableName(declaration.VariableName);
+                    DeclareBoundName(keyword, declaration.VariableName);
+                }
 
                 // The next token is either an equals sign (=), a semi-colon or a comma.
                 if (this.nextToken == PunctuatorToken.Assignment)
@@ -636,6 +662,8 @@ namespace Jurassic.Compiler
 
                     // Read the setter expression.
                     declaration.InitExpression = ParseExpression(PunctuatorToken.Semicolon, PunctuatorToken.Comma);
+                    if (declaration.VariableName != null)
+                        FunctionExpression.InferName(declaration.InitExpression, declaration.VariableName);
                 }
 
                 // Record the portion of the source document that will be highlighted when debugging.
@@ -654,6 +682,8 @@ namespace Jurassic.Compiler
                 // for-of/for-in statement.
                 if (keyword == KeywordToken.Const && declaration.InitExpression == null)
                     throw new SyntaxErrorException("Missing initializer in const declaration.", this.LineNumber, this.SourcePath);
+                if (declaration.Pattern != null && declaration.InitExpression == null)
+                    throw new SyntaxErrorException("Missing initializer in destructuring declaration.", this.LineNumber, this.SourcePath);
 
                 // Check if we are at the end of the statement.
                 if (this.AtValidEndOfStatement() == true && this.nextToken != PunctuatorToken.Comma)
@@ -670,6 +700,162 @@ namespace Jurassic.Compiler
             this.ExpectEndOfStatement();
 
             return result;
+        }
+
+        /// <summary>
+        /// Declares a variable of a var, let or const declaration in the current scope.
+        /// </summary>
+        /// <param name="keyword"> The type of declaration. </param>
+        /// <param name="name"> The name of the variable. </param>
+        private void DeclareBoundName(KeywordToken keyword, string name)
+        {
+            if (keyword != KeywordToken.Var && name == "let")
+                throw new SyntaxErrorException("'let' is not allowed here.", this.LineNumber, this.SourcePath);
+            if (keyword != KeywordToken.Var && this.currentScope.HasDeclaredVariable(name))
+                throw new SyntaxErrorException($"Identifier '{name}' has already been declared.", this.LineNumber, this.SourcePath);
+            this.currentScope.DeclareVariable(keyword, name);
+        }
+
+        /// <summary>
+        /// Determines whether the next token, "let" (an identifier outside strict mode), starts
+        /// a let declaration with a destructuring pattern: is followed by "[", or by "{" on the
+        /// same line (otherwise "let" is an expression statement followed by a block).
+        /// </summary>
+        /// <returns> <c>true</c> if the next tokens are "let [" or "let {". </returns>
+        private bool IsLetPatternAhead()
+        {
+            if (!(this.nextToken is IdentifierToken identifier) || identifier.Name != "let")
+                return false;
+            int start = this.lexer.BeginLookahead();
+            var originalState = this.lexer.ParserExpressionState;
+            try
+            {
+                var token = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
+                return token == PunctuatorToken.LeftBracket || (token == PunctuatorToken.LeftBrace && !lineTerminator);
+            }
+            finally
+            {
+                this.lexer.EndLookahead(start);
+                this.lexer.ParserExpressionState = originalState;
+            }
+        }
+
+        /// <summary>
+        /// Parses a binding pattern, e.g. "[a, b = 1]" or "{ a, b: [c] }", as used in
+        /// declarations and parameter lists.  The next token must be "[" or "{".
+        /// </summary>
+        /// <returns> The pattern.  The names it binds are not declared. </returns>
+        private PatternExpression ParseBindingPattern()
+        {
+            var elements = new List<PatternElement>();
+            if (this.nextToken == PunctuatorToken.LeftBracket)
+            {
+                // An array pattern.
+                this.Consume();
+                while (this.nextToken != PunctuatorToken.RightBracket)
+                {
+                    // An elision, e.g. "[, a]".
+                    if (this.nextToken == PunctuatorToken.Comma)
+                    {
+                        this.Consume();
+                        elements.Add(new PatternElement());
+                        continue;
+                    }
+
+                    var element = new PatternElement();
+                    if (this.nextToken == PunctuatorToken.Ellipsis)
+                    {
+                        this.Consume();
+                        element.IsRest = true;
+                    }
+                    element.Target = ParseBindingTarget();
+                    if (this.nextToken == PunctuatorToken.Assignment)
+                    {
+                        if (element.IsRest)
+                            throw new SyntaxErrorException("A rest element cannot have a default value.", this.LineNumber, this.SourcePath);
+                        this.Consume();
+                        element.DefaultValue = ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBracket);
+                    }
+                    elements.Add(element);
+
+                    // A rest element must be the last element.
+                    if (element.IsRest)
+                    {
+                        if (this.nextToken != PunctuatorToken.RightBracket)
+                            throw new SyntaxErrorException("A rest element must be the last element.", this.LineNumber, this.SourcePath);
+                        break;
+                    }
+                    if (this.nextToken == PunctuatorToken.Comma)
+                        this.Consume();
+                    else if (this.nextToken != PunctuatorToken.RightBracket)
+                        throw new SyntaxErrorException("Expected ',' or ']'.", this.LineNumber, this.SourcePath);
+                }
+                this.Consume(ParserExpressionState.Operator);
+                return new ArrayPatternExpression(elements);
+            }
+
+            // An object pattern.
+            this.Expect(PunctuatorToken.LeftBrace);
+            while (this.nextToken != PunctuatorToken.RightBrace)
+            {
+                var element = new PatternElement();
+                if (this.nextToken == PunctuatorToken.Ellipsis)
+                {
+                    // A rest element, e.g. "{ a, ...others }".
+                    this.Consume();
+                    element.IsRest = true;
+                    var restName = ExpectIdentifier();
+                    ValidateVariableName(restName);
+                    element.Target = new NameExpression(this.currentScope, restName);
+                    elements.Add(element);
+                    if (this.nextToken != PunctuatorToken.RightBrace)
+                        throw new SyntaxErrorException("A rest element must be the last element.", this.LineNumber, this.SourcePath);
+                    break;
+                }
+
+                // "key: target" or the shorthand "name".
+                var keyToken = this.nextToken;
+                element.Key = ReadPropertyName(PropertyNameContext.AfterGetOrSet);
+                if (this.nextToken == PunctuatorToken.Colon)
+                {
+                    this.Consume();
+                    element.Target = ParseBindingTarget();
+                }
+                else
+                {
+                    if (!(keyToken is IdentifierToken identifier))
+                        throw new SyntaxErrorException($"Expected ':' but found {Token.ToText(this.nextToken)}.", this.LineNumber, this.SourcePath);
+                    ValidateVariableName(identifier.Name);
+                    element.Target = new NameExpression(this.currentScope, identifier.Name);
+                }
+                if (this.nextToken == PunctuatorToken.Assignment)
+                {
+                    this.Consume();
+                    element.DefaultValue = ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBrace);
+                }
+                elements.Add(element);
+
+                if (this.nextToken == PunctuatorToken.Comma)
+                    this.Consume();
+                else if (this.nextToken != PunctuatorToken.RightBrace)
+                    throw new SyntaxErrorException("Expected ',' or '}'.", this.LineNumber, this.SourcePath);
+            }
+            this.Consume(ParserExpressionState.Operator);
+            return new ObjectPatternExpression(elements);
+        }
+
+        /// <summary>
+        /// Parses the target of an element of a binding pattern: a variable name or a nested
+        /// pattern.
+        /// </summary>
+        /// <returns> A name expression or a pattern. </returns>
+        private Expression ParseBindingTarget()
+        {
+            if (this.nextToken == PunctuatorToken.LeftBracket || this.nextToken == PunctuatorToken.LeftBrace)
+                return ParseBindingPattern();
+            var name = ExpectIdentifier();
+            ValidateVariableName(name);
+            return new NameExpression(this.currentScope, name);
         }
 
         /// <summary>
@@ -856,6 +1042,12 @@ namespace Jurassic.Compiler
                     // reserved word in strict mode.
                     initStatement = ParseVarLetOrConst((KeywordToken)this.nextToken, consumeKeyword: true, insideForLoop: true);
                 }
+                else if (IsLetPatternAhead())
+                {
+                    // "let [" or "let {" outside strict mode.
+                    this.Consume();
+                    initStatement = ParseVarLetOrConst(KeywordToken.Let, consumeKeyword: false, insideForLoop: true);
+                }
                 else if (this.nextToken != PunctuatorToken.Semicolon)
                 {
                     // Parse the init statement as an expression.
@@ -878,6 +1070,9 @@ namespace Jurassic.Compiler
                     // This is a for-in statement or a for-of statement.
                     if (initStatement is ExpressionStatement initExpressionStatement)
                     {
+                        // A destructuring assignment pattern, e.g. "for ([a, b] of pairs)".
+                        if (initExpressionStatement.Expression is ArrayLiteralExpression || initExpressionStatement.Expression is ObjectLiteralExpression)
+                            initExpressionStatement.Expression = PatternExpression.FromLiteral(initExpressionStatement.Expression, this.LineNumber, this.SourcePath);
                         if ((initExpressionStatement.Expression is IReferenceExpression) == false)
                             throw new SyntaxErrorException("Invalid left-hand side in for loop.", this.LineNumber, this.SourcePath);
                         forInOfReference = (IReferenceExpression)initExpressionStatement.Expression;
@@ -886,9 +1081,20 @@ namespace Jurassic.Compiler
                     {
                         if (initVarLetOrConstStatement.Declarations.Count != 1)
                             throw new SyntaxErrorException("Invalid left-hand side in for loop; must have a single binding.", this.LineNumber, this.SourcePath);
-                        forInOfReference = new NameExpression(this.currentScope, initVarLetOrConstStatement.Declarations[0].VariableName);
+                        var declaration = initVarLetOrConstStatement.Declarations[0];
+                        if (declaration.Pattern != null)
+                        {
+                            if (declaration.InitExpression != null)
+                                throw new SyntaxErrorException("A for-in or for-of loop variable cannot have an initializer.", this.LineNumber, this.SourcePath);
+                            forInOfReference = declaration.Pattern;
+                        }
+                        else
+                            forInOfReference = new NameExpression(this.currentScope, declaration.VariableName);
                     }
                 }
+                else if (initStatement is VarLetOrConstStatement initDeclarations &&
+                    initDeclarations.Declarations.Any(d => d.Pattern != null && d.InitExpression == null))
+                    throw new SyntaxErrorException("Missing initializer in destructuring declaration.", this.LineNumber, this.SourcePath);
 
 
                 if (isAwait && this.nextToken != IdentifierToken.Of)
@@ -1286,18 +1492,37 @@ namespace Jurassic.Compiler
                     // Read the left parenthesis.
                     this.Expect(PunctuatorToken.LeftParenthesis);
 
-                    // Read the name of the variable to assign the exception to.
-                    result.CatchVariableName = this.ExpectIdentifier();
-                    this.ValidateVariableName(result.CatchVariableName);
+                    if (this.nextToken == PunctuatorToken.LeftBracket || this.nextToken == PunctuatorToken.LeftBrace)
+                    {
+                        // A destructuring pattern, e.g. "catch ({ message })".  Its variables are
+                        // in the scope of the catch block.
+                        var catchScope = Scope.CreateBlockScope(this.currentScope);
+                        using (CreateScopeContext(catchScope))
+                            result.CatchPattern = ParseBindingPattern();
+                        foreach (var name in result.CatchPattern.BoundNames)
+                        {
+                            if (catchScope.HasDeclaredVariable(name))
+                                throw new SyntaxErrorException($"Identifier '{name}' has already been declared.", this.LineNumber, this.SourcePath);
+                            catchScope.DeclareVariable(KeywordToken.Let, name);
+                        }
+                        this.Expect(PunctuatorToken.RightParenthesis);
+                        result.CatchBlock = ParseBlock(catchScope);
+                    }
+                    else
+                    {
+                        // Read the name of the variable to assign the exception to.
+                        result.CatchVariableName = this.ExpectIdentifier();
+                        this.ValidateVariableName(result.CatchVariableName);
 
-                    // Read the right parenthesis.
-                    this.Expect(PunctuatorToken.RightParenthesis);
+                        // Read the right parenthesis.
+                        this.Expect(PunctuatorToken.RightParenthesis);
 
-                    // Parse the statements inside the catch block.
-                    result.CatchBlock = ParseBlock();
+                        // Parse the statements inside the catch block.
+                        result.CatchBlock = ParseBlock();
 
-                    // Add the catch variable to the scope.
-                    result.CatchBlock.Scope.DeclareVariable(KeywordToken.Let, result.CatchVariableName);
+                        // Add the catch variable to the scope.
+                        result.CatchBlock.Scope.DeclareVariable(KeywordToken.Let, result.CatchVariableName);
+                    }
                 }
             }
 
@@ -1441,8 +1666,9 @@ namespace Jurassic.Compiler
 
             // Duplicate parameter names are not allowed if a parameter has a default value, or
             // in a method.
+            var boundNames = arguments.SelectMany(a => a.BoundNames).ToList();
             if ((arguments.Any(a => !a.IsSimple) || codeContext != CodeContext.Function) &&
-                arguments.Select(a => a.Name).Distinct().Count() != arguments.Count)
+                boundNames.Distinct().Count() != boundNames.Count)
                 throw new SyntaxErrorException("Duplicate parameter names are not allowed here.", this.LineNumber, this.SourcePath);
 
             // Getters must have zero arguments.
@@ -1535,16 +1761,25 @@ namespace Jurassic.Compiler
                         argument.IsRest = true;
                     }
 
-                    // Read the argument name.
-                    argument.Name = this.ExpectIdentifier();
-                    ValidateVariableName(argument.Name);
+                    // Read the argument name, or a destructuring pattern.
+                    if (this.nextToken == PunctuatorToken.LeftBracket || this.nextToken == PunctuatorToken.LeftBrace)
+                    {
+                        argument.Pattern = ParseBindingPattern();
+                        argument.Name = argument.Pattern.ToString();
+                    }
+                    else
+                    {
+                        argument.Name = this.ExpectIdentifier();
+                        ValidateVariableName(argument.Name);
+                    }
 
                     // A rest parameter is the last parameter, and has no default value.
                     if (argument.IsRest)
                     {
                         if (this.nextToken == PunctuatorToken.Assignment)
                             throw new SyntaxErrorException("A rest parameter cannot have a default value.", this.LineNumber, this.SourcePath);
-                        this.currentScope.DeclareVariable(KeywordToken.Var, argument.Name);
+                        foreach (var name in argument.BoundNames)
+                            this.currentScope.DeclareVariable(KeywordToken.Var, name);
                         arguments.Add(argument);
                         if (this.nextToken != endToken)
                             throw new SyntaxErrorException("A rest parameter must be the last parameter.", this.LineNumber, this.SourcePath);
@@ -1559,11 +1794,14 @@ namespace Jurassic.Compiler
 
                         // Parse the expression that follows.
                         argument.DefaultValue = ParseExpression(PunctuatorToken.Comma, endToken);
+                        if (argument.Pattern == null)
+                            FunctionExpression.InferName(argument.DefaultValue, argument.Name);
                     }
 
                     // Add the variable to the scope so that it can be used in the default value of
                     // the next argument.  Do this *after* parsing the default value.
-                    this.currentScope.DeclareVariable(KeywordToken.Var, argument.Name);
+                    foreach (var name in argument.BoundNames)
+                        this.currentScope.DeclareVariable(KeywordToken.Var, name);
 
                     // Add the argument to the list.
                     arguments.Add(argument);
@@ -2232,11 +2470,13 @@ namespace Jurassic.Compiler
             this.Consume();
 
             var items = new List<Expression>();
+            bool trailingComma = false;
             while (true)
             {
                 // If the next token is ']', then the array literal is complete.
                 if (this.nextToken == PunctuatorToken.RightBracket)
                     break;
+                trailingComma = false;
 
                 // If the next token is ',', then the array element is undefined.
                 if (this.nextToken == PunctuatorToken.Comma)
@@ -2254,13 +2494,16 @@ namespace Jurassic.Compiler
                 // Read past the comma.
                 Debug.Assert(this.nextToken == PunctuatorToken.Comma || this.nextToken == PunctuatorToken.RightBracket);
                 if (this.nextToken == PunctuatorToken.Comma)
+                {
                     this.Consume();
+                    trailingComma = items[items.Count - 1] != null;
+                }
             }
 
             // The end token ']' will be consumed by the parent function.
             Debug.Assert(this.nextToken == PunctuatorToken.RightBracket);
 
-            return new ArrayLiteralExpression(items);
+            return new ArrayLiteralExpression(items) { HasTrailingComma = trailingComma };
         }
 
         /// <summary>
@@ -2294,6 +2537,7 @@ namespace Jurassic.Compiler
                 var startPosition = this.PositionAfterWhitespace;
 
                 // Read the property name.
+                var keyToken = this.nextToken;
                 var propertyName = ReadPropertyName(PropertyNameContext.ObjectLiteral);
 
                 // Check if this is a getter or setter.
@@ -2315,8 +2559,24 @@ namespace Jurassic.Compiler
                 {
                     throw new SyntaxErrorException("Expected '(' after method name.", this.LineNumber, this.SourcePath);
                 }
+                else if (propertyName.HasStaticName && this.nextToken == PunctuatorToken.Assignment && keyToken is IdentifierToken)
+                {
+                    // A shorthand property with an initializer, e.g. "({ a = 1 } = o)".  Only
+                    // valid in a destructuring assignment pattern.
+                    if ((this.isGenerator && propertyName.StaticName == "yield") || (this.isAsync && propertyName.StaticName == "await"))
+                        throw new SyntaxErrorException($"Unexpected '{propertyName.StaticName}' in shorthand property.", this.LineNumber, this.SourcePath);
+                    this.Consume();
+                    var initializer = ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBrace);
+                    var assignment = new AssignmentExpression(this.currentScope, propertyName.StaticName, initializer);
+                    properties.Add(new PropertyDeclaration(propertyName, assignment) { IsCoverInitializedName = true });
+                }
                 else if (propertyName.HasStaticName && (this.nextToken == PunctuatorToken.Comma || this.nextToken == PunctuatorToken.RightBrace))
                 {
+                    // The name must be an identifier reference.
+                    if (!(keyToken is IdentifierToken) ||
+                        (this.isGenerator && propertyName.StaticName == "yield") || (this.isAsync && propertyName.StaticName == "await"))
+                        throw new SyntaxErrorException($"Unexpected '{propertyName.StaticName}' in shorthand property.", this.LineNumber, this.SourcePath);
+
                     // This is a shorthand property e.g. "var a = 1, b = 2, c = { a, b }" is the
                     // same as "var a = 1, b = 2, c = { a: a, b: b }".
                     properties.Add(new PropertyDeclaration(propertyName, new NameExpression(this.currentScope, propertyName.StaticName)));
@@ -2352,6 +2612,11 @@ namespace Jurassic.Compiler
 
                     // Now read the property value.
                     propertyValue = ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBrace);
+
+                    // An anonymous function is named after the property ("__proto__: value"
+                    // sets the prototype instead).
+                    if (propertyName.HasStaticName && propertyName.StaticName != "__proto__")
+                        FunctionExpression.InferName(propertyValue, propertyName.StaticName);
 
                     // Add the property to the list.
                     properties.Add(new PropertyDeclaration(propertyName, propertyValue));
@@ -2664,39 +2929,38 @@ namespace Jurassic.Compiler
         /// <returns> <c>true</c> if the parenthesis starts an arrow function. </returns>
         private bool IsArrowFunctionParameterListRestAhead()
         {
-            // ( [identifier [= expression] {, identifier [= expression]}] ) =>
-            var token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
-            if (token != PunctuatorToken.RightParenthesis)
+            // ( [[...]parameter [= expression] {, [...]parameter [= expression]} [,]] ) =>
+            // where a parameter is an identifier or a destructuring pattern.  Most parenthesized
+            // expressions are rejected at their first tokens.
+            while (true)
             {
-                while (true)
+                var token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
+
+                // The end of the list (or a trailing comma).
+                if (token == PunctuatorToken.RightParenthesis)
+                    break;
+                if (token == PunctuatorToken.Ellipsis)
+                    token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
+                if (token is IdentifierToken)
                 {
-                    // A rest parameter ends the list.
-                    if (token == PunctuatorToken.Ellipsis)
-                    {
-                        if (!(ReadLookaheadToken(ParserExpressionState.Literal, out _) is IdentifierToken))
-                            return false;
-                        if (ReadLookaheadToken(ParserExpressionState.Operator, out _) != PunctuatorToken.RightParenthesis)
-                            return false;
-                        break;
-                    }
-                    if (!(token is IdentifierToken))
-                        return false;
                     token = ReadLookaheadToken(ParserExpressionState.Operator, out _);
                     if (token == PunctuatorToken.Assignment)
                         token = SkipLookaheadExpression();
-                    if (token == PunctuatorToken.RightParenthesis)
-                        break;
-                    if (token != PunctuatorToken.Comma)
-                        return false;
-                    token = ReadLookaheadToken(ParserExpressionState.Literal, out _);
-
-                    // A trailing comma.
-                    if (token == PunctuatorToken.RightParenthesis)
-                        break;
                 }
+                else if (token == PunctuatorToken.LeftBracket || token == PunctuatorToken.LeftBrace)
+                {
+                    // A pattern, with an optional default value.
+                    token = SkipLookaheadExpression(token);
+                }
+                else
+                    return false;
+                if (token == PunctuatorToken.RightParenthesis)
+                    break;
+                if (token != PunctuatorToken.Comma)
+                    return false;
             }
-            token = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
-            return token == PunctuatorToken.Arrow && !lineTerminator;
+            var arrow = ReadLookaheadToken(ParserExpressionState.Operator, out bool lineTerminator);
+            return arrow == PunctuatorToken.Arrow && !lineTerminator;
         }
 
         /// <summary>
@@ -2728,16 +2992,19 @@ namespace Jurassic.Compiler
         /// Skips the tokens of an expression during a lookahead, up to the first comma or right
         /// parenthesis that is not nested in brackets.
         /// </summary>
+        /// <param name="firstToken"> The first token of the expression, if it has already been
+        /// read. </param>
         /// <returns> The comma or right parenthesis that ends the expression, or another token
         /// (or <c>null</c>) if the tokens are not balanced. </returns>
-        private Token SkipLookaheadExpression()
+        private Token SkipLookaheadExpression(Token firstToken = null)
         {
             // The expected closing tokens; null stands for the end of a template substitution.
             var closingTokens = new Stack<Token>();
             var state = ParserExpressionState.Literal;
             while (true)
             {
-                var token = ReadLookaheadToken(state, out _);
+                var token = firstToken ?? ReadLookaheadToken(state, out _);
+                firstToken = null;
                 if (token == null)
                     return null;
                 if (closingTokens.Count == 0 && (token == PunctuatorToken.Comma || token == PunctuatorToken.RightParenthesis))
@@ -2816,8 +3083,8 @@ namespace Jurassic.Compiler
             this.currentScope = originalScope;
 
             // The parameters of an async arrow function cannot contain "await".
-            if (isAsync && arguments.Any(a => a.Name == "await" || (a.DefaultValue != null && ContainsAwait(a.DefaultValue))))
-                throw new SyntaxErrorException("Async function parameters cannot contain 'await'.", this.LineNumber, this.SourcePath);
+            if (isAsync)
+                CheckAsyncParameters(arguments, this.LineNumber, this.SourcePath);
 
             this.Expect(PunctuatorToken.RightParenthesis);
             return ParseArrowFunctionBody(scope, arguments, newMethodOptimizationHints, startPosition, endTokens, isAsync);
@@ -2858,9 +3125,9 @@ namespace Jurassic.Compiler
         {
             // Arrow function parameters can never have duplicate names.
             var names = new HashSet<string>();
-            foreach (var argument in arguments)
-                if (!names.Add(argument.Name))
-                    throw new SyntaxErrorException($"Duplicate parameter name '{argument.Name}' is not allowed in arrow functions.", this.LineNumber, this.SourcePath);
+            foreach (var name in arguments.SelectMany(a => a.BoundNames))
+                if (!names.Add(name))
+                    throw new SyntaxErrorException($"Duplicate parameter name '{name}' is not allowed in arrow functions.", this.LineNumber, this.SourcePath);
 
             // The arrow must be on the same line as the parameters.
             if (this.nextToken != PunctuatorToken.Arrow)

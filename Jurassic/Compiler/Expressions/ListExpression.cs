@@ -77,15 +77,32 @@ namespace Jurassic.Compiler
             // Get an array of comma-delimited expressions.
             var items = this.Items;
 
+            // If the stack is empty at the start of the list, it is empty at the start of each
+            // item, and if the value of the list is not used, the value of no item is used
+            // (a destructuring assignment uses both).
+            bool stackIsEmpty = optimizationInfo.EmptyStackExpression == this;
+            bool ignoreReturnValue = optimizationInfo.IgnoreReturnValue == this;
+
             for (int i = 0; i < items.Count - 1; i++)
             {
                 // Generate code for the item, evaluating the side-effects but not producing any values.
-                items[i].GenerateCode(generator, optimizationInfo); //.AddFlags(OptimizationFlags.SuppressReturnValue));
-                generator.Pop();
+                if (stackIsEmpty)
+                    optimizationInfo.EmptyStackExpression = items[i];
+                optimizationInfo.IgnoreReturnValue = items[i];
+                optimizationInfo.ReturnValueWasNotGenerated = false;
+                items[i].GenerateCode(generator, optimizationInfo);
+                if (optimizationInfo.ReturnValueWasNotGenerated == false)
+                    generator.Pop();
             }
 
-            // Generate code for the last item and return the value.
-            items[items.Count - 1].GenerateCode(generator, optimizationInfo);
+            // Generate code for the last item and return the value.  Its ReturnValueWasNotGenerated
+            // flag applies to the whole list.
+            var last = items[items.Count - 1];
+            if (stackIsEmpty)
+                optimizationInfo.EmptyStackExpression = last;
+            optimizationInfo.IgnoreReturnValue = ignoreReturnValue ? last : null;
+            optimizationInfo.ReturnValueWasNotGenerated = false;
+            last.GenerateCode(generator, optimizationInfo);
         }
 
         /// <summary>

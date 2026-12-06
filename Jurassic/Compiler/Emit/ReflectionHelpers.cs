@@ -41,6 +41,10 @@ namespace Jurassic.Compiler
         internal static FieldInfo IteratorRecord_Current;
         internal static MethodInfo IteratorRecord_Close;
         internal static MethodInfo IteratorRecord_CloseOnThrow;
+        internal static MethodInfo IteratorRecord_StepValue;
+        internal static MethodInfo IteratorRecord_RestToArray;
+        internal static MethodInfo IteratorRecord_CloseIfNotDone;
+        internal static MethodInfo IteratorRecord_CloseOnThrowIfNotDone;
         internal static MethodInfo AsyncIteration_GetAsyncIterator;
         internal static MethodInfo AsyncIteration_Next;
         internal static MethodInfo AsyncIteration_IsDone;
@@ -140,6 +144,10 @@ namespace Jurassic.Compiler
         internal static MethodInfo List_Object_ToArray;
         internal static MethodInfo ReflectionHelpers_AppendSpread;
         internal static MethodInfo ReflectionHelpers_CreateRestArray;
+        internal static MethodInfo ReflectionHelpers_RequireObjectCoercible;
+        internal static MethodInfo ReflectionHelpers_SetFunctionNameFromKey;
+        internal static MethodInfo ReflectionHelpers_GetPatternValue;
+        internal static MethodInfo ReflectionHelpers_CopyRestProperties;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralGetter;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralSetter;
         internal static MethodInfo ReflectionHelpers_ConstructClass;
@@ -158,6 +166,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo ExecutionContext_ConvertThisToObject;
         internal static MethodInfo ExecutionContext_CallSuperClass;
         internal static MethodInfo ExecutionContext_CreateArgumentsInstance;
+        internal static MethodInfo ExecutionContext_CreateUnmappedArgumentsInstance;
         internal static MethodInfo ExecutionContext_ParentScope;
         internal static MethodInfo ExecutionContext_CreateRuntimeScope;
         internal static MethodInfo ExecutionContext_GetFrame;
@@ -213,6 +222,10 @@ namespace Jurassic.Compiler
             IteratorRecord_Current = GetField(typeof(IteratorRecord), nameof(IteratorRecord.Current));
             IteratorRecord_Close = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.Close));
             IteratorRecord_CloseOnThrow = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.CloseOnThrow));
+            IteratorRecord_StepValue = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.StepValue));
+            IteratorRecord_RestToArray = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.RestToArray), typeof(ScriptEngine));
+            IteratorRecord_CloseIfNotDone = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.CloseIfNotDone));
+            IteratorRecord_CloseOnThrowIfNotDone = GetInstanceMethod(typeof(IteratorRecord), nameof(IteratorRecord.CloseOnThrowIfNotDone));
             AsyncIteration_GetAsyncIterator = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.GetAsyncIterator), typeof(ScriptEngine), typeof(object));
             AsyncIteration_Next = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.Next), typeof(AsyncIteratorRecord));
             AsyncIteration_IsDone = GetStaticMethod(typeof(AsyncIteration), nameof(AsyncIteration.IsDone), typeof(object));
@@ -324,6 +337,12 @@ namespace Jurassic.Compiler
             ReflectionHelpers_AppendSpread = GetStaticMethod(typeof(ReflectionHelpers), nameof(AppendSpread), typeof(ScriptEngine), typeof(List<object>), typeof(object));
             ReflectionHelpers_CreateRestArray = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateRestArray), typeof(ScriptEngine), typeof(object[]), typeof(int));
 
+            // Destructuring
+            ReflectionHelpers_RequireObjectCoercible = GetStaticMethod(typeof(ReflectionHelpers), nameof(RequireObjectCoercible), typeof(object));
+            ReflectionHelpers_SetFunctionNameFromKey = GetStaticMethod(typeof(ReflectionHelpers), nameof(SetFunctionNameFromKey), typeof(object), typeof(object));
+            ReflectionHelpers_GetPatternValue = GetStaticMethod(typeof(ReflectionHelpers), nameof(GetPatternValue), typeof(ScriptEngine), typeof(object), typeof(object));
+            ReflectionHelpers_CopyRestProperties = GetStaticMethod(typeof(ReflectionHelpers), nameof(CopyRestProperties), typeof(ScriptEngine), typeof(object), typeof(List<object>));
+
             // Classes
             ReflectionHelpers_ConstructClass = GetStaticMethod(typeof(ReflectionHelpers), "ConstructClass", typeof(ScriptEngine), typeof(string), typeof(object), typeof(UserDefinedFunction));
             ReflectionHelpers_SetClassValue = GetStaticMethod(typeof(ReflectionHelpers), "SetClassValue", typeof(ObjectInstance), typeof(object), typeof(object));
@@ -346,6 +365,7 @@ namespace Jurassic.Compiler
             ExecutionContext_ConvertThisToObject = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.ConvertThisToObject));
             ExecutionContext_CallSuperClass = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CallSuperClass), typeof(object[]));
             ExecutionContext_CreateArgumentsInstance = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateArgumentsInstance), typeof(RuntimeScope), typeof(object[]));
+            ExecutionContext_CreateUnmappedArgumentsInstance = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateUnmappedArgumentsInstance), typeof(RuntimeScope), typeof(object[]));
             ExecutionContext_ParentScope = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.ParentScope));
             ExecutionContext_CreateRuntimeScope = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateRuntimeScope), typeof(RuntimeScope), typeof(ScopeType), typeof(string[]), typeof(string[]), typeof(string[]));
             ExecutionContext_GetFrame = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.Frame));
@@ -572,6 +592,86 @@ namespace Jurassic.Compiler
             var values = new object[arguments.Length - index];
             Array.Copy(arguments, index, values, 0, values.Length);
             return engine.Array.New(values);
+        }
+
+        /// <summary>
+        /// Names an anonymous function or class after the computed key of the property it is
+        /// assigned to, e.g. "{ [key]: function () {} }" (SetFunctionName).  A class that
+        /// defines its own static "name" member keeps it.
+        /// </summary>
+        /// <param name="value"> The function or class. </param>
+        /// <param name="key"> The property key (a string or a symbol). </param>
+        /// <returns> The value. </returns>
+        public static object SetFunctionNameFromKey(object value, object key)
+        {
+            if (value is FunctionInstance function && function.GetOwnPropertyDescriptor("name").Value is string name && name.Length == 0)
+                function.DefineProperty("name", new PropertyDescriptor(GetFunctionName(key), PropertyAttributes.Configurable), throwOnError: false);
+            return value;
+        }
+
+        /// <summary>
+        /// Throws a TypeError if the value to destructure with an object pattern is undefined
+        /// or null (RequireObjectCoercible).
+        /// </summary>
+        /// <param name="value"> The value to destructure. </param>
+        public static void RequireObjectCoercible(object value)
+        {
+            if (value == Undefined.Value || value == Null.Value)
+                throw new JavaScriptException(ErrorType.TypeError, $"Cannot destructure '{TypeConverter.ToString(value)}' as it is {TypeConverter.ToString(value)}.");
+        }
+
+        /// <summary>
+        /// Gets a property value for an element of an object destructuring pattern (GetV).
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="value"> The value being destructured; not undefined or null. </param>
+        /// <param name="key"> The property key. </param>
+        /// <returns> The value of the property. </returns>
+        public static object GetPatternValue(ScriptEngine engine, object value, object key)
+        {
+            return TypeConverter.ToObject(engine, value)[key];
+        }
+
+        /// <summary>
+        /// Creates the object for the rest element of an object destructuring pattern: a copy
+        /// of the own enumerable properties that are not named in the pattern.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="value"> The value being destructured; not undefined or null. </param>
+        /// <param name="excludedKeys"> The keys of the properties named in the pattern. </param>
+        /// <returns> A new object. </returns>
+        public static ObjectInstance CopyRestProperties(ScriptEngine engine, object value, List<object> excludedKeys)
+        {
+            var result = engine.Object.Construct();
+            var source = TypeConverter.ToObject(engine, value);
+            foreach (var key in source.OwnKeys)
+            {
+                if (IsExcludedKey(excludedKeys, key))
+                    continue;
+                var descriptor = source.GetOwnPropertyDescriptor(key);
+                if (descriptor.Exists && descriptor.IsEnumerable)
+                    result.DefineProperty(key, new PropertyDescriptor(source[key], PropertyAttributes.FullAccess), throwOnError: false);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Determines whether a property key is in the list of excluded keys.
+        /// </summary>
+        private static bool IsExcludedKey(List<object> excludedKeys, object key)
+        {
+            var keyString = key is Symbol ? null : TypeConverter.ToString(key);
+            foreach (var excludedKey in excludedKeys)
+            {
+                if (excludedKey is Symbol)
+                {
+                    if (excludedKey == key)
+                        return true;
+                }
+                else if (keyString != null && TypeConverter.ToString(excludedKey) == keyString)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>

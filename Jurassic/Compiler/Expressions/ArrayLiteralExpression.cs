@@ -18,7 +18,13 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
-        /// Gets the literal value.
+        /// Gets or sets a value that indicates whether a comma follows the last element (not an
+        /// elision), e.g. "[a, ...b,]".  A rest element cannot be followed by a comma.
+        /// </summary>
+        public bool HasTrailingComma { get; set; }
+
+        /// <summary>
+        /// Gets the literal value (<c>null</c> for an elision).
         /// </summary>
         public IReadOnlyList<Expression> Items
         {

@@ -1135,6 +1135,29 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void FunctionNameInference()
+        {
+            // Anonymous functions, arrow functions and classes are named after the variable,
+            // parameter, pattern element or property they are assigned to.
+            Assert.AreEqual("f,a,C", Evaluate("var f = function () {}; var a = () => 1; var C = class {}; [f.name, a.name, C.name].join()"));
+            Assert.AreEqual("gh", Evaluate("var g; g = function () {}; var h = (function () {}); g.name + h.name"));
+            Assert.AreEqual("m,n,k", Evaluate("var o = { m: function () {}, n: () => 1, k: class {} }; [o.m.name, o.n.name, o.k.name].join()"));
+            Assert.AreEqual("comp1,[sym],", Evaluate("var s = Symbol('sym'); var o = { ['comp' + 1]: function () {}, [s]: () => 1, [Symbol()]: function () {} }; [o.comp1.name, o[s].name, o[Object.getOwnPropertySymbols(o)[1]].name].join()"));
+            Assert.AreEqual("x,y,z", Evaluate("var [x = function () {}] = []; var { y = () => 1 } = {}; var z; [z = class {}] = []; [x.name, y.name, z.name].join()"));
+            Assert.AreEqual("q", Evaluate("function p(q = function () {}) { return q.name; } p()"));
+
+            // Functions with their own name, classes with a static "name" member, and member
+            // assignments keep their name.
+            Assert.AreEqual("inner", Evaluate("var named = function inner() {}; named.name"));
+            Assert.AreEqual("function", Evaluate("var w = class { static name() {} }; typeof w.name"));
+            Assert.AreEqual("function", Evaluate("var o = { [Symbol.iterator]: class { static name() {} } }; typeof o[Symbol.iterator].name"));
+            Assert.AreEqual("", Evaluate("var o = {}; o.prop = function () {}; o.prop.name"));
+
+            // The inferred name does not create a binding inside the function.
+            Assert.AreEqual("number", Evaluate("var r = function () { return typeof r; }; var result = r(); r = 1; typeof r"));
+        }
+
+        [TestMethod]
         public void FunctionLength()
         {
             // The length of a function is the number of parameters before the first one with a

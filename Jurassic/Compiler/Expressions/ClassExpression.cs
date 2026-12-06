@@ -38,6 +38,12 @@ namespace Jurassic.Compiler
         public string Name { get; private set; }
 
         /// <summary>
+        /// Gets or sets the name of an anonymous class, taken from the variable, parameter or
+        /// property it is assigned to.  Can be <c>null</c>.
+        /// </summary>
+        public string InferredName { get; set; }
+
+        /// <summary>
         /// The base class, or <c>null</c> if this class doesn't inherit from another class.
         /// </summary>
         public Expression Extends { get; private set; }
@@ -75,7 +81,7 @@ namespace Jurassic.Compiler
             EmitHelpers.LoadScriptEngine(generator);
 
             // name
-            generator.LoadStringOrNull(this.Name);
+            generator.LoadStringOrNull(this.Name ?? this.InferredName);
 
             // extends
             if (Extends == null)

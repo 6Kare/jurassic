@@ -25,7 +25,9 @@ namespace Jurassic.Library
         /// <param name="callee"> The function that was called. </param>
         /// <param name="bindings"> The bindings to allow modification. </param>
         /// <param name="argumentValues"> The argument values that were passed to the function. </param>
-        internal ArgumentsInstance(ObjectInstance prototype, UserDefinedFunction callee, RuntimeScope bindings, object[] argumentValues)
+        /// <param name="mapped"> <c>false</c> if the items are not connected to the parameter
+        /// variables even outside strict mode, because the parameter list is not simple. </param>
+        internal ArgumentsInstance(ObjectInstance prototype, UserDefinedFunction callee, RuntimeScope bindings, object[] argumentValues, bool mapped = true)
             : base(prototype)
         {
             if (callee == null)
@@ -39,7 +41,7 @@ namespace Jurassic.Library
             InitializeProperties(GetDeclarativeProperties(Engine));
             this.FastSetProperty("length", argumentValues.Length, PropertyAttributes.NonEnumerable);
 
-            if (this.callee.StrictMode == false)
+            if (this.callee.StrictMode == false && mapped)
             {
                 this.FastSetProperty("callee", callee, PropertyAttributes.NonEnumerable);
 

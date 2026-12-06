@@ -41,5 +41,13 @@
         /// no name.
         /// </summary>
         public bool IsSpread { get; private set; }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether this is a shorthand property with an
+        /// initializer, e.g. "{ a = 1 }" (CoverInitializedName).  It is only valid if the object
+        /// literal is converted to a destructuring pattern; the value is an assignment
+        /// expression.
+        /// </summary>
+        public bool IsCoverInitializedName { get; set; }
     }
 }

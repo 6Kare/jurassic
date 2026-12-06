@@ -41,6 +41,11 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         public override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
+            // "{ a = 1 }" is only valid as a destructuring pattern.
+            foreach (var property in this.Properties)
+                if (property.IsCoverInitializedName)
+                    throw new SyntaxErrorException("Invalid shorthand property initializer.", optimizationInfo.SourceSpan.StartLine, optimizationInfo.Source.Path, optimizationInfo.FunctionName);
+
             // Create a new object.
             EmitHelpers.LoadScriptEngine(generator);
             generator.Call(ReflectionHelpers.ScriptEngine_Object);
@@ -65,12 +70,21 @@ namespace Jurassic.Compiler
                 }
 
                 // The key can be a property name or an expression that evaluates to a name.
+                ILLocalVariable computedKey = null;
                 if (property.Name.HasStaticName)
                     generator.LoadString(property.Name.StaticName);
                 else
                 {
                     property.Name.ComputedName.GenerateCode(generator, optimizationInfo);
                     EmitConversion.ToPropertyKey(generator, property.Name.ComputedName.ResultType);
+
+                    // An anonymous function is named after the key.
+                    if (!property.Name.IsGetter && !property.Name.IsSetter && FunctionExpression.IsAnonymousFunctionDefinition(property.Value))
+                    {
+                        computedKey = generator.CreateTemporaryVariable(typeof(object));
+                        generator.Duplicate();
+                        generator.StoreVariable(computedKey);
+                    }
                 }
 
                 // Emit the property value.
@@ -85,6 +99,12 @@ namespace Jurassic.Compiler
                 {
                     property.Value.GenerateCode(generator, optimizationInfo);
                     EmitConversion.ToAny(generator, property.Value.ResultType);
+                }
+                if (computedKey != null)
+                {
+                    generator.LoadVariable(computedKey);
+                    generator.Call(ReflectionHelpers.ReflectionHelpers_SetFunctionNameFromKey);
+                    generator.ReleaseTemporaryVariable(computedKey);
                 }
                 
                 if (property.Name.IsGetter)

@@ -108,6 +108,9 @@ namespace Jurassic.Compiler
 
             // Indicates the token was read as the continuation of a template literal.
             public bool IsTemplateContinuation;
+
+            // The strict mode of the lexer when the token was read.
+            public bool StrictMode;
         }
 
         // Tokens read during a lookahead; tokens before tokenBufferIndex have been returned.
@@ -164,6 +167,13 @@ namespace Jurassic.Compiler
                         this.tokenBufferIndex = 0;
                     }
                 }
+
+                // Some words are only reserved in strict mode (e.g. "static"), which can have
+                // changed since the token was read (e.g. in a class body).
+                if (buffered.StrictMode != this.StrictMode &&
+                    (buffered.Token is KeywordToken || buffered.Token is IdentifierToken) &&
+                    buffered.Token.Text != "async" && buffered.Token.Text != "await")
+                    return KeywordToken.FromString(buffered.Token.Text, this.CompatibilityMode, this.StrictMode);
                 return buffered.Token;
             }
 
@@ -181,6 +191,7 @@ namespace Jurassic.Compiler
                 ColumnNumber = startColumn,
                 Text = this.lookaheadCapture.ToString(),
                 IsTemplateContinuation = templateContinuation,
+                StrictMode = this.StrictMode,
             });
             this.tokenBufferIndex++;
             return token;

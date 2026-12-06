@@ -152,6 +152,30 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets an operand, without removing the parentheses of a grouping expression.
+        /// </summary>
+        /// <param name="index"> The index of the operand. </param>
+        /// <returns> The operand. </returns>
+        internal Expression GetOperandWithParentheses(int index)
+        {
+            if (index < 0 || index >= this.OperandCount)
+                throw new ArgumentOutOfRangeException(nameof(index));
+            return this.operands[index];
+        }
+
+        /// <summary>
+        /// Replaces an operand.
+        /// </summary>
+        /// <param name="index"> The index of the operand. </param>
+        /// <param name="operand"> The new operand. </param>
+        internal void SetOperand(int index, Expression operand)
+        {
+            if (index < 0 || index >= this.OperandCount)
+                throw new ArgumentOutOfRangeException(nameof(index));
+            this.operands[index] = operand;
+        }
+
+        /// <summary>
         /// Removes and returns the most recently added operand.
         /// </summary>
         /// <returns> The most recently added operand. </returns>

@@ -114,7 +114,9 @@ namespace Jurassic.Compiler
                 prefix = "get ";
             else if (Name.IsSetter)
                 prefix = "set ";
-            if (Name.HasStaticName)
+            if (this.IsAnonymous && this.InferredName != null)
+                generator.LoadString(this.InferredName);
+            else if (Name.HasStaticName)
                 generator.LoadString(prefix + Name.StaticName);
             else
             {
@@ -187,6 +189,52 @@ namespace Jurassic.Compiler
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateAsyncFunction);
             else
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateFunction);
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether the function has no name of its own (an anonymous
+        /// function expression or an arrow function).
+        /// </summary>
+        public bool IsAnonymous
+        {
+            get { return this.Name.HasStaticName && this.Name.StaticName.Length == 0 && !this.Name.IsGetter && !this.Name.IsSetter; }
+        }
+
+        /// <summary>
+        /// Gets or sets the value of the "name" property of an anonymous function, taken from the
+        /// variable, parameter or property it is assigned to (SetFunctionName).  Can be <c>null</c>.
+        /// </summary>
+        public string InferredName { get; set; }
+
+        /// <summary>
+        /// Determines whether an expression is an anonymous function or class definition, which
+        /// takes its name from what it is assigned to (IsAnonymousFunctionDefinition).
+        /// </summary>
+        /// <param name="value"> The expression. </param>
+        /// <returns> <c>true</c> if the expression is an anonymous function or class. </returns>
+        internal static bool IsAnonymousFunctionDefinition(Expression value)
+        {
+            while (value is GroupingExpression grouping)
+                value = grouping.Operand;
+            return (value is FunctionExpression function && function.IsAnonymous) ||
+                (value is ClassExpression classExpression && classExpression.Name == null);
+        }
+
+        /// <summary>
+        /// Names an anonymous function or class after the variable, parameter or property it is
+        /// assigned to, e.g. "var f = function () {}" (SetFunctionName).  Does nothing for other
+        /// expressions.
+        /// </summary>
+        /// <param name="value"> The value that is assigned. </param>
+        /// <param name="name"> The name of the variable, parameter or property. </param>
+        internal static void InferName(Expression value, string name)
+        {
+            while (value is GroupingExpression grouping)
+                value = grouping.Operand;
+            if (value is FunctionExpression function && function.IsAnonymous && function.InferredName == null)
+                function.InferredName = name;
+            else if (value is ClassExpression classExpression && classExpression.Name == null && classExpression.InferredName == null)
+                classExpression.InferredName = name;
         }
 
         /// <summary>

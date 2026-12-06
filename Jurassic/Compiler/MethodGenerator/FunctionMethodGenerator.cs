@@ -65,11 +65,26 @@ namespace Jurassic.Compiler
         public bool IsRest { get; set; }
 
         /// <summary>
-        /// Indicates whether the parameter is simple: no default value, not a rest parameter.
+        /// The destructuring pattern of the parameter, e.g. "[a, b]", or <c>null</c>.  The name
+        /// of such a parameter is the text of the pattern.
+        /// </summary>
+        public PatternExpression Pattern { get; set; }
+
+        /// <summary>
+        /// Indicates whether the parameter is simple: no default value, not a rest parameter,
+        /// not a destructuring pattern.
         /// </summary>
         public bool IsSimple
         {
-            get { return this.DefaultValue == null && !this.IsRest; }
+            get { return this.DefaultValue == null && !this.IsRest && this.Pattern == null; }
+        }
+
+        /// <summary>
+        /// Gets the names of the variables the parameter declares.
+        /// </summary>
+        public IEnumerable<string> BoundNames
+        {
+            get { return this.Pattern != null ? this.Pattern.BoundNames : new[] { this.Name }; }
         }
 
         /// <summary>
@@ -230,7 +245,7 @@ namespace Jurassic.Compiler
             get
             {
                 int count = 0;
-                while (count < this.Arguments.Count && this.Arguments[count].IsSimple)
+                while (count < this.Arguments.Count && this.Arguments[count].DefaultValue == null && !this.Arguments[count].IsRest)
                     count++;
                 return count;
             }
@@ -313,17 +328,17 @@ namespace Jurassic.Compiler
                     throw new SyntaxErrorException(string.Format("Functions cannot be named '{0}' in strict mode.", Name.StaticName), lineNumber, sourcePath);
 
                 // If the function body is strict mode, then the argument names cannot be 'eval' or 'arguments'.
-                foreach (var argument in this.Arguments)
-                    if (argument.Name == "arguments" || argument.Name == "eval")
-                        throw new SyntaxErrorException(string.Format("Arguments cannot be named '{0}' in strict mode.", argument.Name), lineNumber, sourcePath);
+                foreach (var name in this.Arguments.SelectMany(a => a.BoundNames))
+                    if (name == "arguments" || name == "eval")
+                        throw new SyntaxErrorException(string.Format("Arguments cannot be named '{0}' in strict mode.", name), lineNumber, sourcePath);
 
                 // If the function body is strict mode, then the argument names cannot be duplicates.
                 var duplicateCheck = new HashSet<string>();
-                foreach (var argument in this.Arguments)
+                foreach (var name in this.Arguments.SelectMany(a => a.BoundNames))
                 {
-                    if (duplicateCheck.Contains(argument.Name) == true)
-                        throw new SyntaxErrorException(string.Format("Duplicate argument name '{0}' is not allowed in strict mode.", argument.Name), lineNumber, sourcePath);
-                    duplicateCheck.Add(argument.Name);
+                    if (duplicateCheck.Contains(name) == true)
+                        throw new SyntaxErrorException(string.Format("Duplicate argument name '{0}' is not allowed in strict mode.", name), lineNumber, sourcePath);
+                    duplicateCheck.Add(name);
                 }
             }
         }
@@ -340,17 +355,19 @@ namespace Jurassic.Compiler
             }
             else
             {
+                // The parameters are declared in the function scope, so that default values and
+                // destructuring patterns refer to it.
+                this.BaseScope = Scope.CreateFunctionScope(GetMethodName(), null);
                 Parser argumentsParser;
                 using (var argumentsLexer = new Lexer(new StringScriptSource(this.ArgumentsText)))
                 {
-                    argumentsParser = new Parser(argumentsLexer, this.Options, Scope.CreateGlobalOrEvalScope(CodeContext.Function), CodeContext.Function);
+                    argumentsParser = new Parser(argumentsLexer, this.Options, this.BaseScope, CodeContext.Function);
                     this.Arguments = argumentsParser.ParseFunctionArguments(endToken: null);
                 }
                 bool isGenerator = this.Kind == FunctionKind.Generator;
                 Parser.CheckGeneratorOrAsyncParameters(this.Arguments, isGenerator, this.IsAsync, 1, this.Source.Path);
                 using (var lexer = new Lexer(this.Source))
                 {
-                    this.BaseScope = Scope.CreateFunctionScope(GetMethodName(), Arguments.Select(a => a.Name));
                     var parser = new Parser(lexer, this.Options, this.BaseScope, CodeContext.Function, argumentsParser.MethodOptimizationHints);
                     parser.SetFunctionKind(isGenerator, this.IsAsync);
                     this.AbstractSyntaxTree = parser.Parse();
@@ -377,6 +394,21 @@ namespace Jurassic.Compiler
         protected override Type GetDelegate()
         {
             return typeof(FunctionDelegate);
+        }
+
+        /// <summary>
+        /// Stores the value on the top of the stack in a parameter variable, or destructures it
+        /// with the parameter's pattern.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="argument"> The parameter. </param>
+        private void GenerateArgumentSet(ILGenerator generator, OptimizationInfo optimizationInfo, FunctionArgument argument)
+        {
+            if (argument.Pattern != null)
+                argument.Pattern.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+            else
+                new NameExpression(this.BaseScope, argument.Name).GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
         }
 
         /// <summary>
@@ -409,7 +441,7 @@ namespace Jurassic.Compiler
 
             // Transfer the function name into the scope.
             if (this.Kind != FunctionKind.Arrow && Name.HasStaticName && !Name.IsGetter && !Name.IsSetter &&
-                this.Arguments.Any(a => a.Name == Name.StaticName) == false &&
+                this.Arguments.SelectMany(a => a.BoundNames).Contains(Name.StaticName) == false &&
                 optimizationInfo.MethodOptimizationHints.HasVariable(Name.StaticName))
             {
                 EmitHelpers.LoadFunction(generator);
@@ -419,13 +451,17 @@ namespace Jurassic.Compiler
 
             // Transfer the arguments object into the scope.
             // Arrow functions use the arguments object of the enclosing function.
-            if (this.Kind != FunctionKind.Arrow && this.MethodOptimizationHints.HasArguments == true && this.Arguments.Any(a => a.Name == "arguments") == false)
+            if (this.Kind != FunctionKind.Arrow && this.MethodOptimizationHints.HasArguments == true && this.Arguments.SelectMany(a => a.BoundNames).Contains("arguments") == false)
             {
                 // executionContext.CreateArgumentsInstance(object[] arguments)
+                // The arguments object is not mapped to the parameters if the parameter list is
+                // not simple.
                 EmitHelpers.LoadExecutionContext(generator);
                 this.BaseScope.GenerateReference(generator, optimizationInfo);
                 EmitHelpers.LoadArgumentsArray(generator);
-                generator.Call(ReflectionHelpers.ExecutionContext_CreateArgumentsInstance);
+                generator.Call(this.Arguments.All(a => a.IsSimple) ?
+                    ReflectionHelpers.ExecutionContext_CreateArgumentsInstance :
+                    ReflectionHelpers.ExecutionContext_CreateUnmappedArgumentsInstance);
                 var arguments = new NameExpression(this.BaseScope, "arguments");
                 arguments.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
             }
@@ -454,7 +490,7 @@ namespace Jurassic.Compiler
                         EmitHelpers.LoadArgumentsArray(generator);
                         generator.LoadInt32(i);
                         generator.Call(ReflectionHelpers.ReflectionHelpers_CreateRestArray);
-                        new NameExpression(this.BaseScope, this.Arguments[i].Name).GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                        GenerateArgumentSet(generator, optimizationInfo, this.Arguments[i]);
                         continue;
                     }
 
@@ -499,8 +535,7 @@ namespace Jurassic.Compiler
 
                     // Store the value in the scope.
                     generator.DefineLabelPosition(storeValue);
-                    var argument = new NameExpression(this.BaseScope, this.Arguments[i].Name);
-                    argument.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                    GenerateArgumentSet(generator, optimizationInfo, this.Arguments[i]);
                 }
             }
 

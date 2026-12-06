@@ -46,6 +46,16 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets the destructuring pattern that receives the exception, e.g.
+        /// "catch ({ message })".  Can be <c>null</c>.
+        /// </summary>
+        public PatternExpression CatchPattern
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
         /// Gets or sets the statement(s) inside the finally block.  Can be <c>null</c>.
         /// </summary>
         public BlockStatement FinallyBlock
@@ -90,7 +100,8 @@ namespace Jurassic.Compiler
             // catch block contains a yield or await, it runs after the try/catch block instead (inside
             // the try/finally block, if there is a finally block).
             var suspendable = optimizationInfo.Suspendable;
-            bool lowerCatchBlock = suspendable != null && this.CatchBlock != null && ContainsSuspendPoint(this.CatchBlock);
+            bool lowerCatchBlock = suspendable != null && this.CatchBlock != null &&
+                (ContainsSuspendPoint(this.CatchBlock) || (this.CatchPattern != null && ContainsSuspendPoint(this.CatchPattern)));
 
             // When we have a finally block, use a temporary variable that stores if the
             // finally block should be skipped. This will be set to true when an exception was
@@ -179,14 +190,13 @@ namespace Jurassic.Compiler
                 generator.LoadVariable(caughtException);
                 generator.BranchIfNull(noExceptionLabel);
                 CatchBlock.Scope.GenerateScopeCreation(generator, optimizationInfo);
-                if (this.CatchVariableName != null)
+                if (this.CatchVariableName != null || this.CatchPattern != null)
                 {
                     generator.LoadVariable(caughtException);
                     generator.ReinterpretCast(typeof(JavaScriptException));
                     EmitHelpers.LoadScriptEngine(generator);
                     generator.Call(ReflectionHelpers.JavaScriptException_GetErrorObject);
-                    var catchVariable = new NameExpression(CatchBlock.Scope, this.CatchVariableName);
-                    catchVariable.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                    GenerateCatchBinding(generator, optimizationInfo);
                 }
                 this.CatchBlock.GenerateCode(generator, optimizationInfo);
                 generator.DefineLabelPosition(noExceptionLabel);
@@ -197,14 +207,13 @@ namespace Jurassic.Compiler
                 // Create a RuntimeScope instance.
                 CatchBlock.Scope.GenerateScopeCreation(generator, optimizationInfo);
 
-                if (this.CatchVariableName != null)
+                if (this.CatchVariableName != null || this.CatchPattern != null)
                 {
                     // Store the error object in the variable provided.
                     generator.ReinterpretCast(typeof(JavaScriptException));
                     EmitHelpers.LoadScriptEngine(generator);
                     generator.Call(ReflectionHelpers.JavaScriptException_GetErrorObject);
-                    var catchVariable = new NameExpression(CatchBlock.Scope, this.CatchVariableName);
-                    catchVariable.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                    GenerateCatchBinding(generator, optimizationInfo);
                 }
                 else
                 {
@@ -313,12 +322,25 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Assigns the error object on the top of the stack to the catch variable or pattern.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        private void GenerateCatchBinding(ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            if (this.CatchPattern != null)
+                this.CatchPattern.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+            else
+                new NameExpression(CatchBlock.Scope, this.CatchVariableName).GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+        }
+
+        /// <summary>
         /// Determines whether a block contains a point where a suspendable function can suspend
         /// (yield, await or for await).
         /// </summary>
         /// <param name="block"> The block to check. </param>
         /// <returns> <c>true</c> if the block contains a suspend point. </returns>
-        private static bool ContainsSuspendPoint(BlockStatement block)
+        private static bool ContainsSuspendPoint(AstNode block)
         {
             return block.ContainsNodeOfType<YieldExpression>() || block.ContainsNodeOfType<AwaitExpression>() ||
                 block.ContainsNodeOfType<ForOfStatement>(forOf => forOf.IsAwait);
@@ -387,6 +409,7 @@ namespace Jurassic.Compiler
                     TryBlock = this.TryBlock,
                     CatchBlock = this.CatchBlock,
                     CatchVariableName = this.CatchVariableName,
+                    CatchPattern = this.CatchPattern,
                 };
                 tryCatch.GenerateCode(generator, optimizationInfo);
             }
@@ -459,6 +482,8 @@ namespace Jurassic.Compiler
             get
             {
                 yield return this.TryBlock;
+                if (this.CatchPattern != null)
+                    yield return this.CatchPattern;
                 if (this.CatchBlock != null)
                     yield return this.CatchBlock;
                 if (this.FinallyBlock != null)
@@ -481,7 +506,7 @@ namespace Jurassic.Compiler
             {
                 result.Append(new string('\t', indentLevel));
                 result.Append("catch (");
-                result.Append(this.CatchVariableName);
+                result.Append((object)this.CatchPattern ?? this.CatchVariableName);
                 result.AppendLine(")");
                 result.AppendLine(this.CatchBlock.ToString(indentLevel + 1));
             }
