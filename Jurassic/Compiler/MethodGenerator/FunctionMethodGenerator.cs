@@ -206,6 +206,21 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets the expected number of arguments (the value of the "length" property): the
+        /// number of parameters before the first one with a default value.
+        /// </summary>
+        public int ExpectedArgumentCount
+        {
+            get
+            {
+                int count = 0;
+                while (count < this.Arguments.Count && this.Arguments[count].DefaultValue == null)
+                    count++;
+                return count;
+            }
+        }
+
+        /// <summary>
         /// Gets the root of the abstract syntax tree for the body of the function.
         /// </summary>
         public Statement BodyRoot

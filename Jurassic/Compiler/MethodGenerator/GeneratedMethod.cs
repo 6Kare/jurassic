@@ -40,6 +40,16 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets the value of the "length" property of a function with this body: the
+        /// number of parameters before the first one with a default value.  -1 if unknown.
+        /// </summary>
+        public int FunctionLength
+        {
+            get;
+            set;
+        } = -1;
+
+        /// <summary>
         /// Gets or sets the disassembled IL code for the method.
         /// </summary>
         public string DisassembledIL

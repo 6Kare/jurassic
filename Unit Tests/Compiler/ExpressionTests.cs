@@ -1135,6 +1135,22 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void FunctionLength()
+        {
+            // The length of a function is the number of parameters before the first one with a
+            // default value.
+            Assert.AreEqual(2, Evaluate("(function (a, b) { }).length"));
+            Assert.AreEqual(1, Evaluate("(function (a, b = 1) { }).length"));
+            Assert.AreEqual(0, Evaluate("(function (a = 1, b) { }).length"));
+            Assert.AreEqual(1, Evaluate("((a, b = 2, c) => 0).length"));
+            Assert.AreEqual(1, Evaluate("(async function (a, b = 1) { }).length"));
+            Assert.AreEqual(1, Evaluate("(function* (a, b = 1) { }).length"));
+            Assert.AreEqual(1, Evaluate("({ m(a, b = 1) { } }).m.length"));
+            Assert.AreEqual(1, Evaluate("(class { constructor(a, b = 1) { } }).length"));
+            Assert.AreEqual(1, Evaluate("new Function('a', 'b = 1', '').length"));
+        }
+
+        [TestMethod]
         public void TrailingCommas()
         {
             // Trailing commas in parameter lists and argument lists (ES2017).
@@ -1147,6 +1163,7 @@ namespace UnitTests
             Assert.AreEqual(7, Evaluate("({ m(a,) { return a; } }).m(7,)"));
             Assert.AreEqual(5, Evaluate("function B(a) { this.a = a; } class C extends B { constructor() { super(5,); } } new C().a"));
             Assert.AreEqual(9, Evaluate("new Function('a,', 'return a')(9)"));
+            Assert.AreEqual(1, Evaluate("(function (a, b = 39,) { }).length"));
 
             // Only after an item, and not in a setter parameter or a parenthesized expression.
             Assert.AreEqual("SyntaxError", EvaluateExceptionType("f(,)"));

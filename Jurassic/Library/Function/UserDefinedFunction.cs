@@ -81,9 +81,9 @@ namespace Jurassic.Library
             this.isGenerator = isGenerator;
             this.isAsync = isAsync;
             if (isGenerator || isAsync)
-                InitializeProperties(GetGeneratorOrAsyncProperties(name, context.Arguments.Count));
+                InitializeProperties(GetGeneratorOrAsyncProperties(name, context.ExpectedArgumentCount));
             else
-                InitProperties(name, context.Arguments.Count);
+                InitProperties(name, context.ExpectedArgumentCount);
         }
 
         /// <summary>
@@ -133,7 +133,7 @@ namespace Jurassic.Library
             this.ParentScope = parentScope;
             this.StrictMode = strictMode;
             this.Container = container;
-            InitProperties(name, argumentNames.Count);
+            InitProperties(name, GetLength(generatedMethod, argumentNames));
         }
 
         /// <summary>
@@ -167,7 +167,7 @@ namespace Jurassic.Library
             InitializeProperties(new List<PropertyNameAndValue>()
             {
                 new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
-                new PropertyNameAndValue("length", argumentNames.Count, PropertyAttributes.Configurable),
+                new PropertyNameAndValue("length", GetLength(generatedMethod, argumentNames), PropertyAttributes.Configurable),
             });
         }
 
@@ -190,7 +190,18 @@ namespace Jurassic.Library
             this.isGenerator = isGenerator;
             this.isAsync = isAsync;
 
-            InitializeProperties(GetGeneratorOrAsyncProperties(name, argumentNames.Count));
+            InitializeProperties(GetGeneratorOrAsyncProperties(name, GetLength(generatedMethod, argumentNames)));
+        }
+
+        /// <summary>
+        /// Gets the value of the "length" property of a function.
+        /// </summary>
+        /// <param name="generatedMethod"> The body of the function. </param>
+        /// <param name="argumentNames"> The names of the arguments. </param>
+        /// <returns> The number of parameters before the first one with a default value. </returns>
+        private static int GetLength(GeneratedMethod generatedMethod, IList<string> argumentNames)
+        {
+            return generatedMethod.FunctionLength >= 0 ? generatedMethod.FunctionLength : argumentNames.Count;
         }
 
         /// <summary>

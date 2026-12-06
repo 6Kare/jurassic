@@ -84,6 +84,7 @@ namespace Jurassic.Compiler
         {
             // Generate a new method.
             this.context.GenerateCode();
+            this.context.GeneratedMethod.FunctionLength = this.context.ExpectedArgumentCount;
 
             // Add the generated method to the nested function list.
             if (optimizationInfo.NestedFunctions == null)
