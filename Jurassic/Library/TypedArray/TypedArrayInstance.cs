@@ -123,6 +123,10 @@ namespace Jurassic.Library
                         return (double)BitConverter.ToSingle(this.buffer.Buffer, this.byteOffset + index * 4);
                     case TypedArrayType.Float64Array:
                         return BitConverter.ToDouble(this.buffer.Buffer, this.byteOffset + index * 8);
+                    case TypedArrayType.BigInt64Array:
+                        return new BigIntValue(BitConverter.ToInt64(this.buffer.Buffer, this.byteOffset + index * 8));
+                    case TypedArrayType.BigUint64Array:
+                        return new BigIntValue(new System.Numerics.BigInteger(BitConverter.ToUInt64(this.buffer.Buffer, this.byteOffset + index * 8)));
                     default:
                         throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
                 }
@@ -190,6 +194,14 @@ namespace Jurassic.Library
                         Array.Copy(BitConverter.GetBytes(TypeConverter.ToNumber(value)), 0, this.buffer.Buffer, this.byteOffset + index * 8, 8);
                         break;
 
+                    case TypedArrayType.BigInt64Array:
+                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToBigInt64(value)), 0, this.buffer.Buffer, this.byteOffset + index * 8, 8);
+                        break;
+
+                    case TypedArrayType.BigUint64Array:
+                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToBigUint64(value)), 0, this.buffer.Buffer, this.byteOffset + index * 8, 8);
+                        break;
+
                     default:
                         throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
                 }
@@ -217,11 +229,23 @@ namespace Jurassic.Library
                     case TypedArrayType.Float32Array:
                         return 4;
                     case TypedArrayType.Float64Array:
+                    case TypedArrayType.BigInt64Array:
+                    case TypedArrayType.BigUint64Array:
                         return 8;
                     default:
                         throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
                 }
             }
+        }
+
+        /// <summary>
+        /// Indicates whether the elements of a typed array of the given type are BigInts.
+        /// </summary>
+        /// <param name="type"> The typed array type. </param>
+        /// <returns> <c>true</c> for BigInt64Array and BigUint64Array. </returns>
+        internal static bool IsBigIntType(TypedArrayType type)
+        {
+            return type == TypedArrayType.BigInt64Array || type == TypedArrayType.BigUint64Array;
         }
 
 
@@ -269,6 +293,8 @@ namespace Jurassic.Library
                     case TypedArrayType.Float32Array:
                         return this.length * 4;
                     case TypedArrayType.Float64Array:
+                    case TypedArrayType.BigInt64Array:
+                    case TypedArrayType.BigUint64Array:
                         return this.length * 8;
                     default:
                         throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
@@ -470,6 +496,10 @@ namespace Jurassic.Library
                         return typedArray.Engine.Float32Array.From(values);
                     case TypedArrayType.Float64Array:
                         return typedArray.Engine.Float64Array.From(values);
+                    case TypedArrayType.BigInt64Array:
+                        return typedArray.Engine.BigInt64Array.From(values);
+                    case TypedArrayType.BigUint64Array:
+                        return typedArray.Engine.BigUint64Array.From(values);
                     default:
                         throw new NotSupportedException($"Unsupported TypedArray '{typedArray.Type}'.");
                 }
@@ -727,6 +757,8 @@ namespace Jurassic.Library
             if (array is TypedArrayInstance)
             {
                 var typedArray = (TypedArrayInstance)array;
+                if (IsBigIntType(typedArray.Type) != IsBigIntType(this.Type))
+                    throw new JavaScriptException(ErrorType.TypeError, "Cannot mix BigInt and other types, use explicit conversions.");
                 if (typedArray.Length + offset > this.Length)
                     throw new JavaScriptException(ErrorType.RangeError, "Source array is too large");
                 if (this.Buffer == typedArray.Buffer && this.ByteOffset + offset * BytesPerElement > typedArray.ByteOffset)
@@ -808,6 +840,8 @@ namespace Jurassic.Library
                 // Default comparer.
                 comparer = (a, b) =>
                 {
+                    if (a is BigIntValue bigIntA && b is BigIntValue bigIntB)
+                        return bigIntA.CompareTo(bigIntB);
                     double x = TypeConverter.ToNumber(a);
                     double y = TypeConverter.ToNumber(b);
                     if (x < y)

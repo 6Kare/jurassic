@@ -36,6 +36,10 @@ namespace Jurassic.Compiler
             if (operand == null)
                 return null;
 
+            // BigInt operations are not folded.
+            if (operand is BigIntValue)
+                return null;
+
             // Apply the unary operator logic.
             switch (this.OperatorType)
             {
@@ -74,11 +78,12 @@ namespace Jurassic.Compiler
                 switch (this.OperatorType)
                 {
                     case OperatorType.Plus:
-                    case OperatorType.Minus:
                         return PrimitiveType.Number;
+                    case OperatorType.Minus:
+                        return BinaryExpression.MayBeBigInt(this.Operand.ResultType) ? PrimitiveType.Any : PrimitiveType.Number;
 
                     case OperatorType.BitwiseNot:
-                        return PrimitiveType.Int32;
+                        return BinaryExpression.MayBeBigInt(this.Operand.ResultType) ? PrimitiveType.Any : PrimitiveType.Int32;
 
                     case OperatorType.LogicalNot:
                         return PrimitiveType.Bool;
@@ -128,6 +133,16 @@ namespace Jurassic.Compiler
 
             // Load the operand onto the stack.
             this.Operand.GenerateCode(generator, optimizationInfo);
+
+            // An operand that can be a BigInt (or an object that converts to one) needs a runtime
+            // check.
+            if ((this.OperatorType == OperatorType.Minus || this.OperatorType == OperatorType.BitwiseNot) &&
+                BinaryExpression.MayBeBigInt(this.Operand.ResultType))
+            {
+                EmitConversion.ToAny(generator, this.Operand.ResultType);
+                generator.Call(this.OperatorType == OperatorType.Minus ? ReflectionHelpers.NumericOperators_Negate : ReflectionHelpers.NumericOperators_BitwiseNot);
+                return;
+            }
 
             // Convert the operand to the correct type.
             switch (this.OperatorType)

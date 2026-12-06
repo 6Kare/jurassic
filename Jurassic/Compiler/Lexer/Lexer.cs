@@ -512,6 +512,12 @@ namespace Jurassic.Compiler
         /// <returns> A numeric literal token. </returns>
         private Token ReadNumericLiteral(int firstChar)
         {
+            // Literals with numeric separators ("1_000") or a BigInt suffix ("10n") are read
+            // here; a literal starting with '.' or a legacy literal starting with '0' and a digit
+            // is read the original way below.
+            if (firstChar != '.' && !(firstChar == '0' && this.reader.Peek() >= '0' && this.reader.Peek() <= '9'))
+                return ReadModernNumericLiteral(firstChar);
+
             // We need to keep track of the column and possibly capture the input into a string.
             var reader = new LexerReader(this);
 
@@ -558,6 +564,114 @@ namespace Jurassic.Compiler
         /// <param name="initialValue"> The initial value, derived from the first character. </param>
         /// <param name="digitsRead"> The number of digits that were read from the stream. </param>
         /// <returns> The numeric value, or <c>double.NaN</c> if no number was present. </returns>
+        private Token ReadModernNumericLiteral(int firstChar)
+        {
+            var text = new StringBuilder();
+            text.Append((char)firstChar);
+            int radix = 10;
+            bool isInteger = true;
+            int prefix = this.reader.Peek();
+            if (firstChar == '0' && (prefix == 'x' || prefix == 'X' || prefix == 'o' || prefix == 'O' || prefix == 'b' || prefix == 'B'))
+            {
+                // Hexadecimal, octal or binary, e.g. "0xFF".
+                ReadNextChar();
+                text.Append((char)prefix);
+                radix = prefix == 'x' || prefix == 'X' ? 16 : prefix == 'o' || prefix == 'O' ? 8 : 2;
+                if (ReadDigitsWithSeparators(text, radix, initialDigits: 0) == 0)
+                    throw new SyntaxErrorException(radix == 16 ? "Invalid hexidecimal literal." : radix == 8 ? "Invalid octal literal." : "Invalid binary literal.", this.lineNumber, this.Source.Path);
+            }
+            else
+            {
+                // A decimal literal, e.g. "1_000.5e3".  A separator cannot follow a leading zero.
+                if (firstChar == '0' && this.reader.Peek() == '_')
+                    throw new SyntaxErrorException("Numeric separators are not allowed after a leading 0.", this.lineNumber, this.Source.Path);
+                ReadDigitsWithSeparators(text, 10, initialDigits: 1);
+                if (this.reader.Peek() == '.')
+                {
+                    ReadNextChar();
+                    text.Append('.');
+                    isInteger = false;
+                    if (this.reader.Peek() == '_')
+                        throw new SyntaxErrorException("Invalid numeric separator.", this.lineNumber, this.Source.Path);
+                    ReadDigitsWithSeparators(text, 10, initialDigits: 0);
+                }
+                int e = this.reader.Peek();
+                if (e == 'e' || e == 'E')
+                {
+                    ReadNextChar();
+                    text.Append((char)e);
+                    isInteger = false;
+                    int sign = this.reader.Peek();
+                    if (sign == '+' || sign == '-')
+                    {
+                        ReadNextChar();
+                        text.Append((char)sign);
+                    }
+                    if (ReadDigitsWithSeparators(text, 10, initialDigits: 0) == 0)
+                        throw new SyntaxErrorException("Invalid number.", this.lineNumber, this.Source.Path);
+                }
+            }
+
+            // A BigInt literal, e.g. "10n".
+            if (this.reader.Peek() == 'n')
+            {
+                if (!isInteger)
+                    throw new SyntaxErrorException("Invalid BigInt literal.", this.lineNumber, this.Source.Path);
+                ReadNextChar();
+                var digits = radix == 10 ? text.ToString() : text.ToString(2, text.Length - 2);
+                var value = System.Numerics.BigInteger.Zero;
+                foreach (char c in digits)
+                    value = value * radix + (c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+                return new LiteralToken(new BigIntValue(value));
+            }
+
+            // Otherwise, compute the number value the original way.
+            var numberText = text.ToString();
+            double result = NumberParser.ParseCore(new System.IO.StringReader(numberText.Substring(1)), numberText[0], out _);
+            if (result == (double)(int)result && !(result == 0 && double.IsNegative(result)))
+                return new LiteralToken((int)result);
+            return new LiteralToken(result);
+        }
+
+        /// <summary>
+        /// Reads digits in the given radix, which can be separated by single underscores, e.g.
+        /// "1_000".  The underscores are not added to the text.
+        /// </summary>
+        /// <param name="text"> Receives the digits. </param>
+        /// <param name="radix"> The radix (2, 8, 10 or 16). </param>
+        /// <param name="initialDigits"> The number of digits read already, just before these. </param>
+        /// <returns> The number of digits read. </returns>
+        private int ReadDigitsWithSeparators(StringBuilder text, int radix, int initialDigits)
+        {
+            int count = 0;
+            bool afterSeparator = false;
+            while (true)
+            {
+                int c = this.reader.Peek();
+                bool isDigit = radix == 16 ? (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') :
+                    c >= '0' && c < '0' + radix;
+                if (isDigit)
+                {
+                    ReadNextChar();
+                    text.Append((char)c);
+                    count++;
+                    afterSeparator = false;
+                }
+                else if (c == '_')
+                {
+                    if (count + initialDigits == 0 || afterSeparator)
+                        throw new SyntaxErrorException("Invalid numeric separator.", this.lineNumber, this.Source.Path);
+                    ReadNextChar();
+                    afterSeparator = true;
+                }
+                else
+                    break;
+            }
+            if (afterSeparator)
+                throw new SyntaxErrorException("Numeric separators are not allowed at the end of a number.", this.lineNumber, this.Source.Path);
+            return count;
+        }
+
         private double ReadInteger(double initialValue, out int digitsRead)
         {
             double result = initialValue;

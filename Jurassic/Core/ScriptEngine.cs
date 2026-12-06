@@ -37,6 +37,7 @@ namespace Jurassic
         private SetConstructor setConstructor;
         private StringConstructor stringConstructor;
         private SymbolConstructor symbolConstructor;
+        private BigIntConstructor bigIntConstructor;
         private WeakMapConstructor weakMapConstructor;
         private WeakSetConstructor weakSetConstructor;
 
@@ -61,6 +62,8 @@ namespace Jurassic
         private TypedArrayConstructor uint32ArrayConstructor;
         private TypedArrayConstructor float32ArrayConstructor;
         private TypedArrayConstructor float64ArrayConstructor;
+        private TypedArrayConstructor bigInt64ArrayConstructor;
+        private TypedArrayConstructor bigUint64ArrayConstructor;
 
         // Prototypes
         private ObjectInstance baseIteratorPrototype;
@@ -107,6 +110,9 @@ namespace Jurassic
             this.dateConstructor = new DateConstructor(baseFunction);
             this.mapConstructor = new MapConstructor(baseFunction);
             this.numberConstructor = new NumberConstructor(baseFunction);
+            var baseBigInt = ObjectInstance.CreateRawObject(baseObject);
+            this.bigIntConstructor = new BigIntConstructor(baseFunction, baseBigInt);
+            BigIntInstance.InitializePrototypeProperties(baseBigInt, this.bigIntConstructor);
             this.promiseConstructor = new PromiseConstructor(baseFunction);
             this.proxyConstructor = new ProxyConstructor(baseFunction);
             this.reflectObject = new ReflectObject(baseFunction);
@@ -138,6 +144,8 @@ namespace Jurassic
             this.uint32ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.Uint32Array);
             this.float32ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.Float32Array);
             this.float64ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.Float64Array);
+            this.bigInt64ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.BigInt64Array);
+            this.bigUint64ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.BigUint64Array);
 
             // Initialize the prototypes for the base of the prototype chain.
             ObjectInstance.InitializePrototypeProperties(baseObject, this.objectConstructor);
@@ -147,6 +155,7 @@ namespace Jurassic
             // Add them as JavaScript-accessible properties of the global instance.
             var globalProperties = this.globalObject.GetGlobalProperties();
             globalProperties.Add(new PropertyNameAndValue("Array", this.arrayConstructor, PropertyAttributes.NonEnumerable));
+            globalProperties.Add(new PropertyNameAndValue("BigInt", this.bigIntConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("Boolean", this.booleanConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("Date", this.dateConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("Function", this.functionConstructor, PropertyAttributes.NonEnumerable));
@@ -182,6 +191,8 @@ namespace Jurassic
             globalProperties.Add(new PropertyNameAndValue("Uint32Array", this.uint32ArrayConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("Float32Array", this.float32ArrayConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("Float64Array", this.float64ArrayConstructor, PropertyAttributes.NonEnumerable));
+            globalProperties.Add(new PropertyNameAndValue("BigInt64Array", this.bigInt64ArrayConstructor, PropertyAttributes.NonEnumerable));
+            globalProperties.Add(new PropertyNameAndValue("BigUint64Array", this.bigUint64ArrayConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("parseFloat", numberConstructor["parseFloat"], PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("parseInt", numberConstructor["parseInt"], PropertyAttributes.NonEnumerable));
             this.globalObject.InitializeProperties(globalProperties);
@@ -609,6 +620,14 @@ namespace Jurassic
         }
 
         /// <summary>
+        /// Gets the built-in BigInt function.
+        /// </summary>
+        public BigIntConstructor BigInt
+        {
+            get { return this.bigIntConstructor; }
+        }
+
+        /// <summary>
         /// Gets the built-in Symbol object.
         /// </summary>
         public SymbolConstructor Symbol
@@ -774,6 +793,22 @@ namespace Jurassic
         public TypedArrayConstructor Float64Array
         {
             get { return this.float64ArrayConstructor; }
+        }
+
+        /// <summary>
+        /// Gets the built-in BigInt64Array object.
+        /// </summary>
+        public TypedArrayConstructor BigInt64Array
+        {
+            get { return this.bigInt64ArrayConstructor; }
+        }
+
+        /// <summary>
+        /// Gets the built-in BigUint64Array object.
+        /// </summary>
+        public TypedArrayConstructor BigUint64Array
+        {
+            get { return this.bigUint64ArrayConstructor; }
         }
 
 

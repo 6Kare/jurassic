@@ -99,6 +99,8 @@ namespace Jurassic.Library
                 if (((ObjectInstance)value).TryCallMemberFunction(out toJSONResult, "toJSON", propertyName) == true)
                     value = toJSONResult;
             }
+            else if (value is BigIntValue)
+                value = CallBigIntToJSON(value, propertyName);
 
             // Transform the value by calling the replacer function, if one was provided.
             if (this.ReplacerFunction != null)
@@ -126,6 +128,11 @@ namespace Jurassic.Library
                 if (((ObjectInstance)value).TryCallMemberFunction(out toJSONResult, "toJSON", propertyName) == true)
                     value = toJSONResult;
             }
+            else if (value is BigIntValue)
+            {
+                propertyName = arrayIndex.ToString();
+                value = CallBigIntToJSON(value, propertyName);
+            }
 
             // Transform the value by calling the replacer function, if one was provided.
             if (this.ReplacerFunction != null)
@@ -135,6 +142,19 @@ namespace Jurassic.Library
                 value = this.ReplacerFunction.CallFromNative("stringify", holder, propertyName, value);
             }
 
+            return value;
+        }
+
+        /// <summary>
+        /// Calls the toJSON method of a BigInt, if BigInt.prototype has one.
+        /// </summary>
+        /// <param name="value"> The BigInt value. </param>
+        /// <param name="propertyName"> The name of the property holding the value. </param>
+        /// <returns> The transformed value. </returns>
+        private object CallBigIntToJSON(object value, string propertyName)
+        {
+            if (this.engine.BigInt.InstancePrototype["toJSON"] is FunctionInstance toJSON)
+                return toJSON.CallFromNative("toJSON", value, propertyName);
             return value;
         }
 
@@ -154,6 +174,12 @@ namespace Jurassic.Library
                 value = ((StringInstance)value).Value;
             else if (value is BooleanInstance)
                 value = ((BooleanInstance)value).Value;
+            else if (value is BigIntInstance)
+                value = ((BigIntInstance)value).Value;
+
+            // A BigInt cannot be serialized.
+            if (value is BigIntValue)
+                throw new JavaScriptException(ErrorType.TypeError, "Do not know how to serialize a BigInt.");
 
             // Serialize a null value.
             if (value == Null.Value)

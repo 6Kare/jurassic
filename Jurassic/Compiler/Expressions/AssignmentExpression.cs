@@ -106,7 +106,8 @@ namespace Jurassic.Compiler
                     type == OperatorType.PostDecrement ||
                     type == OperatorType.PreIncrement ||
                     type == OperatorType.PreDecrement)
-                    return this.GetOperand(0).ResultType == PrimitiveType.Int32 ? PrimitiveType.Int32 : PrimitiveType.Number;
+                    return this.GetOperand(0).ResultType == PrimitiveType.Int32 ? PrimitiveType.Int32 :
+                        BinaryExpression.MayBeBigInt(this.GetOperand(0).ResultType) ? PrimitiveType.Any : PrimitiveType.Number;
                 if (type == OperatorType.Assignment)
                     return this.GetOperand(0) is PatternExpression ? PrimitiveType.Any : this.GetOperand(1).ResultType;
                 var compoundOperator = new BinaryExpression(GetCompoundBaseOperator(type), this.GetOperand(0), this.GetOperand(1));
@@ -294,6 +295,38 @@ namespace Jurassic.Compiler
 
             // Get the target value.
             target.GenerateGet(generator, optimizationInfo, true);
+
+            // A value that can be a BigInt (or an object that converts to one) needs a runtime
+            // check.
+            if (BinaryExpression.MayBeBigInt(target.Type))
+            {
+                EmitConversion.ToAny(generator, target.Type);
+                generator.Call(ReflectionHelpers.TypeConverter_ToNumeric);
+                ILLocalVariable oldValue = null;
+                if (optimizationInfo.IgnoreReturnValue != this && postfix == true)
+                {
+                    oldValue = generator.CreateTemporaryVariable(typeof(object));
+                    generator.Duplicate();
+                    generator.StoreVariable(oldValue);
+                }
+                generator.LoadBoolean(increment);
+                generator.Call(ReflectionHelpers.NumericOperators_Increment);
+                if (optimizationInfo.IgnoreReturnValue != this && postfix == false)
+                {
+                    oldValue = generator.CreateTemporaryVariable(typeof(object));
+                    generator.Duplicate();
+                    generator.StoreVariable(oldValue);
+                }
+                target.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                if (optimizationInfo.IgnoreReturnValue != this)
+                {
+                    generator.LoadVariable(oldValue);
+                    generator.ReleaseTemporaryVariable(oldValue);
+                }
+                else
+                    optimizationInfo.ReturnValueWasNotGenerated = true;
+                return;
+            }
 
             // Convert it to a number.
             if (target.Type != PrimitiveType.Int32)

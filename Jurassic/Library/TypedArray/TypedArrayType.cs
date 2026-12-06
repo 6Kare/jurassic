@@ -49,5 +49,15 @@
         /// An array of 64-bit floating point elements.
         /// </summary>
         Float64Array,
+
+        /// <summary>
+        /// An array of signed 64-bit integer elements, which are BigInts.
+        /// </summary>
+        BigInt64Array,
+
+        /// <summary>
+        /// An array of unsigned 64-bit integer elements, which are BigInts.
+        /// </summary>
+        BigUint64Array,
     }
 }

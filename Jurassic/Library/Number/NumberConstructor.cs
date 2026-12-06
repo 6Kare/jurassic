@@ -43,10 +43,22 @@ namespace Jurassic.Library
         /// Called when the Number object is invoked like a function, e.g. var x = Number("5").
         /// Converts the given argument into a number value (not a Number object).
         /// </summary>
-        [JSCallFunction]
         public double Call(double value)
         {
             return value;
+        }
+
+        /// <summary>
+        /// Called when the Number object is invoked like a function, e.g. var x = Number("5").
+        /// Converts the given argument into a number value (not a Number object); a BigInt is
+        /// converted to the nearest number.
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> The number value. </returns>
+        [JSCallFunction]
+        public double Call(object value)
+        {
+            return ToNumberValue(value);
         }
 
         /// <summary>
@@ -62,10 +74,35 @@ namespace Jurassic.Library
         /// Creates a new Number instance and initializes it to the given value.
         /// </summary>
         /// <param name="value"> The value to initialize to. </param>
-        [JSConstructorFunction]
         public NumberInstance Construct(double value)
         {
             return new NumberInstance(this.InstancePrototype, value);
+        }
+
+        /// <summary>
+        /// Creates a new Number instance and initializes it to the given value (converted to a
+        /// number; a BigInt is converted to the nearest number).
+        /// </summary>
+        /// <param name="value"> The value to initialize to. </param>
+        /// <returns> The new Number instance. </returns>
+        [JSConstructorFunction]
+        public NumberInstance Construct(object value)
+        {
+            return new NumberInstance(this.InstancePrototype, ToNumberValue(value));
+        }
+
+        /// <summary>
+        /// Converts a value to a number as the Number function does: ToNumeric, then a BigInt is
+        /// converted to the nearest number.
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> The number value. </returns>
+        private static double ToNumberValue(object value)
+        {
+            var numeric = TypeConverter.ToNumeric(value);
+            if (numeric is BigIntValue bigInt)
+                return (double)bigInt.Value;
+            return (double)numeric;
         }
 
 

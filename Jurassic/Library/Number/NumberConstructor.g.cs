@@ -41,7 +41,7 @@ namespace Jurassic.Library
 				case 0:
 					return ((NumberConstructor)thisObj).Call();
 				default:
-					return ((NumberConstructor)thisObj).Call(TypeConverter.ToNumber(args[0]));
+					return ((NumberConstructor)thisObj).Call(args[0]);
 			}
 		}
 
@@ -52,7 +52,7 @@ namespace Jurassic.Library
 				case 0:
 					return ((NumberConstructor)thisObj).Construct();
 				default:
-					return ((NumberConstructor)thisObj).Construct(TypeConverter.ToNumber(args[0]));
+					return ((NumberConstructor)thisObj).Construct(args[0]);
 			}
 		}
 

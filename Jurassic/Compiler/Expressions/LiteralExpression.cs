@@ -52,6 +52,10 @@ namespace Jurassic.Compiler
                 if (this.Value is RegularExpressionLiteral)
                     return PrimitiveType.Object;
 
+                // BigInt literal.
+                if (this.Value is BigIntValue)
+                    return PrimitiveType.Any;
+
                 // Everything else.
                 return PrimitiveTypeUtilities.ToPrimitiveType(this.Value.GetType());
             }
@@ -77,6 +81,11 @@ namespace Jurassic.Compiler
                 generator.LoadString((string)this.Value);
             else if (this.Value is bool)
                 generator.LoadBoolean((bool)this.Value);
+            else if (this.Value is BigIntValue)
+            {
+                generator.LoadString(this.Value.ToString());
+                generator.Call(ReflectionHelpers.ReflectionHelpers_CreateBigInt);
+            }
             else if (this.Value is RegularExpressionLiteral)
             {
                 // RegExp

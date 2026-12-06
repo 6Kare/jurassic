@@ -12,13 +12,15 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(20)
+			return new List<PropertyNameAndValue>(24)
 			{
 				new PropertyNameAndValue("buffer", new PropertyDescriptor(new ClrStubFunction(engine, "get buffer", 0, __GETTER__Buffer), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("byteOffset", new PropertyDescriptor(new ClrStubFunction(engine, "get byteOffset", 0, __GETTER__ByteOffset), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("byteLength", new PropertyDescriptor(new ClrStubFunction(engine, "get byteLength", 0, __GETTER__ByteLength), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("getFloat32", new ClrStubFunction(engine, "getFloat32", 2, __STUB__GetFloat32), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getFloat64", new ClrStubFunction(engine, "getFloat64", 2, __STUB__GetFloat64), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("getBigInt64", new ClrStubFunction(engine, "getBigInt64", 1, __STUB__GetBigInt64), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("getBigUint64", new ClrStubFunction(engine, "getBigUint64", 1, __STUB__GetBigUint64), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getInt16", new ClrStubFunction(engine, "getInt16", 2, __STUB__GetInt16), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getInt32", new ClrStubFunction(engine, "getInt32", 2, __STUB__GetInt32), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getInt8", new ClrStubFunction(engine, "getInt8", 1, __STUB__GetInt8), PropertyAttributes.NonEnumerable),
@@ -27,6 +29,8 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("getUint8", new ClrStubFunction(engine, "getUint8", 1, __STUB__GetUint8), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("setFloat32", new ClrStubFunction(engine, "setFloat32", 3, __STUB__SetFloat32), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("setFloat64", new ClrStubFunction(engine, "setFloat64", 3, __STUB__SetFloat64), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setBigInt64", new ClrStubFunction(engine, "setBigInt64", 2, __STUB__SetBigInt64), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setBigUint64", new ClrStubFunction(engine, "setBigUint64", 2, __STUB__SetBigUint64), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("setInt16", new ClrStubFunction(engine, "setInt16", 3, __STUB__SetInt16), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("setInt32", new ClrStubFunction(engine, "setInt32", 3, __STUB__SetInt32), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("setInt8", new ClrStubFunction(engine, "setInt8", 2, __STUB__SetInt8), PropertyAttributes.NonEnumerable),
@@ -89,6 +93,38 @@ namespace Jurassic.Library
 					return ((DataViewInstance)thisObj).GetFloat64(TypeConverter.ToInteger(args[0]), false);
 				default:
 					return ((DataViewInstance)thisObj).GetFloat64(TypeConverter.ToInteger(args[0]), TypeConverter.ToBoolean(args[1]));
+			}
+		}
+
+		private static object __STUB__GetBigInt64(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is DataViewInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'getBigInt64' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					throw new JavaScriptException(ErrorType.TypeError, "Required argument 'byteOffset' was not specified.");
+				case 1:
+					return ((DataViewInstance)thisObj).GetBigInt64(TypeConverter.ToInteger(args[0]), false);
+				default:
+					return ((DataViewInstance)thisObj).GetBigInt64(TypeConverter.ToInteger(args[0]), TypeConverter.ToBoolean(args[1]));
+			}
+		}
+
+		private static object __STUB__GetBigUint64(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is DataViewInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'getBigUint64' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					throw new JavaScriptException(ErrorType.TypeError, "Required argument 'byteOffset' was not specified.");
+				case 1:
+					return ((DataViewInstance)thisObj).GetBigUint64(TypeConverter.ToInteger(args[0]), false);
+				default:
+					return ((DataViewInstance)thisObj).GetBigUint64(TypeConverter.ToInteger(args[0]), TypeConverter.ToBoolean(args[1]));
 			}
 		}
 
@@ -217,6 +253,42 @@ namespace Jurassic.Library
 					((DataViewInstance)thisObj).SetFloat64(TypeConverter.ToInteger(args[0]), TypeConverter.ToNumber(args[1]), false); return Undefined.Value;
 				default:
 					((DataViewInstance)thisObj).SetFloat64(TypeConverter.ToInteger(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToBoolean(args[2])); return Undefined.Value;
+			}
+		}
+
+		private static object __STUB__SetBigInt64(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is DataViewInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'setBigInt64' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					throw new JavaScriptException(ErrorType.TypeError, "Required argument 'byteOffset' was not specified.");
+				case 1:
+					throw new JavaScriptException(ErrorType.TypeError, "Required argument 'value' was not specified.");
+				case 2:
+					((DataViewInstance)thisObj).SetBigInt64(TypeConverter.ToInteger(args[0]), args[1], false); return Undefined.Value;
+				default:
+					((DataViewInstance)thisObj).SetBigInt64(TypeConverter.ToInteger(args[0]), args[1], TypeConverter.ToBoolean(args[2])); return Undefined.Value;
+			}
+		}
+
+		private static object __STUB__SetBigUint64(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is DataViewInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'setBigUint64' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					throw new JavaScriptException(ErrorType.TypeError, "Required argument 'byteOffset' was not specified.");
+				case 1:
+					throw new JavaScriptException(ErrorType.TypeError, "Required argument 'value' was not specified.");
+				case 2:
+					((DataViewInstance)thisObj).SetBigUint64(TypeConverter.ToInteger(args[0]), args[1], false); return Undefined.Value;
+				default:
+					((DataViewInstance)thisObj).SetBigUint64(TypeConverter.ToInteger(args[0]), args[1], TypeConverter.ToBoolean(args[2])); return Undefined.Value;
 			}
 		}
 

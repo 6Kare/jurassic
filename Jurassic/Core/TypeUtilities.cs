@@ -32,6 +32,8 @@ namespace Jurassic
                 return "function";
             if (obj is Symbol)
                 return "symbol";
+            if (obj is BigIntValue)
+                return "bigint";
             if (obj is ObjectInstance)
                 return "object";
             throw new InvalidOperationException("Unsupported object type.");
@@ -159,7 +161,7 @@ namespace Jurassic
                 return new ConcatenatedString(TypeConverter.ToString(leftPrimitive), TypeConverter.ToString(rightPrimitive));
             }
 
-            return TypeConverter.ToNumber(leftPrimitive) + TypeConverter.ToNumber(rightPrimitive);
+            return NumericOperators.AddPrimitives(leftPrimitive, rightPrimitive);
         }
 
         /// <summary>
@@ -177,7 +179,7 @@ namespace Jurassic
                 type == typeof(int) || type == typeof(uint) || type == typeof(double) ||
                 type == typeof(string) || type == typeof(ConcatenatedString) ||
                 type == typeof(Null) || type == typeof(Undefined) ||
-                type == typeof(Symbol);
+                type == typeof(Symbol) || type == typeof(BigIntValue);
         }
 
         /// <summary>
@@ -196,6 +198,7 @@ namespace Jurassic
                 type == typeof(int) || type == typeof(uint) || type == typeof(double) ||
                 type == typeof(string) || type == typeof(ConcatenatedString) ||
                 type == typeof(Null) || type == typeof(Undefined) ||
+                type == typeof(BigIntValue) ||
                 typeof(ObjectInstance).IsAssignableFrom(type);
         }
 

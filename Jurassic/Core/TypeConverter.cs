@@ -90,6 +90,8 @@ namespace Jurassic
                 return ((ConcatenatedString)value).Length > 0;
             if (value is Symbol)
                 return true;
+            if (value is BigIntValue bigInt)
+                return !bigInt.Value.IsZero;
             if (value is ObjectInstance)
                 return true;
             throw new ArgumentException(string.Format("Cannot convert object of type '{0}' to a boolean.", value.GetType()), nameof(value));
@@ -120,6 +122,8 @@ namespace Jurassic
                 return NumberParser.CoerceToNumber(value.ToString());
             if (value is Symbol)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot convert a Symbol value to a number.");
+            if (value is BigIntValue)
+                throw new JavaScriptException(ErrorType.TypeError, "Cannot convert a BigInt value to a number.");
             if (value is ObjectInstance)
                 return ToNumber(ToPrimitive(value, PrimitiveTypeHint.Number));
             throw new ArgumentException(string.Format("Cannot convert object of type '{0}' to a number.", value.GetType()), nameof(value));
@@ -247,6 +251,8 @@ namespace Jurassic
                 result = engine.String.Construct(value.ToString());
             else if (value is Symbol symbolValue)
                 result = new SymbolInstance(engine.Symbol.InstancePrototype, symbolValue);
+            else if (value is BigIntValue bigIntValue)
+                result = new BigIntInstance(engine.BigInt.InstancePrototype, bigIntValue);
             else
                 throw new ArgumentException(string.Format("Cannot convert object of type '{0}' to an object.", value.GetType()), nameof(value));
 
@@ -299,6 +305,112 @@ namespace Jurassic
                     return value;
             }
             return ToString(value);
+        }
+
+        /// <summary>
+        /// Converts a value to a number or a BigInt (ToNumeric).
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> A double or a <see cref="BigIntValue"/>. </returns>
+        internal static object ToNumeric(object value)
+        {
+            if (value is double)
+                return value;
+            var primitive = ToPrimitive(value, PrimitiveTypeHint.Number);
+            if (primitive is BigIntValue)
+                return primitive;
+            return ToNumber(primitive);
+        }
+
+        /// <summary>
+        /// Converts a value to a BigInt (ToBigInt).
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> A BigInt value. </returns>
+        internal static BigIntValue ToBigInt(object value)
+        {
+            var primitive = ToPrimitive(value, PrimitiveTypeHint.Number);
+            if (primitive is BigIntValue bigInt)
+                return bigInt;
+            if (primitive is bool boolean)
+                return boolean ? BigIntValue.One : BigIntValue.Zero;
+            if (primitive is string || primitive is ConcatenatedString)
+            {
+                var result = StringToBigInt(primitive.ToString());
+                if (result == null)
+                    throw new JavaScriptException(ErrorType.SyntaxError, $"Cannot convert {primitive} to a BigInt.");
+                return result;
+            }
+            if (primitive == null || primitive == Undefined.Value || primitive == Null.Value)
+                throw new JavaScriptException(ErrorType.TypeError, $"Cannot convert {ToString(primitive)} to a BigInt.");
+            if (primitive is Symbol)
+                throw new JavaScriptException(ErrorType.TypeError, "Cannot convert a Symbol value to a BigInt.");
+            throw new JavaScriptException(ErrorType.TypeError, $"Cannot convert {ToString(primitive)} to a BigInt.");
+        }
+
+        /// <summary>
+        /// Converts a string to a BigInt (StringToBigInt), e.g. " -12 " or "0x1F".
+        /// </summary>
+        /// <param name="value"> The string to convert. </param>
+        /// <returns> The BigInt value, or <c>null</c> if the string is not a valid integer. </returns>
+        internal static BigIntValue StringToBigInt(string value)
+        {
+            int start = 0, end = value.Length;
+            while (start < end && NumberParser.IsWhiteSpaceOrLineTerminator(value[start]))
+                start++;
+            while (end > start && NumberParser.IsWhiteSpaceOrLineTerminator(value[end - 1]))
+                end--;
+            if (start == end)
+                return BigIntValue.Zero;
+
+            int radix = 10;
+            bool negative = false;
+            if (end - start > 2 && value[start] == '0' && "xXoObB".IndexOf(value[start + 1]) >= 0)
+            {
+                char prefix = char.ToLowerInvariant(value[start + 1]);
+                radix = prefix == 'x' ? 16 : prefix == 'o' ? 8 : 2;
+                start += 2;
+            }
+            else if (value[start] == '+' || value[start] == '-')
+            {
+                negative = value[start] == '-';
+                start++;
+                if (start == end)
+                    return null;
+            }
+
+            var result = System.Numerics.BigInteger.Zero;
+            for (int i = start; i < end; i++)
+            {
+                char c = value[i];
+                int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'z' ? c - 'a' + 10 : c >= 'A' && c <= 'Z' ? c - 'A' + 10 : 99;
+                if (digit >= radix)
+                    return null;
+                result = result * radix + digit;
+            }
+            return new BigIntValue(negative ? -result : result);
+        }
+
+        /// <summary>
+        /// Converts a value to a BigInt, then to a signed 64-bit integer, wrapping around if it
+        /// is out of range (ToBigInt64).
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> A signed 64-bit integer. </returns>
+        internal static long ToBigInt64(object value)
+        {
+            return unchecked((long)(ulong)(ToBigInt(value).Value & ulong.MaxValue));
+        }
+
+        /// <summary>
+        /// Converts a value to a BigInt, then to an unsigned 64-bit integer, wrapping around if
+        /// it is out of range (ToBigUint64).
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> An unsigned 64-bit integer. </returns>
+        internal static ulong ToBigUint64(object value)
+        {
+            return (ulong)(ToBigInt(value).Value & ulong.MaxValue);
         }
 
         /// <summary>

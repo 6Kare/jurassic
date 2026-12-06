@@ -148,6 +148,14 @@ namespace Jurassic.Compiler
         internal static MethodInfo ReflectionHelpers_CreateRestArray;
         internal static MethodInfo ReflectionHelpers_RequireObjectCoercible;
         internal static MethodInfo ReflectionHelpers_SetFunctionNameFromKey;
+        internal static MethodInfo ReflectionHelpers_CreateBigInt;
+        internal static MethodInfo NumericOperators_Binary;
+        internal static MethodInfo NumericOperators_Negate;
+        internal static MethodInfo NumericOperators_CompareObjectNumber;
+        internal static MethodInfo NumericOperators_CompareNumberObject;
+        internal static MethodInfo NumericOperators_BitwiseNot;
+        internal static MethodInfo NumericOperators_Increment;
+        internal static MethodInfo TypeConverter_ToNumeric;
         internal static MethodInfo ReflectionHelpers_GetPatternValue;
         internal static MethodInfo ReflectionHelpers_CopyRestProperties;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralGetter;
@@ -356,6 +364,14 @@ namespace Jurassic.Compiler
             // Destructuring
             ReflectionHelpers_RequireObjectCoercible = GetStaticMethod(typeof(ReflectionHelpers), nameof(RequireObjectCoercible), typeof(object));
             ReflectionHelpers_SetFunctionNameFromKey = GetStaticMethod(typeof(ReflectionHelpers), nameof(SetFunctionNameFromKey), typeof(object), typeof(object));
+            ReflectionHelpers_CreateBigInt = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateBigInt), typeof(string));
+            NumericOperators_Binary = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.Binary), typeof(object), typeof(object), typeof(int));
+            NumericOperators_CompareObjectNumber = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.Compare), typeof(object), typeof(double), typeof(int));
+            NumericOperators_CompareNumberObject = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.Compare), typeof(double), typeof(object), typeof(int));
+            NumericOperators_Negate = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.Negate), typeof(object));
+            NumericOperators_BitwiseNot = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.BitwiseNot), typeof(object));
+            NumericOperators_Increment = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.Increment), typeof(object), typeof(bool));
+            TypeConverter_ToNumeric = GetStaticMethod(typeof(TypeConverter), nameof(TypeConverter.ToNumeric), typeof(object));
             ReflectionHelpers_GetPatternValue = GetStaticMethod(typeof(ReflectionHelpers), nameof(GetPatternValue), typeof(ScriptEngine), typeof(object), typeof(object));
             ReflectionHelpers_CopyRestProperties = GetStaticMethod(typeof(ReflectionHelpers), nameof(CopyRestProperties), typeof(ScriptEngine), typeof(object), typeof(List<object>));
 
@@ -642,6 +658,16 @@ namespace Jurassic.Compiler
             var values = new object[arguments.Length - index];
             Array.Copy(arguments, index, values, 0, values.Length);
             return engine.Array.New(values);
+        }
+
+        /// <summary>
+        /// Creates the value of a BigInt literal.
+        /// </summary>
+        /// <param name="value"> The value, in decimal. </param>
+        /// <returns> The BigInt value. </returns>
+        public static BigIntValue CreateBigInt(string value)
+        {
+            return new BigIntValue(System.Numerics.BigInteger.Parse(value, System.Globalization.CultureInfo.InvariantCulture));
         }
 
         /// <summary>

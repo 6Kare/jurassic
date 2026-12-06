@@ -39,6 +39,23 @@ namespace Jurassic
             if ((x == Undefined.Value && y == Null.Value) || (x == Null.Value && y == Undefined.Value))
                 return true;
 
+            // 1n == 1, 1n == "1"
+            if (x is BigIntValue || y is BigIntValue)
+            {
+                if (x is BigIntValue && TypeUtilities.IsString(y))
+                    return object.Equals(x, TypeConverter.StringToBigInt(y.ToString()));
+                if (TypeUtilities.IsString(x) && y is BigIntValue)
+                    return object.Equals(TypeConverter.StringToBigInt(x.ToString()), y);
+                if (x is BigIntValue && y is double)
+                    return CompareBigIntToNumber(((BigIntValue)x).Value, (double)y) == 0;
+                if (x is double && y is BigIntValue)
+                    return CompareBigIntToNumber(((BigIntValue)y).Value, (double)x) == 0;
+                if (x is BigIntValue && y is ObjectInstance)
+                    return Equals(x, TypeConverter.ToPrimitive(y, PrimitiveTypeHint.None));
+                if (x is ObjectInstance && y is BigIntValue)
+                    return Equals(TypeConverter.ToPrimitive(x, PrimitiveTypeHint.None), y);
+            }
+
             // 5.5 == "5.5"
             if (TypeUtilities.IsNumeric(x) && TypeUtilities.IsString(y))
                 return TypeConverter.ToNumber(x) == TypeConverter.ToNumber(y);
@@ -121,6 +138,11 @@ namespace Jurassic
             {
                 return string.CompareOrdinal((string)x, (string)y) < 0;
             }
+            else if (x is BigIntValue || y is BigIntValue)
+            {
+                int? result = CompareWithBigInt(x, y);
+                return result.HasValue && result.Value < 0;
+            }
             else
             {
                 return TypeConverter.ToNumber(x) < TypeConverter.ToNumber(y);
@@ -147,6 +169,11 @@ namespace Jurassic
             if (x is string && y is string)
             {
                 return string.CompareOrdinal((string)x, (string)y) <= 0;
+            }
+            else if (x is BigIntValue || y is BigIntValue)
+            {
+                int? result = CompareWithBigInt(x, y);
+                return result.HasValue && result.Value <= 0;
             }
             else
             {
@@ -175,6 +202,11 @@ namespace Jurassic
             {
                 return string.CompareOrdinal((string)x, (string)y) > 0;
             }
+            else if (x is BigIntValue || y is BigIntValue)
+            {
+                int? result = CompareWithBigInt(x, y);
+                return result.HasValue && result.Value > 0;
+            }
             else
             {
                 return TypeConverter.ToNumber(x) > TypeConverter.ToNumber(y);
@@ -202,10 +234,72 @@ namespace Jurassic
             {
                 return string.CompareOrdinal((string)x, (string)y) >= 0;
             }
+            else if (x is BigIntValue || y is BigIntValue)
+            {
+                int? result = CompareWithBigInt(x, y);
+                return result.HasValue && result.Value >= 0;
+            }
             else
             {
                 return TypeConverter.ToNumber(x) >= TypeConverter.ToNumber(y);
             }
+        }
+
+        /// <summary>
+        /// Compares two primitives, at least one of which is a BigInt.
+        /// </summary>
+        /// <param name="x"> The first primitive. </param>
+        /// <param name="y"> The second primitive. </param>
+        /// <returns> A negative number, zero or a positive number, or <c>null</c> if the values
+        /// cannot be compared (one is NaN or a string that is not an integer). </returns>
+        private static int? CompareWithBigInt(object x, object y)
+        {
+            if (TypeUtilities.IsString(x))
+            {
+                var bigInt = TypeConverter.StringToBigInt(x.ToString());
+                if (bigInt == null)
+                    return null;
+                x = bigInt;
+            }
+            if (TypeUtilities.IsString(y))
+            {
+                var bigInt = TypeConverter.StringToBigInt(y.ToString());
+                if (bigInt == null)
+                    return null;
+                y = bigInt;
+            }
+            object xNumeric = x is BigIntValue ? x : TypeConverter.ToNumber(x);
+            object yNumeric = y is BigIntValue ? y : TypeConverter.ToNumber(y);
+            if (xNumeric is BigIntValue xBigInt)
+            {
+                if (yNumeric is BigIntValue yBigInt)
+                    return xBigInt.Value.CompareTo(yBigInt.Value);
+                return CompareBigIntToNumber(xBigInt.Value, (double)yNumeric);
+            }
+            var reversed = CompareBigIntToNumber(((BigIntValue)yNumeric).Value, (double)xNumeric);
+            return -reversed;
+        }
+
+        /// <summary>
+        /// Compares a BigInt with a number.
+        /// </summary>
+        /// <param name="x"> The BigInt. </param>
+        /// <param name="y"> The number. </param>
+        /// <returns> A negative number, zero or a positive number, or <c>null</c> if the number is
+        /// NaN. </returns>
+        internal static int? CompareBigIntToNumber(System.Numerics.BigInteger x, double y)
+        {
+            if (double.IsNaN(y))
+                return null;
+            if (double.IsPositiveInfinity(y))
+                return -1;
+            if (double.IsNegativeInfinity(y))
+                return 1;
+            double floor = System.Math.Floor(y);
+            int result = x.CompareTo(new System.Numerics.BigInteger(floor));
+            if (result != 0)
+                return result;
+            return floor < y ? -1 : 0;
         }
 
         /// <summary>

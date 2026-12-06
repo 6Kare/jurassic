@@ -102,6 +102,8 @@ namespace Jurassic.Library
                     case TypedArrayType.Float32Array:
                         return 4;
                     case TypedArrayType.Float64Array:
+                    case TypedArrayType.BigInt64Array:
+                    case TypedArrayType.BigUint64Array:
                         return 8;
                     default:
                         throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
@@ -195,6 +197,8 @@ namespace Jurassic.Library
             {
                 // new %TypedArray%(typedArray);
                 var typedArray = (TypedArrayInstance)arg;
+                if (TypedArrayInstance.IsBigIntType(typedArray.Type) != TypedArrayInstance.IsBigIntType(ElementType))
+                    throw new JavaScriptException(ErrorType.TypeError, "Cannot mix BigInt and other types, use explicit conversions.");
 
                 // Copy the items one by one.
                 var result = new TypedArrayInstance(this.InstancePrototype, ElementType,

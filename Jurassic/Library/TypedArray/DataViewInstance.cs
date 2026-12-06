@@ -123,6 +123,38 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Gets a signed 64-bit integer (a BigInt) at the specified byte offset from the start of
+        /// the DataView.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
+        /// read the data. </param>
+        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
+        /// big-endian format. If false or undefined, a big-endian value is read. </param>
+        /// <returns> The signed 64-bit integer at the specified byte offset from the start of the
+        /// DataView. </returns>
+        [JSInternalFunction(Name = "getBigInt64", Length = 1, RequiredArgumentCount = 1)]
+        public BigIntValue GetBigInt64(int byteOffset, bool littleEndian)
+        {
+            return new BigIntValue(GetInt64(byteOffset, littleEndian));
+        }
+
+        /// <summary>
+        /// Gets an unsigned 64-bit integer (a BigInt) at the specified byte offset from the start
+        /// of the DataView.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
+        /// read the data. </param>
+        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
+        /// big-endian format. If false or undefined, a big-endian value is read. </param>
+        /// <returns> The unsigned 64-bit integer at the specified byte offset from the start of
+        /// the DataView. </returns>
+        [JSInternalFunction(Name = "getBigUint64", Length = 1, RequiredArgumentCount = 1)]
+        public BigIntValue GetBigUint64(int byteOffset, bool littleEndian)
+        {
+            return new BigIntValue(new System.Numerics.BigInteger(unchecked((ulong)GetInt64(byteOffset, littleEndian))));
+        }
+
+        /// <summary>
         /// Gets a signed 16-bit integer at the specified byte offset from the start of the DataView.
         /// </summary>
         /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
@@ -300,6 +332,36 @@ namespace Jurassic.Library
         public void SetFloat64(int byteOffset, double value, bool littleEndian)
         {
             SetCore(byteOffset, BitConverter.GetBytes(value), littleEndian);
+        }
+
+        /// <summary>
+        /// Stores a signed 64-bit integer (a BigInt) at the specified byte offset from the start
+        /// of the DataView.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
+        /// store the data. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> Indicates whether the integer is stored in little- or
+        /// big-endian format. If false or undefined, a big-endian value is written. </param>
+        [JSInternalFunction(Name = "setBigInt64", Length = 2, RequiredArgumentCount = 2)]
+        public void SetBigInt64(int byteOffset, object value, bool littleEndian)
+        {
+            SetCore(byteOffset, BitConverter.GetBytes(TypeConverter.ToBigInt64(value)), littleEndian);
+        }
+
+        /// <summary>
+        /// Stores an unsigned 64-bit integer (a BigInt) at the specified byte offset from the
+        /// start of the DataView.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
+        /// store the data. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> Indicates whether the integer is stored in little- or
+        /// big-endian format. If false or undefined, a big-endian value is written. </param>
+        [JSInternalFunction(Name = "setBigUint64", Length = 2, RequiredArgumentCount = 2)]
+        public void SetBigUint64(int byteOffset, object value, bool littleEndian)
+        {
+            SetCore(byteOffset, BitConverter.GetBytes(TypeConverter.ToBigUint64(value)), littleEndian);
         }
 
         /// <summary>

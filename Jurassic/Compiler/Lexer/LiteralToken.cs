@@ -54,6 +54,8 @@ namespace Jurassic.Compiler
                     return (bool)this.Value ? "true" : "false";
                 if (this.Value is double)
                     return ((double)this.Value).ToString(CultureInfo.InvariantCulture);
+                if (this.Value is BigIntValue)
+                    return this.Value.ToString() + "n";
                 return this.Value.ToString();
             }
         }
@@ -66,6 +68,8 @@ namespace Jurassic.Compiler
         {
             if (this.Value is string)
                 return (string)this.Value;
+            if (this.Value is BigIntValue)
+                return this.Value.ToString();
             return Text;
         }
     }

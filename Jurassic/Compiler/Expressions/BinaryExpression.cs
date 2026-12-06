@@ -61,6 +61,10 @@ namespace Jurassic.Compiler
             if (right == null)
                 return null;
 
+            // BigInt operations are not folded.
+            if (left is BigIntValue || right is BigIntValue)
+                return null;
+
             // Apply the binary operator logic.
             switch (this.OperatorType)
             {
@@ -173,7 +177,7 @@ namespace Jurassic.Compiler
                     case OperatorType.Divide:
                     case OperatorType.Modulo:
                     case OperatorType.Exponentiation:
-                        return PrimitiveType.Number;
+                        return MayBeBigIntOperation ? PrimitiveType.Any : PrimitiveType.Number;
 
                     // Bitwise operations.
                     case OperatorType.BitwiseAnd:
@@ -181,9 +185,9 @@ namespace Jurassic.Compiler
                     case OperatorType.BitwiseXor:
                     case OperatorType.LeftShift:
                     case OperatorType.SignedRightShift:
-                        return PrimitiveType.Int32;
+                        return MayBeBigIntOperation ? PrimitiveType.Any : PrimitiveType.Int32;
                     case OperatorType.UnsignedRightShift:
-                        return PrimitiveType.Number;
+                        return MayBeBigIntOperation ? PrimitiveType.Any : PrimitiveType.Number;
 
                     // Relational operations.
                     case OperatorType.LessThan:
@@ -224,6 +228,78 @@ namespace Jurassic.Compiler
                 }
                 throw new NotImplementedException();
             }
+        }
+
+        /// <summary>
+        /// Indicates whether this is an arithmetic, bitwise or shift operation with an operand
+        /// that might be a BigInt (or an object that converts to one), so that the result might
+        /// be a BigInt.
+        /// </summary>
+        private bool MayBeBigIntOperation
+        {
+            get
+            {
+                switch (this.OperatorType)
+                {
+                    case OperatorType.Subtract:
+                    case OperatorType.Multiply:
+                    case OperatorType.Divide:
+                    case OperatorType.Modulo:
+                    case OperatorType.Exponentiation:
+                    case OperatorType.BitwiseAnd:
+                    case OperatorType.BitwiseOr:
+                    case OperatorType.BitwiseXor:
+                    case OperatorType.LeftShift:
+                    case OperatorType.SignedRightShift:
+                    case OperatorType.UnsignedRightShift:
+                        return MayBeBigInt(this.Left.ResultType) || MayBeBigInt(this.Right.ResultType);
+                    default:
+                        return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Determines whether a value of the given type might be a BigInt, or an object that
+        /// converts to one.
+        /// </summary>
+        /// <param name="type"> The type of the value. </param>
+        /// <returns> <c>true</c> if the value might be a BigInt. </returns>
+        internal static bool MayBeBigInt(PrimitiveType type)
+        {
+            return type == PrimitiveType.Any || type == PrimitiveType.Object;
+        }
+
+        /// <summary>
+        /// Generates CIL for an arithmetic, bitwise or shift operation whose operands can be
+        /// numbers or BigInts.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        private void GenerateNumericOperation(ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            NumericOperators.BinaryOperator op;
+            switch (this.OperatorType)
+            {
+                case OperatorType.Subtract: op = NumericOperators.BinaryOperator.Subtract; break;
+                case OperatorType.Multiply: op = NumericOperators.BinaryOperator.Multiply; break;
+                case OperatorType.Divide: op = NumericOperators.BinaryOperator.Divide; break;
+                case OperatorType.Modulo: op = NumericOperators.BinaryOperator.Modulo; break;
+                case OperatorType.Exponentiation: op = NumericOperators.BinaryOperator.Exponentiation; break;
+                case OperatorType.BitwiseAnd: op = NumericOperators.BinaryOperator.BitwiseAnd; break;
+                case OperatorType.BitwiseOr: op = NumericOperators.BinaryOperator.BitwiseOr; break;
+                case OperatorType.BitwiseXor: op = NumericOperators.BinaryOperator.BitwiseXor; break;
+                case OperatorType.LeftShift: op = NumericOperators.BinaryOperator.LeftShift; break;
+                case OperatorType.SignedRightShift: op = NumericOperators.BinaryOperator.SignedRightShift; break;
+                case OperatorType.UnsignedRightShift: op = NumericOperators.BinaryOperator.UnsignedRightShift; break;
+                default: throw new NotImplementedException(string.Format("Unsupported operator {0}", this.OperatorType));
+            }
+            this.Left.GenerateCode(generator, optimizationInfo);
+            EmitConversion.ToAny(generator, this.Left.ResultType);
+            this.Right.GenerateCode(generator, optimizationInfo);
+            EmitConversion.ToAny(generator, this.Right.ResultType);
+            generator.LoadInt32((int)op);
+            generator.Call(ReflectionHelpers.NumericOperators_Binary);
         }
 
         /// <summary>
@@ -281,6 +357,14 @@ namespace Jurassic.Compiler
             if (this.OperatorType == OperatorType.NullishCoalescing)
             {
                 GenerateNullishCoalescing(generator, optimizationInfo);
+                return;
+            }
+
+            // An operand that can be a BigInt (or an object that converts to one) needs a runtime
+            // check.
+            if (MayBeBigIntOperation)
+            {
+                GenerateNumericOperation(generator, optimizationInfo);
                 return;
             }
 
@@ -584,6 +668,25 @@ namespace Jurassic.Compiler
                         generator.CompareEqual();
                         break;
                 }
+            }
+            else if ((PrimitiveTypeUtilities.IsNumeric(leftType) || PrimitiveTypeUtilities.IsNumeric(rightType)) &&
+                (MayBeBigInt(leftType) || MayBeBigInt(rightType)))
+            {
+                // One operand is a number and the other might be a BigInt.
+                this.Left.GenerateCode(generator, optimizationInfo);
+                if (MayBeBigInt(leftType))
+                    EmitConversion.ToAny(generator, leftType);
+                else
+                    EmitConversion.ToNumber(generator, leftType);
+                this.Right.GenerateCode(generator, optimizationInfo);
+                if (MayBeBigInt(rightType))
+                    EmitConversion.ToAny(generator, rightType);
+                else
+                    EmitConversion.ToNumber(generator, rightType);
+                generator.LoadInt32(this.OperatorType == OperatorType.LessThan ? 0 :
+                    this.OperatorType == OperatorType.LessThanOrEqual ? 1 :
+                    this.OperatorType == OperatorType.GreaterThan ? 2 : 3);
+                generator.Call(MayBeBigInt(leftType) ? ReflectionHelpers.NumericOperators_CompareObjectNumber : ReflectionHelpers.NumericOperators_CompareNumberObject);
             }
             else if (PrimitiveTypeUtilities.IsNumeric(leftType) || PrimitiveTypeUtilities.IsNumeric(rightType))
             {
