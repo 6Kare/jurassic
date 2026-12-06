@@ -36,8 +36,8 @@ namespace UnitTests
         public void Call()
         {
             // RegExp
-            Assert.AreEqual("", Evaluate("RegExp().source"));
-            Assert.AreEqual("", Evaluate("RegExp(undefined).source"));
+            Assert.AreEqual("(?:)", Evaluate("RegExp().source"));
+            Assert.AreEqual("(?:)", Evaluate("RegExp(undefined).source"));
 
             // RegExp(pattern)
             Evaluate("var x = RegExp('abc')");
@@ -83,8 +83,8 @@ namespace UnitTests
         public void Construction()
         {
             // new RegExp()
-            Assert.AreEqual("", Evaluate("new RegExp().source"));
-            Assert.AreEqual("", Evaluate("new RegExp(undefined).source"));
+            Assert.AreEqual("(?:)", Evaluate("new RegExp().source"));
+            Assert.AreEqual("(?:)", Evaluate("new RegExp(undefined).source"));
 
             // new RegExp(pattern)
             Evaluate("var x = new RegExp('abc')");
@@ -457,6 +457,47 @@ namespace UnitTests
 
             // length
             Assert.AreEqual(0, Evaluate("RegExp.prototype.toString.length"));
+        }
+
+        [TestMethod]
+        public void Flags()
+        {
+            Assert.AreEqual("dgimsuy", Evaluate("new RegExp('a', 'yusmigd').flags"));
+            Assert.AreEqual(true, Evaluate("/a.c/s.test('a\\nc')"));
+            Assert.AreEqual(false, Evaluate("/a.c/.test('a\\nc')"));
+            Assert.AreEqual(true, Evaluate("/^.$/u.test('\\uD83D\\uDE00')"));
+            Assert.AreEqual(false, Evaluate("/^.$/.test('\\uD83D\\uDE00')"));
+            Assert.AreEqual("true,2,false", Evaluate("var r = /a/y; r.lastIndex = 1; [r.test('ba'), r.lastIndex, r.test('ba')].toString()"));
+            Assert.AreEqual(Undefined.Value, Evaluate("RegExp.prototype.global"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("Object.getOwnPropertyDescriptor(RegExp.prototype, 'global').get.call({})"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("new RegExp('a', 'gg')"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("new RegExp('a', 'x')"));
+        }
+
+        [TestMethod]
+        public void NamedGroups()
+        {
+            Assert.AreEqual("2024", Evaluate("/(?<y>\\d{4})-(?<m>\\d\\d)/.exec('on 2024-05').groups.y"));
+            Assert.AreEqual("05/2024", Evaluate("'2024-05'.replace(/(?<y>\\d+)-(?<m>\\d+)/, '$<m>/$<y>')"));
+            Assert.AreEqual("aa", Evaluate("/(?<c>a)\\k<c>/.exec('baa')[0]"));
+            Assert.AreEqual(Undefined.Value, Evaluate("/(a)/.exec('a').groups"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("new RegExp('(?<a>x)(?<a>y)')"));
+        }
+
+        [TestMethod]
+        public void HasIndices()
+        {
+            Assert.AreEqual("3,7,8,10", Evaluate("var m = /(?<y>\\d{4})-(?<m>\\d\\d)/d.exec('on 2024-05!'); m.indices[1].concat(m.indices.groups.m).toString()"));
+            Assert.AreEqual(Undefined.Value, Evaluate("/a/.exec('a').indices"));
+        }
+
+        [TestMethod]
+        public void EarlyErrors()
+        {
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("eval('/a{2,1}/')"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("eval('/(?<a>x)(?<a>y)/')"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("eval('/a**/')"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("eval('/\\\\u{110000}/u')"));
         }
     }
 }

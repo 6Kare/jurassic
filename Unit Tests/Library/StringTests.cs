@@ -769,7 +769,9 @@ namespace UnitTests
                     arr.push(RegExp.leftContext);
                     arr.push(RegExp.rightContext);
                 }); arr.toString()"));
-            Assert.AreEqual("fu,funny,fu,, runny,ru,runny,ru,funny ,", Evaluate(@"arr = []; 'funny runny'.replace(/(..)nny/g, function() {
+            // All the matches are found before the function is called, so the legacy RegExp
+            // properties reflect the last match.
+            Assert.AreEqual("ru,runny,ru,funny ,,ru,runny,ru,funny ,", Evaluate(@"arr = []; 'funny runny'.replace(/(..)nny/g, function() {
                     arr.push(RegExp.$1);
                     arr.push(RegExp.lastMatch);
                     arr.push(RegExp.lastParen);

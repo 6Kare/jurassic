@@ -1,0 +1,1565 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+
+namespace Jurassic.Library
+{
+    /// <summary>
+    /// The exception thrown for an invalid regular expression pattern or flags. It becomes a
+    /// SyntaxError: an early error for a regular expression literal, or a JavaScript exception
+    /// for the RegExp constructor.
+    /// </summary>
+    internal sealed class RegExpSyntaxException : Exception
+    {
+        public RegExpSyntaxException(string message)
+            : base(message)
+        {
+        }
+    }
+
+    /// <summary>
+    /// The flags of a regular expression.
+    /// </summary>
+    internal struct RegExpFlags
+    {
+        public bool HasIndices;     // d
+        public bool Global;         // g
+        public bool IgnoreCase;     // i
+        public bool Multiline;      // m
+        public bool DotAll;         // s
+        public bool Unicode;        // u
+        public bool UnicodeSets;    // v
+        public bool Sticky;         // y
+
+        /// <summary>
+        /// Parses a flags string. Throws a SyntaxError if a flag is unknown or repeated.
+        /// </summary>
+        /// <param name="flags"> The flags, e.g. "gi". </param>
+        /// <returns> The parsed flags. </returns>
+        public static RegExpFlags Parse(string flags)
+        {
+            var result = new RegExpFlags();
+            foreach (char c in flags)
+            {
+                ref bool flag = ref result.Global;
+                switch (c)
+                {
+                    case 'd': flag = ref result.HasIndices; break;
+                    case 'g': flag = ref result.Global; break;
+                    case 'i': flag = ref result.IgnoreCase; break;
+                    case 'm': flag = ref result.Multiline; break;
+                    case 's': flag = ref result.DotAll; break;
+                    case 'u': flag = ref result.Unicode; break;
+                    case 'v': flag = ref result.UnicodeSets; break;
+                    case 'y': flag = ref result.Sticky; break;
+                    default:
+                        throw new RegExpSyntaxException($"Invalid regular expression flags '{flags}'");
+                }
+                if (flag)
+                    throw new RegExpSyntaxException($"Invalid regular expression flags '{flags}'");
+                flag = true;
+            }
+            if (result.Unicode && result.UnicodeSets)
+                throw new RegExpSyntaxException($"Invalid regular expression flags '{flags}'");
+            if (result.UnicodeSets)
+                throw new RegExpSyntaxException("The regular expression flag 'v' is not supported");
+            return result;
+        }
+
+        /// <summary>
+        /// Returns the flags in the canonical order ("dgimsuvy").
+        /// </summary>
+        public override string ToString()
+        {
+            var result = new StringBuilder(8);
+            if (HasIndices) result.Append('d');
+            if (Global) result.Append('g');
+            if (IgnoreCase) result.Append('i');
+            if (Multiline) result.Append('m');
+            if (DotAll) result.Append('s');
+            if (Unicode) result.Append('u');
+            if (UnicodeSets) result.Append('v');
+            if (Sticky) result.Append('y');
+            return result.ToString();
+        }
+    }
+
+    /// <summary>
+    /// Parses a JavaScript regular expression pattern (the ECMAScript grammar, plus the Annex B
+    /// extensions when the u flag is not set), reports its early errors as SyntaxErrors, and
+    /// translates it to an equivalent .NET regular expression pattern.
+    /// </summary>
+    /// <remarks>
+    /// The translated pattern does not depend on <c>RegexOptions.ECMAScript</c>: character class
+    /// escapes, anchors and word boundaries are spelled out with explicit character classes, the
+    /// m and s flags (and modifiers) are applied by translating <c>^</c>, <c>$</c> and <c>.</c>,
+    /// named groups become numbered groups (so that the group numbers are the JavaScript ones), a
+    /// backreference to a group that did not participate matches the empty string, and in Unicode
+    /// mode, surrogate pairs are matched as one character. Known differences: a quantified group
+    /// keeps its capture from an earlier iteration (JavaScript resets it), case-insensitive
+    /// matching follows .NET's case table, and only general categories and a few binary
+    /// properties are supported as Unicode property escapes.
+    /// </remarks>
+    internal sealed class RegExpTranslator
+    {
+        /// <summary>
+        /// The result of a translation.
+        /// </summary>
+        internal sealed class Result
+        {
+            /// <summary> The .NET pattern. </summary>
+            public string Pattern;
+
+            /// <summary> The number of capturing groups (not including the whole match). </summary>
+            public int GroupCount;
+
+            /// <summary> The name of each group (index 0 is the whole match), or <c>null</c> if
+            /// the pattern has no named groups. </summary>
+            public string[] GroupNames;
+        }
+
+        private const int MaxCodePoint = 0x10FFFF;
+        private const string LineTerminators = @"\n\r\u2028\u2029";
+
+        private readonly string pattern;
+        private readonly bool unicode;
+        private readonly StringBuilder output = new StringBuilder();
+        private int pos;
+
+        // The modifiers that apply at the current position.
+        private bool ignoreCase, multiline, dotAll;
+
+        // Group information from the pre-scan.
+        private int totalGroupCount;
+        private List<string> groupNames;                    // index = group number - 1
+        private Dictionary<string, List<int>> groupNumbers; // name -> group numbers
+        private int groupCount;                             // groups opened so far
+
+        // The names of the groups in the current alternative of each enclosing disjunction.
+        private readonly List<HashSet<string>> namesInAlternative = new List<HashSet<string>>();
+
+        private RegExpTranslator(string pattern, RegExpFlags flags)
+        {
+            this.pattern = pattern;
+            this.unicode = flags.Unicode;
+            this.ignoreCase = flags.IgnoreCase;
+            this.multiline = flags.Multiline;
+            this.dotAll = flags.DotAll;
+        }
+
+        /// <summary>
+        /// Translates a JavaScript regular expression pattern to a .NET pattern. Throws a
+        /// SyntaxError if the pattern is invalid.
+        /// </summary>
+        /// <param name="pattern"> The JavaScript pattern. </param>
+        /// <param name="flags"> The flags. </param>
+        /// <returns> The translation. </returns>
+        public static Result Translate(string pattern, RegExpFlags flags)
+        {
+            var translator = new RegExpTranslator(pattern, flags);
+            translator.PreScan();
+            if (flags.Sticky)
+                translator.output.Append(@"\G(?:");
+
+            // In Unicode mode, a match does not start between the two halves of a surrogate pair.
+            if (flags.Unicode)
+                translator.output.Append(@"(?<![\uD800-\uDBFF](?=[\uDC00-\uDFFF]))");
+            translator.namesInAlternative.Add(new HashSet<string>());
+            translator.ParseDisjunction();
+            if (translator.pos < pattern.Length)
+                throw translator.Error(pattern[translator.pos] == ')' ? "Unmatched ')'" : "Unexpected character");
+            if (flags.Sticky)
+                translator.output.Append(')');
+
+            string[] names = null;
+            if (translator.groupNumbers != null)
+            {
+                names = new string[translator.totalGroupCount + 1];
+                for (int i = 0; i < translator.groupNames.Count; i++)
+                    names[i + 1] = translator.groupNames[i];
+            }
+            return new Result { Pattern = translator.output.ToString(), GroupCount = translator.totalGroupCount, GroupNames = names };
+        }
+
+        /// <summary>
+        /// Creates a SyntaxError for this pattern.
+        /// </summary>
+        private RegExpSyntaxException Error(string message)
+        {
+            return new RegExpSyntaxException($"Invalid regular expression: /{pattern}/: {message}");
+        }
+
+
+
+        //     PRE-SCAN
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Counts the capturing groups and collects the group names, which a backreference can
+        /// refer to before the group.
+        /// </summary>
+        private void PreScan()
+        {
+            groupNames = new List<string>();
+            bool inClass = false;
+            for (int i = 0; i < pattern.Length; i++)
+            {
+                char c = pattern[i];
+                if (c == '\\')
+                    i++;
+                else if (inClass)
+                {
+                    if (c == ']')
+                        inClass = false;
+                }
+                else if (c == '[')
+                    inClass = true;
+                else if (c == '(')
+                {
+                    if (i + 1 < pattern.Length && pattern[i + 1] == '?')
+                    {
+                        if (i + 2 < pattern.Length && pattern[i + 2] == '<' && i + 3 < pattern.Length && pattern[i + 3] != '=' && pattern[i + 3] != '!')
+                        {
+                            int end = i + 3;
+                            string name = ScanGroupName(ref end);
+                            groupNames.Add(name);
+                            if (name != null)
+                            {
+                                if (groupNumbers == null)
+                                    groupNumbers = new Dictionary<string, List<int>>();
+                                if (!groupNumbers.TryGetValue(name, out var numbers))
+                                    groupNumbers[name] = numbers = new List<int>();
+                                numbers.Add(groupNames.Count);
+                            }
+                        }
+                    }
+                    else
+                        groupNames.Add(null);
+                }
+            }
+            totalGroupCount = groupNames.Count;
+        }
+
+        /// <summary>
+        /// Reads a group name followed by '&gt;' without reporting errors (for the pre-scan).
+        /// </summary>
+        private string ScanGroupName(ref int index)
+        {
+            int saved = pos;
+            try
+            {
+                pos = index;
+                var name = ParseGroupName();
+                index = pos;
+                return name;
+            }
+            catch (RegExpSyntaxException)
+            {
+                return null;
+            }
+            finally
+            {
+                pos = saved;
+            }
+        }
+
+
+
+        //     PATTERN
+        //_________________________________________________________________________________________
+
+        private bool AtEnd => pos >= pattern.Length;
+
+        private char Peek(int offset = 0) => pos + offset < pattern.Length ? pattern[pos + offset] : '\0';
+
+        /// <summary>
+        /// Disjunction :: Alternative ('|' Alternative)*
+        /// </summary>
+        private void ParseDisjunction()
+        {
+            while (true)
+            {
+                ParseAlternative();
+                if (AtEnd || Peek() != '|')
+                    return;
+                pos++;
+                output.Append('|');
+                namesInAlternative[namesInAlternative.Count - 1] = new HashSet<string>();
+            }
+        }
+
+        /// <summary>
+        /// Alternative :: Term*
+        /// </summary>
+        private void ParseAlternative()
+        {
+            while (!AtEnd && Peek() != '|' && Peek() != ')')
+                ParseTerm();
+        }
+
+        /// <summary>
+        /// Term :: Assertion | Atom Quantifier?
+        /// </summary>
+        private void ParseTerm()
+        {
+            int start = output.Length;
+            char c = Peek();
+            switch (c)
+            {
+                case '^':
+                    pos++;
+                    output.Append(multiline ? $"(?<![^{LineTerminators}])" : @"(?<![\s\S])");
+                    return;
+                case '$':
+                    pos++;
+                    output.Append(multiline ? $"(?![^{LineTerminators}])" : @"(?![\s\S])");
+                    return;
+                case '\\':
+                    if (Peek(1) == 'b' || Peek(1) == 'B')
+                    {
+                        string w = WordCharacterClass();
+                        output.Append(Peek(1) == 'b'
+                            ? $"(?:(?<={w})(?!{w})|(?<!{w})(?={w}))"
+                            : $"(?:(?<={w})(?={w})|(?<!{w})(?!{w}))");
+                        pos += 2;
+                        return;
+                    }
+                    break;
+                case '(':
+                    if (Peek(1) == '?' && (Peek(2) == '=' || Peek(2) == '!' || (Peek(2) == '<' && (Peek(3) == '=' || Peek(3) == '!'))))
+                    {
+                        bool lookbehind = Peek(2) == '<';
+                        int length = lookbehind ? 4 : 3;
+                        output.Append(pattern, pos, length);
+                        pos += length;
+                        ParseGroupBody();
+                        output.Append(')');
+
+                        // Annex B: a lookahead can be quantified if the u flag is not set.
+                        if (!lookbehind && !unicode)
+                            ParseQuantifier(start);
+                        return;
+                    }
+                    break;
+            }
+            ParseAtom();
+            ParseQuantifier(start);
+        }
+
+        /// <summary>
+        /// Parses a disjunction followed by ')', for a group.
+        /// </summary>
+        private void ParseGroupBody()
+        {
+            namesInAlternative.Add(new HashSet<string>());
+            ParseDisjunction();
+            if (Peek() != ')' || AtEnd)
+                throw Error("Unterminated group");
+            pos++;
+
+            // The names of the group are in the current alternative of the parent disjunction.
+            var inner = namesInAlternative[namesInAlternative.Count - 1];
+            namesInAlternative.RemoveAt(namesInAlternative.Count - 1);
+            namesInAlternative[namesInAlternative.Count - 1].UnionWith(inner);
+        }
+
+        /// <summary>
+        /// Parses an optional quantifier after the atom that was output from the given position.
+        /// </summary>
+        private void ParseQuantifier(int atomStart)
+        {
+            if (AtEnd)
+                return;
+            string quantifier;
+            char c = Peek();
+            if (c == '*' || c == '+' || c == '?')
+            {
+                pos++;
+                quantifier = c.ToString();
+            }
+            else if (c == '{')
+            {
+                int saved = pos;
+                if (!TryParseBracedQuantifier(out double min, out double max))
+                {
+                    if (unicode)
+                        throw Error("Incomplete quantifier");
+                    pos = saved;
+                    return;
+                }
+                if (min > max)
+                    throw Error("numbers out of order in {} quantifier");
+                string minText = Math.Min(min, int.MaxValue).ToString(CultureInfo.InvariantCulture);
+                if (max == min)
+                    quantifier = "{" + minText + "}";
+                else if (double.IsPositiveInfinity(max))
+                    quantifier = "{" + minText + ",}";
+                else
+                    quantifier = "{" + minText + "," + Math.Min(max, int.MaxValue).ToString(CultureInfo.InvariantCulture) + "}";
+            }
+            else
+                return;
+            if (Peek() == '?' && !AtEnd)
+            {
+                pos++;
+                quantifier += "?";
+            }
+            output.Insert(atomStart, "(?:");
+            output.Append(')');
+            output.Append(quantifier);
+        }
+
+        /// <summary>
+        /// Parses {n}, {n,} or {n,m}. Returns <c>false</c> (with the position unspecified) if
+        /// the text is not a braced quantifier.
+        /// </summary>
+        private bool TryParseBracedQuantifier(out double min, out double max)
+        {
+            min = max = 0;
+            if (Peek() != '{')
+                return false;
+            pos++;
+            if (!TryParseDecimal(out min))
+                return false;
+            max = min;
+            if (Peek() == ',' && !AtEnd)
+            {
+                pos++;
+                if (!TryParseDecimal(out max))
+                    max = double.PositiveInfinity;
+            }
+            if (Peek() != '}' || AtEnd)
+                return false;
+            pos++;
+            return true;
+        }
+
+        /// <summary>
+        /// Parses a sequence of decimal digits.
+        /// </summary>
+        private bool TryParseDecimal(out double value)
+        {
+            value = 0;
+            int start = pos;
+            while (!AtEnd && Peek() >= '0' && Peek() <= '9')
+            {
+                value = value * 10 + (Peek() - '0');
+                pos++;
+            }
+            return pos > start;
+        }
+
+        /// <summary>
+        /// Atom :: PatternCharacter | '.' | '\' AtomEscape | CharacterClass | Group
+        /// </summary>
+        private void ParseAtom()
+        {
+            char c = Peek();
+            switch (c)
+            {
+                case '.':
+                    pos++;
+                    if (unicode)
+                        output.Append(dotAll ? @"(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])" : $"(?:[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^{LineTerminators}])");
+                    else
+                        output.Append(dotAll ? @"[\s\S]" : $"[^{LineTerminators}]");
+                    return;
+                case '(':
+                    ParseGroup();
+                    return;
+                case '[':
+                    ParseCharacterClass();
+                    return;
+                case '\\':
+                    ParseAtomEscape();
+                    return;
+                case '*':
+                case '+':
+                case '?':
+                    throw Error("Nothing to repeat");
+                case ')':
+                    throw Error("Unmatched ')'");
+                case '{':
+                    if (unicode)
+                        throw Error("Lone quantifier brackets");
+                    int saved = pos;
+                    if (TryParseBracedQuantifier(out _, out _))
+                        throw Error("Nothing to repeat");
+                    pos = saved + 1;
+                    AppendLiteral('{');
+                    return;
+                case '}':
+                case ']':
+                    if (unicode)
+                        throw Error("Lone quantifier brackets");
+                    pos++;
+                    AppendLiteral(c);
+                    return;
+            }
+            AppendLiteral(ReadPatternCodePoint());
+        }
+
+        /// <summary>
+        /// Reads a character of the pattern (in Unicode mode, a surrogate pair is one code point).
+        /// </summary>
+        private int ReadPatternCodePoint()
+        {
+            char c = pattern[pos++];
+            if (unicode && char.IsHighSurrogate(c) && !AtEnd && char.IsLowSurrogate(Peek()))
+                return char.ConvertToUtf32(c, pattern[pos++]);
+            return c;
+        }
+
+        /// <summary>
+        /// Group :: '(' GroupSpecifier? Disjunction ')' | '(?:' Disjunction ')' | modifiers.
+        /// </summary>
+        private void ParseGroup()
+        {
+            pos++;
+            if (Peek() != '?' || AtEnd)
+            {
+                // Capturing group.
+                groupCount++;
+                output.Append('(');
+                ParseGroupBody();
+                output.Append(')');
+                return;
+            }
+            pos++;
+            if (Peek() == ':' && !AtEnd)
+            {
+                pos++;
+                output.Append("(?:");
+                ParseGroupBody();
+                output.Append(')');
+                return;
+            }
+            if (Peek() == '<' && !AtEnd)
+            {
+                // Named capturing group.
+                pos++;
+                string name = ParseGroupName();
+                foreach (var names in namesInAlternative)
+                {
+                    if (names.Contains(name))
+                        throw Error("Duplicate capture group name");
+                }
+                namesInAlternative[namesInAlternative.Count - 1].Add(name);
+                groupCount++;
+                output.Append('(');
+                ParseGroupBody();
+                output.Append(')');
+                return;
+            }
+
+            // Modifiers: (?ims-ims:...)
+            bool savedIgnoreCase = ignoreCase, savedMultiline = multiline, savedDotAll = dotAll;
+            var seen = new HashSet<char>();
+            bool removing = false, any = false;
+            while (true)
+            {
+                char c = Peek();
+                if (AtEnd)
+                    throw Error("Invalid group");
+                if (c == ':')
+                    break;
+                if (c == '-' && !removing)
+                {
+                    removing = true;
+                    pos++;
+                    continue;
+                }
+                if ((c != 'i' && c != 'm' && c != 's') || !seen.Add(c))
+                    throw Error("Invalid group");
+                if (c == 'i') ignoreCase = !removing;
+                else if (c == 'm') multiline = !removing;
+                else dotAll = !removing;
+                any = true;
+                pos++;
+            }
+            if (!any)
+                throw Error("Invalid group");
+            pos++;
+            output.Append(ignoreCase == savedIgnoreCase ? "(?:" : (ignoreCase ? "(?i:" : "(?-i:"));
+            ParseGroupBody();
+            output.Append(')');
+            ignoreCase = savedIgnoreCase;
+            multiline = savedMultiline;
+            dotAll = savedDotAll;
+        }
+
+        /// <summary>
+        /// Parses a group name and the '&gt;' that follows it.
+        /// </summary>
+        private string ParseGroupName()
+        {
+            var name = new StringBuilder();
+            bool first = true;
+            while (true)
+            {
+                if (AtEnd)
+                    throw Error("Invalid capture group name");
+                if (Peek() == '>')
+                {
+                    pos++;
+                    break;
+                }
+                int cp;
+                if (Peek() == '\\')
+                {
+                    pos++;
+                    if (Peek() != 'u' || AtEnd)
+                        throw Error("Invalid capture group name");
+                    pos++;
+                    cp = ParseUnicodeEscapeBody(allowBraces: true, combineSurrogates: true);
+                    if (cp < 0)
+                        throw Error("Invalid Unicode escape");
+                }
+                else
+                {
+                    char c = pattern[pos++];
+                    cp = c;
+                    if (char.IsHighSurrogate(c) && !AtEnd && char.IsLowSurrogate(Peek()))
+                        cp = char.ConvertToUtf32(c, pattern[pos++]);
+                }
+                if (first ? !IsIdentifierStart(cp) : !IsIdentifierPart(cp))
+                    throw Error("Invalid capture group name");
+                name.Append(char.ConvertFromUtf32(cp));
+                first = false;
+            }
+            if (first)
+                throw Error("Invalid capture group name");
+            return name.ToString();
+        }
+
+        private static bool IsIdentifierStart(int cp)
+        {
+            if (cp == '$' || cp == '_')
+                return true;
+            if (cp >= 0xD800 && cp <= 0xDFFF)
+                return false;
+            switch (CharUnicodeInfo.GetUnicodeCategory(cp))
+            {
+                case UnicodeCategory.UppercaseLetter:
+                case UnicodeCategory.LowercaseLetter:
+                case UnicodeCategory.TitlecaseLetter:
+                case UnicodeCategory.ModifierLetter:
+                case UnicodeCategory.OtherLetter:
+                case UnicodeCategory.LetterNumber:
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsIdentifierPart(int cp)
+        {
+            if (IsIdentifierStart(cp) || cp == 0x200C || cp == 0x200D)
+                return true;
+            if (cp >= 0xD800 && cp <= 0xDFFF)
+                return false;
+            switch (CharUnicodeInfo.GetUnicodeCategory(cp))
+            {
+                case UnicodeCategory.NonSpacingMark:
+                case UnicodeCategory.SpacingCombiningMark:
+                case UnicodeCategory.DecimalDigitNumber:
+                case UnicodeCategory.ConnectorPunctuation:
+                    return true;
+            }
+            return false;
+        }
+
+
+
+        //     ESCAPES
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Parses '\' AtomEscape outside a character class.
+        /// </summary>
+        private void ParseAtomEscape()
+        {
+            pos++;
+            if (AtEnd)
+                throw Error("\\ at end of pattern");
+            char c = Peek();
+
+            // Backreferences.
+            if (c >= '1' && c <= '9')
+            {
+                int start = pos;
+                TryParseDecimal(out double number);
+                if (number <= totalGroupCount)
+                {
+                    AppendBackreference(new[] { (int)number });
+                    return;
+                }
+                if (unicode)
+                    throw Error("Invalid escape");
+                pos = start;
+                AppendLiteral(ParseLegacyOctalOrIdentity());
+                return;
+            }
+
+            if (c == 'k')
+            {
+                if (unicode || groupNumbers != null)
+                {
+                    pos++;
+                    if (Peek() != '<' || AtEnd)
+                        throw Error("Invalid named reference");
+                    pos++;
+                    string name = ParseGroupName();
+                    if (groupNumbers == null || !groupNumbers.TryGetValue(name, out var numbers))
+                        throw Error("Invalid named capture referenced");
+                    AppendBackreference(numbers);
+                    return;
+                }
+                pos++;
+                AppendLiteral('k');
+                return;
+            }
+
+            // Character class escapes.
+            var set = TryParseCharacterClassEscape(out bool negated);
+            if (set != null)
+            {
+                AppendSet(set, negated);
+                return;
+            }
+
+            // Annex B: '\c' that is not followed by a letter is a backslash.
+            if (c == 'c' && !unicode && !IsAsciiLetter(Peek(1)))
+            {
+                AppendLiteral('\\');
+                return;
+            }
+
+            AppendLiteral(ParseCharacterEscape(inClass: false));
+        }
+
+        /// <summary>
+        /// Outputs a backreference to the given groups (more than one for a duplicate name). A
+        /// backreference to a group that did not participate matches the empty string.
+        /// </summary>
+        private void AppendBackreference(IList<int> numbers)
+        {
+            output.Append("(?:");
+            for (int i = 0; i < numbers.Count; i++)
+            {
+                if (i > 0)
+                    output.Append('|');
+                output.Append("(?(").Append(numbers[i]).Append(")\\").Append(numbers[i]);
+            }
+            for (int i = 0; i < numbers.Count; i++)
+                output.Append(')');
+            output.Append(')');
+        }
+
+        /// <summary>
+        /// Parses \d, \D, \s, \S, \w, \W, \p{...} and \P{...} (the backslash has been read).
+        /// Returns <c>null</c> (without moving) if the escape is not one of them.
+        /// </summary>
+        private CodePointSet TryParseCharacterClassEscape(out bool negated)
+        {
+            negated = false;
+            char c = Peek();
+            CodePointSet result;
+            switch (c)
+            {
+                case 'd': case 'D': result = CodePointSet.Digits; break;
+                case 's': case 'S': result = CodePointSet.WhiteSpace; break;
+                case 'w': case 'W': result = WordCharacters(); break;
+                case 'p':
+                case 'P':
+                    if (!unicode)
+                        return null;
+                    pos++;
+                    negated = c == 'P';
+                    return ParseUnicodeProperty();
+                default:
+                    return null;
+            }
+            negated = char.IsUpper(c);
+            pos++;
+            return result;
+        }
+
+        /// <summary>
+        /// The characters matched by \w (with the u and i flags, it also matches U+017F and
+        /// U+212A, which are case variants of 's' and 'k').
+        /// </summary>
+        private CodePointSet WordCharacters()
+        {
+            if (unicode && ignoreCase)
+                return CodePointSet.WordCharactersUnicodeIgnoreCase;
+            return CodePointSet.WordCharacters;
+        }
+
+        /// <summary>
+        /// A .NET character class for the word characters, for \b and \B.
+        /// </summary>
+        private string WordCharacterClass()
+        {
+            return unicode && ignoreCase ? @"[a-zA-Z0-9_\u017F\u212A]" : "[a-zA-Z0-9_]";
+        }
+
+        /// <summary>
+        /// Parses a CharacterEscape (the backslash has been read) and returns the code point.
+        /// </summary>
+        private int ParseCharacterEscape(bool inClass)
+        {
+            char c = pattern[pos++];
+            switch (c)
+            {
+                case 'f': return '\f';
+                case 'n': return '\n';
+                case 'r': return '\r';
+                case 't': return '\t';
+                case 'v': return '\v';
+                case 'c':
+                    if (IsAsciiLetter(Peek()) && !AtEnd)
+                        return pattern[pos++] % 32;
+                    if (!unicode && inClass && (char.IsDigit(Peek()) || Peek() == '_') && !AtEnd)
+                        return pattern[pos++] % 32;
+                    if (!unicode && inClass)
+                    {
+                        // Annex B: the backslash is a character, then 'c' is read again.
+                        pos--;
+                        return '\\';
+                    }
+                    throw Error("Invalid unicode escape");
+                case '0':
+                    if (!(Peek() >= '0' && Peek() <= '9') || AtEnd)
+                        return 0;
+                    if (unicode)
+                        throw Error("Invalid decimal escape");
+                    pos--;
+                    return ParseLegacyOctalOrIdentity();
+                case 'x':
+                {
+                    int value = ParseHexDigits(2);
+                    if (value >= 0)
+                        return value;
+                    if (unicode)
+                        throw Error("Invalid escape");
+                    return 'x';
+                }
+                case 'u':
+                {
+                    int value = ParseUnicodeEscapeBody(allowBraces: unicode, combineSurrogates: unicode);
+                    if (value >= 0)
+                        return value;
+                    if (unicode)
+                        throw Error("Invalid Unicode escape");
+                    return 'u';
+                }
+                case '-':
+                    if (unicode && !inClass)
+                        throw Error("Invalid escape");
+                    return '-';
+            }
+            if (c >= '1' && c <= '9')
+            {
+                // Only reachable in a character class.
+                if (unicode)
+                    throw Error("Invalid class escape");
+                pos--;
+                return ParseLegacyOctalOrIdentity();
+            }
+            if (unicode)
+            {
+                if ("^$\\.*+?()[]{}|/".IndexOf(c) >= 0)
+                    return c;
+                throw Error("Invalid escape");
+            }
+            return c;
+        }
+
+        /// <summary>
+        /// Annex B: parses a legacy octal escape (\0 to \377), or returns the digit 8 or 9.
+        /// </summary>
+        private int ParseLegacyOctalOrIdentity()
+        {
+            char c = pattern[pos];
+            if (c == '8' || c == '9')
+            {
+                pos++;
+                return c;
+            }
+            int value = c - '0';
+            pos++;
+            int maxDigits = value <= 3 ? 3 : 2;
+            for (int i = 1; i < maxDigits && !AtEnd && Peek() >= '0' && Peek() <= '7'; i++)
+                value = value * 8 + (pattern[pos++] - '0');
+            return value;
+        }
+
+        /// <summary>
+        /// Parses the given number of hex digits. Returns -1 (without moving) if they are missing.
+        /// </summary>
+        private int ParseHexDigits(int count)
+        {
+            if (pos + count > pattern.Length)
+                return -1;
+            int value = 0;
+            for (int i = 0; i < count; i++)
+            {
+                int digit = HexValue(pattern[pos + i]);
+                if (digit < 0)
+                    return -1;
+                value = value * 16 + digit;
+            }
+            pos += count;
+            return value;
+        }
+
+        private static int HexValue(char c)
+        {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        }
+
+        /// <summary>
+        /// Parses the part of a \u escape after the 'u'. Returns -1 (without moving) if it is
+        /// invalid.
+        /// </summary>
+        private int ParseUnicodeEscapeBody(bool allowBraces, bool combineSurrogates)
+        {
+            int start = pos;
+            if (allowBraces && Peek() == '{' && !AtEnd)
+            {
+                pos++;
+                int value = 0, digits = 0;
+                while (!AtEnd && HexValue(Peek()) >= 0)
+                {
+                    value = value * 16 + HexValue(pattern[pos++]);
+                    digits++;
+                    if (value > MaxCodePoint)
+                    {
+                        pos = start;
+                        return -1;
+                    }
+                }
+                if (digits == 0 || Peek() != '}' || AtEnd)
+                {
+                    pos = start;
+                    return -1;
+                }
+                pos++;
+                return value;
+            }
+            int unit = ParseHexDigits(4);
+            if (unit < 0)
+                return -1;
+            if (combineSurrogates && char.IsHighSurrogate((char)unit) && Peek() == '\\' && Peek(1) == 'u')
+            {
+                int saved = pos;
+                pos += 2;
+                int low = ParseHexDigits(4);
+                if (low >= 0 && char.IsLowSurrogate((char)low))
+                    return char.ConvertToUtf32((char)unit, (char)low);
+                pos = saved;
+            }
+            return unit;
+        }
+
+        private static bool IsAsciiLetter(char c) => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+
+
+
+        //     CHARACTER CLASSES
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// CharacterClass :: '[' '^'? ClassContents ']'
+        /// </summary>
+        private void ParseCharacterClass()
+        {
+            pos++;
+            bool negated = false;
+            if (Peek() == '^' && !AtEnd)
+            {
+                negated = true;
+                pos++;
+            }
+            var set = new CodePointSet();
+            while (true)
+            {
+                if (AtEnd)
+                    throw Error("Unterminated character class");
+                if (Peek() == ']')
+                {
+                    pos++;
+                    break;
+                }
+                var left = ParseClassAtom(out int leftChar);
+                if (Peek() == '-' && Peek(1) != ']' && pos + 1 < pattern.Length)
+                {
+                    pos++;
+                    var right = ParseClassAtom(out int rightChar);
+                    if (left != null || right != null)
+                    {
+                        // Annex B: a range with a class escape is a union with '-'.
+                        if (unicode)
+                            throw Error("Invalid character class");
+                        AddClassAtom(set, left, leftChar);
+                        set.Add('-');
+                        AddClassAtom(set, right, rightChar);
+                        continue;
+                    }
+                    if (leftChar > rightChar)
+                        throw Error("Range out of order in character class");
+                    set.Add(leftChar, rightChar);
+                    continue;
+                }
+                AddClassAtom(set, left, leftChar);
+            }
+            AppendSet(set, negated);
+        }
+
+        private static void AddClassAtom(CodePointSet set, CodePointSet atomSet, int atomChar)
+        {
+            if (atomSet != null)
+                set.Add(atomSet);
+            else
+                set.Add(atomChar);
+        }
+
+        /// <summary>
+        /// Parses a ClassAtom. Returns the set for a class escape (such as \d), or <c>null</c>
+        /// and the code point of the character.
+        /// </summary>
+        private CodePointSet ParseClassAtom(out int codePoint)
+        {
+            codePoint = 0;
+            if (Peek() != '\\')
+            {
+                codePoint = ReadPatternCodePoint();
+                return null;
+            }
+            pos++;
+            if (AtEnd)
+                throw Error("\\ at end of pattern");
+            if (Peek() == 'b')
+            {
+                pos++;
+                codePoint = '\b';
+                return null;
+            }
+            var set = TryParseCharacterClassEscape(out bool negated);
+            if (set != null)
+                return negated ? set.Complement(unicode ? MaxCodePoint : 0xFFFF) : set;
+            if (Peek() == 'k' && !unicode)
+            {
+                // Annex B: \k is an identity escape if the pattern has no group names.
+                if (groupNumbers != null)
+                    throw Error("Invalid escape");
+                pos++;
+                codePoint = 'k';
+                return null;
+            }
+            codePoint = ParseCharacterEscape(inClass: true);
+            return null;
+        }
+
+        /// <summary>
+        /// Outputs a set of characters.
+        /// </summary>
+        private void AppendSet(CodePointSet set, bool negated)
+        {
+            if (!unicode)
+            {
+                if (set.IsEmpty)
+                {
+                    // [] matches nothing, [^] matches any character.
+                    output.Append(negated ? @"[\s\S]" : "(?!)");
+                    return;
+                }
+                output.Append(negated ? "[^" : "[");
+                set.AppendClassRanges(output);
+                output.Append(']');
+                return;
+            }
+            if (negated)
+            {
+                // A code point that is not in the set (the lookahead keeps case-insensitive
+                // matching right).
+                output.Append("(?:(?!");
+                set.AppendUnicode(output);
+                output.Append(@")(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S]))");
+                return;
+            }
+            set.AppendUnicode(output);
+        }
+
+        /// <summary>
+        /// Outputs a character.
+        /// </summary>
+        private void AppendLiteral(int codePoint)
+        {
+            if (codePoint > 0xFFFF)
+            {
+                string s = char.ConvertFromUtf32(codePoint);
+                CodePointSet.AppendUnit(output, s[0]);
+                CodePointSet.AppendUnit(output, s[1]);
+            }
+            else if (unicode && codePoint >= 0xD800 && codePoint <= 0xDBFF)
+            {
+                CodePointSet.AppendUnit(output, (char)codePoint);
+                output.Append(@"(?![\uDC00-\uDFFF])");
+            }
+            else if (unicode && codePoint >= 0xDC00 && codePoint <= 0xDFFF)
+            {
+                output.Append(@"(?<![\uD800-\uDBFF])");
+                CodePointSet.AppendUnit(output, (char)codePoint);
+            }
+            else
+                CodePointSet.AppendUnit(output, (char)codePoint);
+        }
+
+
+
+        //     UNICODE PROPERTIES
+        //_________________________________________________________________________________________
+
+        private static readonly Dictionary<string, string> generalCategoryAliases = CreateGeneralCategoryAliases();
+        private static readonly Dictionary<string, CodePointSet> propertyCache = new Dictionary<string, CodePointSet>();
+
+        /// <summary>
+        /// Parses {Name} or {Name=Value} after \p or \P.
+        /// </summary>
+        private CodePointSet ParseUnicodeProperty()
+        {
+            if (Peek() != '{' || AtEnd)
+                throw Error("Invalid property name");
+            int end = pattern.IndexOf('}', pos);
+            if (end < 0)
+                throw Error("Invalid property name");
+            string text = pattern.Substring(pos + 1, end - pos - 1);
+            pos = end + 1;
+            string name = text, value = null;
+            int equals = text.IndexOf('=');
+            if (equals >= 0)
+            {
+                name = text.Substring(0, equals);
+                value = text.Substring(equals + 1);
+            }
+
+            string category = null;
+            if (value == null)
+            {
+                if (generalCategoryAliases.TryGetValue(name, out category) == false)
+                {
+                    var binary = GetBinaryProperty(name);
+                    if (binary != null)
+                        return binary;
+                }
+            }
+            else if (name == "General_Category" || name == "gc")
+                generalCategoryAliases.TryGetValue(value, out category);
+            else if (name != "Script" && name != "sc" && name != "Script_Extensions" && name != "scx")
+                throw Error("Invalid property name");
+            if (category == null)
+                throw Error($"Invalid or unsupported property name '{text}'");
+            return GetGeneralCategory(category);
+        }
+
+        private static CodePointSet GetBinaryProperty(string name)
+        {
+            switch (name)
+            {
+                case "Any":
+                    return new CodePointSet().Add(0, MaxCodePoint);
+                case "ASCII":
+                    return new CodePointSet().Add(0, 0x7F);
+                case "ASCII_Hex_Digit":
+                case "AHex":
+                    return new CodePointSet().Add('0', '9').Add('A', 'F').Add('a', 'f');
+                case "Assigned":
+                    return GetGeneralCategory("Cn").Complement(MaxCodePoint);
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Gets the code points of a general category (a short name such as "Lu", or a group
+        /// such as "L"), according to the Unicode data of .NET.
+        /// </summary>
+        private static CodePointSet GetGeneralCategory(string category)
+        {
+            lock (propertyCache)
+            {
+                if (propertyCache.TryGetValue(category, out var cached))
+                    return cached;
+                var result = new CodePointSet();
+                int start = -1;
+                for (int cp = 0; cp <= MaxCodePoint + 1; cp++)
+                {
+                    bool inCategory = cp <= MaxCodePoint && GeneralCategoryMatches(cp, category);
+                    if (inCategory && start < 0)
+                        start = cp;
+                    else if (!inCategory && start >= 0)
+                    {
+                        result.Add(start, cp - 1);
+                        start = -1;
+                    }
+                }
+                propertyCache[category] = result;
+                return result;
+            }
+        }
+
+        private static bool GeneralCategoryMatches(int cp, string category)
+        {
+            string shortName = GetShortCategoryName(cp);
+            if (category.Length == 1)
+                return shortName[0] == category[0];
+            if (category == "LC")
+                return shortName == "Lu" || shortName == "Ll" || shortName == "Lt";
+            return shortName == category;
+        }
+
+        private static string GetShortCategoryName(int cp)
+        {
+            var category = cp >= 0xD800 && cp <= 0xDFFF ? UnicodeCategory.Surrogate : CharUnicodeInfo.GetUnicodeCategory(cp);
+            switch (category)
+            {
+                case UnicodeCategory.UppercaseLetter: return "Lu";
+                case UnicodeCategory.LowercaseLetter: return "Ll";
+                case UnicodeCategory.TitlecaseLetter: return "Lt";
+                case UnicodeCategory.ModifierLetter: return "Lm";
+                case UnicodeCategory.OtherLetter: return "Lo";
+                case UnicodeCategory.NonSpacingMark: return "Mn";
+                case UnicodeCategory.SpacingCombiningMark: return "Mc";
+                case UnicodeCategory.EnclosingMark: return "Me";
+                case UnicodeCategory.DecimalDigitNumber: return "Nd";
+                case UnicodeCategory.LetterNumber: return "Nl";
+                case UnicodeCategory.OtherNumber: return "No";
+                case UnicodeCategory.SpaceSeparator: return "Zs";
+                case UnicodeCategory.LineSeparator: return "Zl";
+                case UnicodeCategory.ParagraphSeparator: return "Zp";
+                case UnicodeCategory.Control: return "Cc";
+                case UnicodeCategory.Format: return "Cf";
+                case UnicodeCategory.Surrogate: return "Cs";
+                case UnicodeCategory.PrivateUse: return "Co";
+                case UnicodeCategory.ConnectorPunctuation: return "Pc";
+                case UnicodeCategory.DashPunctuation: return "Pd";
+                case UnicodeCategory.OpenPunctuation: return "Ps";
+                case UnicodeCategory.ClosePunctuation: return "Pe";
+                case UnicodeCategory.InitialQuotePunctuation: return "Pi";
+                case UnicodeCategory.FinalQuotePunctuation: return "Pf";
+                case UnicodeCategory.OtherPunctuation: return "Po";
+                case UnicodeCategory.MathSymbol: return "Sm";
+                case UnicodeCategory.CurrencySymbol: return "Sc";
+                case UnicodeCategory.ModifierSymbol: return "Sk";
+                case UnicodeCategory.OtherSymbol: return "So";
+                default: return "Cn";
+            }
+        }
+
+        private static Dictionary<string, string> CreateGeneralCategoryAliases()
+        {
+            var result = new Dictionary<string, string>(StringComparer.Ordinal);
+            void Add(string shortName, params string[] longNames)
+            {
+                result[shortName] = shortName;
+                foreach (var name in longNames)
+                    result[name] = shortName;
+            }
+            Add("L", "Letter");
+            Add("LC", "Cased_Letter");
+            Add("Lu", "Uppercase_Letter");
+            Add("Ll", "Lowercase_Letter");
+            Add("Lt", "Titlecase_Letter");
+            Add("Lm", "Modifier_Letter");
+            Add("Lo", "Other_Letter");
+            Add("M", "Mark", "Combining_Mark");
+            Add("Mn", "Nonspacing_Mark");
+            Add("Mc", "Spacing_Mark");
+            Add("Me", "Enclosing_Mark");
+            Add("N", "Number");
+            Add("Nd", "Decimal_Number", "digit");
+            Add("Nl", "Letter_Number");
+            Add("No", "Other_Number");
+            Add("P", "Punctuation", "punct");
+            Add("Pc", "Connector_Punctuation");
+            Add("Pd", "Dash_Punctuation");
+            Add("Ps", "Open_Punctuation");
+            Add("Pe", "Close_Punctuation");
+            Add("Pi", "Initial_Punctuation");
+            Add("Pf", "Final_Punctuation");
+            Add("Po", "Other_Punctuation");
+            Add("S", "Symbol");
+            Add("Sm", "Math_Symbol");
+            Add("Sc", "Currency_Symbol");
+            Add("Sk", "Modifier_Symbol");
+            Add("So", "Other_Symbol");
+            Add("Z", "Separator");
+            Add("Zs", "Space_Separator");
+            Add("Zl", "Line_Separator");
+            Add("Zp", "Paragraph_Separator");
+            Add("C", "Other");
+            Add("Cc", "Control", "cntrl");
+            Add("Cf", "Format");
+            Add("Cs", "Surrogate");
+            Add("Co", "Private_Use");
+            Add("Cn", "Unassigned");
+            return result;
+        }
+
+
+
+        //     SOURCE
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Implements EscapeRegExpPattern: the value of the source property, which can be used
+        /// in a regular expression literal.
+        /// </summary>
+        /// <param name="pattern"> The pattern. </param>
+        /// <returns> The escaped pattern. </returns>
+        public static string EscapeSource(string pattern)
+        {
+            if (pattern.Length == 0)
+                return "(?:)";
+            StringBuilder result = null;
+            bool inClass = false;
+            for (int i = 0; i < pattern.Length; i++)
+            {
+                char c = pattern[i];
+                string replacement = null;
+                if (c == '\\' && i + 1 < pattern.Length)
+                {
+                    // Keep the escape, but escape a line terminator after the backslash.
+                    char next = pattern[i + 1];
+                    if (next == '\n' || next == '\r' || next == '\u2028' || next == '\u2029')
+                    {
+                        replacement = EscapeLineTerminator(next);
+                        result = result ?? new StringBuilder(pattern, 0, i, pattern.Length + 8);
+                        result.Append(replacement);
+                        i++;
+                        continue;
+                    }
+                    result?.Append(c).Append(next);
+                    i++;
+                    continue;
+                }
+                if (c == '[')
+                    inClass = true;
+                else if (c == ']')
+                    inClass = false;
+                else if (c == '/' && !inClass)
+                    replacement = "\\/";
+                else if (c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029')
+                    replacement = EscapeLineTerminator(c);
+                if (replacement != null)
+                {
+                    result = result ?? new StringBuilder(pattern, 0, i, pattern.Length + 8);
+                    result.Append(replacement);
+                }
+                else
+                    result?.Append(c);
+            }
+            return result?.ToString() ?? pattern;
+        }
+
+        private static string EscapeLineTerminator(char c)
+        {
+            switch (c)
+            {
+                case '\n': return "\\n";
+                case '\r': return "\\r";
+                case '\u2028': return "\\u2028";
+                default: return "\\u2029";
+            }
+        }
+    }
+
+    /// <summary>
+    /// A set of code points, stored as sorted, non-overlapping ranges.
+    /// </summary>
+    internal sealed class CodePointSet
+    {
+        private readonly List<(int Start, int End)> ranges = new List<(int, int)>();
+
+        public static readonly CodePointSet Digits = new CodePointSet().Add('0', '9');
+        public static readonly CodePointSet WordCharacters = new CodePointSet().Add('a', 'z').Add('A', 'Z').Add('0', '9').Add('_');
+        public static readonly CodePointSet WordCharactersUnicodeIgnoreCase = new CodePointSet().Add(WordCharacters).Add(0x017F).Add(0x212A);
+        public static readonly CodePointSet WhiteSpace = new CodePointSet()
+            .Add('\t', '\r').Add(' ').Add(0x00A0).Add(0x1680).Add(0x2000, 0x200A).Add(0x2028, 0x2029)
+            .Add(0x202F).Add(0x205F).Add(0x3000).Add(0xFEFF);
+
+        public bool IsEmpty => ranges.Count == 0;
+
+        public CodePointSet Add(int codePoint) => Add(codePoint, codePoint);
+
+        public CodePointSet Add(int start, int end)
+        {
+            // Find the insertion point and merge overlapping or adjacent ranges.
+            int i = 0;
+            while (i < ranges.Count && ranges[i].End < start - 1)
+                i++;
+            int j = i;
+            while (j < ranges.Count && ranges[j].Start <= end + 1)
+            {
+                start = Math.Min(start, ranges[j].Start);
+                end = Math.Max(end, ranges[j].End);
+                j++;
+            }
+            ranges.RemoveRange(i, j - i);
+            ranges.Insert(i, (start, end));
+            return this;
+        }
+
+        public CodePointSet Add(CodePointSet other)
+        {
+            foreach (var range in other.ranges)
+                Add(range.Start, range.End);
+            return this;
+        }
+
+        /// <summary>
+        /// Returns the code points from 0 to <paramref name="max"/> that are not in the set.
+        /// </summary>
+        public CodePointSet Complement(int max)
+        {
+            var result = new CodePointSet();
+            int next = 0;
+            foreach (var range in ranges)
+            {
+                if (range.Start > max)
+                    break;
+                if (range.Start > next)
+                    result.ranges.Add((next, range.Start - 1));
+                next = range.End + 1;
+            }
+            if (next <= max)
+                result.ranges.Add((next, max));
+            return result;
+        }
+
+        /// <summary>
+        /// Appends the ranges (UTF-16 code units only) for the inside of a .NET character class.
+        /// </summary>
+        public void AppendClassRanges(StringBuilder output)
+        {
+            foreach (var (start, end) in ranges)
+            {
+                if (start > 0xFFFF)
+                    break;
+                AppendUnit(output, (char)start);
+                if (end > start)
+                {
+                    output.Append('-');
+                    AppendUnit(output, (char)Math.Min(end, 0xFFFF));
+                }
+            }
+        }
+
+        /// <summary>
+        /// Appends a .NET expression that matches one code point of the set, where a surrogate
+        /// pair is one code point and a lone surrogate is matched only if it is not part of a pair.
+        /// </summary>
+        public void AppendUnicode(StringBuilder output)
+        {
+            var alternatives = new List<string>();
+            var bmp = new StringBuilder();
+            var high = new StringBuilder();
+            var low = new StringBuilder();
+            foreach (var (start, end) in ranges)
+            {
+                AppendPart(bmp, start, end, 0, 0xD7FF);
+                AppendPart(high, start, end, 0xD800, 0xDBFF);
+                AppendPart(low, start, end, 0xDC00, 0xDFFF);
+                AppendPart(bmp, start, end, 0xE000, 0xFFFF);
+                if (end >= 0x10000)
+                    AppendAstral(alternatives, Math.Max(start, 0x10000), end);
+            }
+            if (bmp.Length > 0)
+                alternatives.Add("[" + bmp + "]");
+            if (high.Length > 0)
+                alternatives.Add("[" + high + @"](?![\uDC00-\uDFFF])");
+            if (low.Length > 0)
+                alternatives.Add(@"(?<![\uD800-\uDBFF])[" + low + "]");
+            if (alternatives.Count == 0)
+                output.Append("(?!)");
+            else
+            {
+                output.Append("(?:");
+                output.Append(string.Join("|", alternatives));
+                output.Append(')');
+            }
+        }
+
+        private static void AppendPart(StringBuilder output, int start, int end, int min, int max)
+        {
+            start = Math.Max(start, min);
+            end = Math.Min(end, max);
+            if (start > end)
+                return;
+            AppendUnit(output, (char)start);
+            if (end > start)
+            {
+                output.Append('-');
+                AppendUnit(output, (char)end);
+            }
+        }
+
+        /// <summary>
+        /// Appends the surrogate pair sequences for a range of supplementary code points.
+        /// </summary>
+        private static void AppendAstral(List<string> alternatives, int start, int end)
+        {
+            string s = char.ConvertFromUtf32(start), e = char.ConvertFromUtf32(end);
+            char sh = s[0], sl = s[1], eh = e[0], el = e[1];
+            var builder = new StringBuilder();
+            if (sh == eh)
+            {
+                AppendUnit(builder, sh);
+                AppendRange(builder, sl, el);
+                alternatives.Add(builder.ToString());
+                return;
+            }
+            AppendUnit(builder, sh);
+            AppendRange(builder, sl, '\uDFFF');
+            alternatives.Add(builder.ToString());
+            if (eh - sh > 1)
+            {
+                builder.Clear();
+                AppendRange(builder, (char)(sh + 1), (char)(eh - 1));
+                AppendRange(builder, '\uDC00', '\uDFFF');
+                alternatives.Add(builder.ToString());
+            }
+            builder.Clear();
+            AppendUnit(builder, eh);
+            AppendRange(builder, '\uDC00', el);
+            alternatives.Add(builder.ToString());
+        }
+
+        private static void AppendRange(StringBuilder output, char start, char end)
+        {
+            output.Append('[');
+            AppendUnit(output, start);
+            if (end > start)
+            {
+                output.Append('-');
+                AppendUnit(output, end);
+            }
+            output.Append(']');
+        }
+
+        /// <summary>
+        /// Appends a UTF-16 code unit in a form that is literal in a .NET pattern.
+        /// </summary>
+        public static void AppendUnit(StringBuilder output, char c)
+        {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+                output.Append(c);
+            else
+                output.Append("\\u").Append(((int)c).ToString("X4", CultureInfo.InvariantCulture));
+        }
+    }
+}

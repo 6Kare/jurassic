@@ -18,19 +18,19 @@ namespace Jurassic.Library
 			};
 		}
 
-		private static object __STUB__Call(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__CallImpl(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is RegExpConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'Call' is not generic.");
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'CallImpl' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((RegExpConstructor)thisObj).Call(Undefined.Value, null);
+					return ((RegExpConstructor)thisObj).CallImpl(Undefined.Value, Undefined.Value);
 				case 1:
-					return ((RegExpConstructor)thisObj).Call(args[0], null);
+					return ((RegExpConstructor)thisObj).CallImpl(args[0], Undefined.Value);
 				default:
-					return ((RegExpConstructor)thisObj).Call(args[0], TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToString(args[1]));
+					return ((RegExpConstructor)thisObj).CallImpl(args[0], args[1]);
 			}
 		}
 
@@ -39,11 +39,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((RegExpConstructor)thisObj).Construct(newTarget, Undefined.Value, null);
+					return ((RegExpConstructor)thisObj).Construct(newTarget, Undefined.Value, Undefined.Value);
 				case 1:
-					return ((RegExpConstructor)thisObj).Construct(newTarget, args[0], null);
+					return ((RegExpConstructor)thisObj).Construct(newTarget, args[0], Undefined.Value);
 				default:
-					return ((RegExpConstructor)thisObj).Construct(newTarget, args[0], TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToString(args[1]));
+					return ((RegExpConstructor)thisObj).Construct(newTarget, args[0], args[1]);
 			}
 		}
 

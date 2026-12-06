@@ -336,10 +336,21 @@ namespace Jurassic.Library
             }
 
             // Convert the argument to a regex.
-            var regex = new RegExpInstance(engine.RegExp.InstancePrototype, TypeConverter.ToString(substrOrRegExp, string.Empty));
+            string input = TypeConverter.ToString(thisObject);
+            var regex = engine.RegExp.Construct(substrOrRegExp);
 
             // Call the [Symbol.match] function.
-            return regex.Match(TypeConverter.ToString(thisObject));
+            return Invoke(regex, Symbol.Match, input);
+        }
+
+        /// <summary>
+        /// Calls the method with the given symbol key of a regular expression.
+        /// </summary>
+        private static object Invoke(ObjectInstance regex, Symbol key, string input)
+        {
+            if (regex[key] is FunctionInstance function)
+                return function.CallLateBound(regex, input);
+            throw new JavaScriptException(ErrorType.TypeError, $"{key} is not a function.");
         }
 
         /// <summary>
@@ -505,10 +516,11 @@ namespace Jurassic.Library
             }
 
             // Convert the argument to a regex.
-            var regex = new RegExpInstance(engine.RegExp.InstancePrototype, TypeConverter.ToString(substrOrRegExp, string.Empty));
+            string input = TypeConverter.ToString(thisObject);
+            var regex = engine.RegExp.Construct(substrOrRegExp);
 
             // Call the [Symbol.search] function.
-            return regex.Search(TypeConverter.ToString(thisObject));
+            return Invoke(regex, Symbol.Search, input);
         }
 
         /// <summary>

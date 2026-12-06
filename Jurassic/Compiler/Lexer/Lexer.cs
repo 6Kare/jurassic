@@ -1225,6 +1225,16 @@ namespace Jurassic.Compiler
                 }
             }
 
+            // An invalid pattern or invalid flags are an early error.
+            try
+            {
+                Library.RegExpTranslator.Translate(body.ToString(), Library.RegExpFlags.Parse(flags.ToString()));
+            }
+            catch (Library.RegExpSyntaxException ex)
+            {
+                throw new SyntaxErrorException(ex.Message, this.lineNumber, this.Source.Path);
+            }
+
             // Create a new literal token.
             return new LiteralToken(new RegularExpressionLiteral(body.ToString(), flags.ToString()));
         }

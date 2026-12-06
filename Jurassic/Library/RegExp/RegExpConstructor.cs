@@ -20,7 +20,7 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="prototype"> The next object in the prototype chain. </param>
         internal RegExpConstructor(ObjectInstance prototype)
-            : base(prototype, __STUB__Construct, __STUB__Call)
+            : base(prototype, __STUB__Construct, __STUB__CallImpl)
         {
             // Initialize the constructor properties.
             var properties = GetDeclarativeProperties(Engine);
@@ -444,19 +444,22 @@ namespace Jurassic.Library
         /// regular expression verbatim.
         /// </summary>
         /// <param name="patternOrRegExp"> A regular expression pattern or a regular expression. </param>
-        /// <param name="flags"> Available flags, which may be combined, are:
-        /// g (global search for all occurrences of pattern)
-        /// i (ignore case)
-        /// m (multiline search)</param>
-        [JSCallFunction]
+        /// <param name="flags"> The flags, any of "dgimsuy" (for example "gi"). </param>
         public ObjectInstance Call(object patternOrRegExp, string flags = null)
         {
-            if (flags == null &&
-                patternOrRegExp is ObjectInstance regExp &&
-                TypeConverter.ToBoolean(regExp[Symbol.Match]) &&
-                regExp["constructor"] == this)
-                return regExp;
-            return Construct(patternOrRegExp, flags);
+            return CallImpl(patternOrRegExp, (object)flags ?? Undefined.Value);
+        }
+
+        /// <summary>
+        /// Implements RegExp(pattern, flags) called as a function.
+        /// </summary>
+        [JSCallFunction]
+        private ObjectInstance CallImpl(object patternOrRegExp, object flags)
+        {
+            if (flags == Undefined.Value && IsRegExp(patternOrRegExp) &&
+                ((ObjectInstance)patternOrRegExp)["constructor"] == this)
+                return (ObjectInstance)patternOrRegExp;
+            return Construct(this, patternOrRegExp, flags);
         }
 
         /// <summary>
@@ -465,13 +468,10 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="patternOrRegExp"> The regular expression pattern, or a regular expression
         /// to clone. </param>
-        /// <param name="flags"> Available flags, which may be combined, are:
-        /// g (global search for all occurrences of pattern)
-        /// i (ignore case)
-        /// m (multiline search)</param>
+        /// <param name="flags"> The flags, any of "dgimsuy" (for example "gi"). </param>
         public RegExpInstance Construct(object patternOrRegExp, string flags = null)
         {
-            return Construct(this, patternOrRegExp, flags);
+            return Construct(this, patternOrRegExp, (object)flags ?? Undefined.Value);
         }
 
         /// <summary>
@@ -481,35 +481,56 @@ namespace Jurassic.Library
         /// <param name="newTarget"> The value of the new.target expression. </param>
         /// <param name="patternOrRegExp"> The regular expression pattern, or a regular expression
         /// to clone. </param>
-        /// <param name="flags"> Available flags, which may be combined, are:
-        /// g (global search for all occurrences of pattern)
-        /// i (ignore case)
-        /// m (multiline search)</param>
+        /// <param name="flags"> The flags (undefined to copy them from a regular expression). </param>
         [JSConstructorFunction]
-        private RegExpInstance Construct(FunctionInstance newTarget, object patternOrRegExp, string flags = null)
+        private RegExpInstance Construct(FunctionInstance newTarget, object patternOrRegExp, object flags)
         {
+            bool patternIsRegExp = IsRegExp(patternOrRegExp);
             var prototype = (newTarget["prototype"] as ObjectInstance) ?? this.InstancePrototype;
             if (patternOrRegExp is RegExpInstance regExp)
             {
-                // new RegExp(regExp, flags)
-                if (flags != null)
-                    return new RegExpInstance(prototype, regExp.Source, flags);
-                return new RegExpInstance(prototype, regExp);
+                // new RegExp(regExp) copies the matcher; new RegExp(regExp, flags) recompiles it.
+                if (flags == Undefined.Value)
+                    return new RegExpInstance(prototype, regExp);
+                return RegExpInstance.Create(prototype, regExp.OriginalSource, flags);
             }
-            else if (patternOrRegExp is ObjectInstance regExpLike && TypeConverter.ToBoolean(regExpLike[Symbol.Match]))
+            if (patternIsRegExp)
             {
                 // new RegExp(regExp-like, flags)
-                var pattern = TypeConverter.ToString(regExpLike["source"], string.Empty);
-                if (flags == null)
-                    flags = TypeConverter.ToString(regExpLike["flags"], null);
-                return new RegExpInstance(prototype, pattern, flags);
+                var regExpLike = (ObjectInstance)patternOrRegExp;
+                var pattern = regExpLike["source"];
+                if (flags == Undefined.Value)
+                    flags = regExpLike["flags"];
+                return RegExpInstance.Create(prototype, pattern, flags);
             }
-            else
-            {
-                // new RegExp(pattern, flags)
-                var pattern = TypeConverter.ToString(patternOrRegExp, string.Empty);
-                return new RegExpInstance(prototype, pattern, flags);
-            }
+            return RegExpInstance.Create(prototype, patternOrRegExp, flags);
         }
+
+        /// <summary>
+        /// Implements the IsRegExp abstract operation.
+        /// </summary>
+        /// <param name="value"> The value to check. </param>
+        /// <returns> <c>true</c> if the value is an object that should be treated as a regular
+        /// expression. </returns>
+        internal static bool IsRegExp(object value)
+        {
+            if (!(value is ObjectInstance obj))
+                return false;
+            var matcher = obj[Symbol.Match];
+            if (matcher != Undefined.Value)
+                return TypeConverter.ToBoolean(matcher);
+            return obj is RegExpInstance;
+        }
+
+
+
+        //     .NET HELPERS
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// The built-in RegExp.prototype.exec function. RegExp methods call the matcher directly
+        /// if exec has not been replaced.
+        /// </summary>
+        internal FunctionInstance BuiltinExec { get; set; }
     }
 }
