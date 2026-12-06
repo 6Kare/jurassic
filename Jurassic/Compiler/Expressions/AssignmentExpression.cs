@@ -301,16 +301,22 @@ namespace Jurassic.Compiler
             if (BinaryExpression.MayBeBigInt(target.Type))
             {
                 EmitConversion.ToAny(generator, target.Type);
-                generator.Call(ReflectionHelpers.TypeConverter_ToNumeric);
                 ILLocalVariable oldValue = null;
                 if (optimizationInfo.IgnoreReturnValue != this && postfix == true)
                 {
+                    // The result is the old value, converted with ToNumeric.
+                    generator.Call(ReflectionHelpers.TypeConverter_ToNumeric);
                     oldValue = generator.CreateTemporaryVariable(typeof(object));
                     generator.Duplicate();
                     generator.StoreVariable(oldValue);
+                    generator.LoadBoolean(increment);
+                    generator.Call(ReflectionHelpers.NumericOperators_Increment);
                 }
-                generator.LoadBoolean(increment);
-                generator.Call(ReflectionHelpers.NumericOperators_Increment);
+                else
+                {
+                    generator.LoadBoolean(increment);
+                    generator.Call(ReflectionHelpers.NumericOperators_IncrementValue);
+                }
                 if (optimizationInfo.IgnoreReturnValue != this && postfix == false)
                 {
                     oldValue = generator.CreateTemporaryVariable(typeof(object));

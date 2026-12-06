@@ -35,6 +35,33 @@ namespace Jurassic
         private const int MaxBigIntBits = 1 << 30;
 
         /// <summary>
+        /// Boxed copies of the integers from -128 to 1023, so that operations that produce small
+        /// integers do not allocate.
+        /// </summary>
+        private static readonly object[] smallIntegers = CreateSmallIntegers();
+
+        private static object[] CreateSmallIntegers()
+        {
+            var result = new object[1152];
+            for (int i = 0; i < result.Length; i++)
+                result[i] = i - 128;
+            return result;
+        }
+
+        /// <summary>
+        /// Boxes an integer, reusing a cached box for small integers.
+        /// </summary>
+        /// <param name="value"> The integer. </param>
+        /// <returns> The boxed integer. </returns>
+        private static object Box(int value)
+        {
+            uint index = (uint)(value + 128);
+            if (index < 1152)
+                return smallIntegers[index];
+            return value;
+        }
+
+        /// <summary>
         /// Applies a binary operator.
         /// </summary>
         /// <param name="left"> The left operand. </param>
@@ -43,6 +70,12 @@ namespace Jurassic
         /// <returns> A number (a double, or an int for the bitwise operators) or a BigInt. </returns>
         public static object Binary(object left, object right, int op)
         {
+            // Fast paths for operands that are already numbers.
+            if (left is int leftInt && right is int rightInt)
+                return BinaryInt32(leftInt, rightInt, (BinaryOperator)op);
+            if ((left is double || left is int) && (right is double || right is int))
+                return BinaryNumber(left is double leftDouble ? leftDouble : (int)left, right is double rightDouble ? rightDouble : (int)right, (BinaryOperator)op);
+
             // ToNumeric(left), then ToNumeric(right).
             object leftPrimitive = TypeConverter.ToPrimitive(left, PrimitiveTypeHint.Number);
             double leftNumber = leftPrimitive is BigIntValue ? 0 : TypeConverter.ToNumber(leftPrimitive);
@@ -55,8 +88,39 @@ namespace Jurassic
                     throw MixedTypesError();
                 return BigIntBinary(leftBigInt.Value, rightBigInt.Value, (BinaryOperator)op);
             }
+            return BinaryNumber(leftNumber, rightNumber, (BinaryOperator)op);
+        }
 
-            switch ((BinaryOperator)op)
+        /// <summary>
+        /// Applies a binary operator to two integers.
+        /// </summary>
+        private static object BinaryInt32(int left, int right, BinaryOperator op)
+        {
+            switch (op)
+            {
+                case BinaryOperator.BitwiseAnd:
+                    return Box(left & right);
+                case BinaryOperator.BitwiseOr:
+                    return Box(left | right);
+                case BinaryOperator.BitwiseXor:
+                    return Box(left ^ right);
+                case BinaryOperator.LeftShift:
+                    return Box(left << (right & 0x1F));
+                case BinaryOperator.SignedRightShift:
+                    return Box(left >> (right & 0x1F));
+                case BinaryOperator.UnsignedRightShift:
+                    return (double)((uint)left >> (right & 0x1F));
+                default:
+                    return BinaryNumber(left, right, op);
+            }
+        }
+
+        /// <summary>
+        /// Applies a binary operator to two numbers.
+        /// </summary>
+        private static object BinaryNumber(double leftNumber, double rightNumber, BinaryOperator op)
+        {
+            switch (op)
             {
                 case BinaryOperator.Subtract:
                     return leftNumber - rightNumber;
@@ -69,20 +133,35 @@ namespace Jurassic
                 case BinaryOperator.Exponentiation:
                     return MathObject.Pow(leftNumber, rightNumber);
                 case BinaryOperator.BitwiseAnd:
-                    return TypeConverter.ToInt32(leftNumber) & TypeConverter.ToInt32(rightNumber);
+                    return Box(DoubleToInt32(leftNumber) & DoubleToInt32(rightNumber));
                 case BinaryOperator.BitwiseOr:
-                    return TypeConverter.ToInt32(leftNumber) | TypeConverter.ToInt32(rightNumber);
+                    return Box(DoubleToInt32(leftNumber) | DoubleToInt32(rightNumber));
                 case BinaryOperator.BitwiseXor:
-                    return TypeConverter.ToInt32(leftNumber) ^ TypeConverter.ToInt32(rightNumber);
+                    return Box(DoubleToInt32(leftNumber) ^ DoubleToInt32(rightNumber));
                 case BinaryOperator.LeftShift:
-                    return TypeConverter.ToInt32(leftNumber) << (int)(TypeConverter.ToUint32(rightNumber) & 0x1F);
+                    return Box(DoubleToInt32(leftNumber) << (DoubleToInt32(rightNumber) & 0x1F));
                 case BinaryOperator.SignedRightShift:
-                    return TypeConverter.ToInt32(leftNumber) >> (int)(TypeConverter.ToUint32(rightNumber) & 0x1F);
+                    return Box(DoubleToInt32(leftNumber) >> (DoubleToInt32(rightNumber) & 0x1F));
                 case BinaryOperator.UnsignedRightShift:
-                    return (double)((uint)TypeConverter.ToInt32(leftNumber) >> (int)(TypeConverter.ToUint32(rightNumber) & 0x1F));
+                    return (double)((uint)DoubleToInt32(leftNumber) >> (DoubleToInt32(rightNumber) & 0x1F));
                 default:
                     throw new ArgumentOutOfRangeException(nameof(op));
             }
+        }
+
+        /// <summary>
+        /// Converts a number to a 32-bit integer (ToInt32), like
+        /// <see cref="TypeConverter.ToInt32(object)"/> but without boxing.
+        /// </summary>
+        private static int DoubleToInt32(double number)
+        {
+            if (number < long.MinValue || number > long.MaxValue)
+            {
+                if (double.IsInfinity(number))
+                    return 0;
+                return (int)Math.IEEERemainder(number, 4294967296.0);
+            }
+            return (int)(long)number;
         }
 
         /// <summary>
@@ -165,7 +244,7 @@ namespace Jurassic
             var numeric = TypeConverter.ToNumeric(value);
             if (numeric is BigIntValue bigInt)
                 return new BigIntValue(-bigInt.Value - 1);
-            return ~TypeConverter.ToInt32((double)numeric);
+            return Box(~DoubleToInt32((double)numeric));
         }
 
         /// <summary>
@@ -180,6 +259,26 @@ namespace Jurassic
             if (numeric is BigIntValue bigInt)
                 return new BigIntValue(increment ? bigInt.Value + 1 : bigInt.Value - 1);
             return TypeConverter.ToNumber(numeric) + (increment ? 1.0 : -1.0);
+        }
+
+        /// <summary>
+        /// Converts a value with ToNumeric, then adds one to it or subtracts one from it.
+        /// </summary>
+        /// <param name="value"> The value. </param>
+        /// <param name="increment"> <c>true</c> to add one, <c>false</c> to subtract one. </param>
+        /// <returns> A number or a BigInt. </returns>
+        public static object IncrementValue(object value, bool increment)
+        {
+            if (value is double number)
+                return number + (increment ? 1.0 : -1.0);
+            if (value is int integer)
+            {
+                // The result stays an integer unless it overflows.
+                if (increment ? integer < int.MaxValue : integer > int.MinValue)
+                    return Box(increment ? integer + 1 : integer - 1);
+                return integer + (increment ? 1.0 : -1.0);
+            }
+            return Increment(TypeConverter.ToNumeric(value), increment);
         }
 
         /// <summary>

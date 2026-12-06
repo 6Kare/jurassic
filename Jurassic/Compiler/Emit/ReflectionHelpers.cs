@@ -155,6 +155,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo NumericOperators_CompareNumberObject;
         internal static MethodInfo NumericOperators_BitwiseNot;
         internal static MethodInfo NumericOperators_Increment;
+        internal static MethodInfo NumericOperators_IncrementValue;
         internal static MethodInfo TypeConverter_ToNumeric;
         internal static MethodInfo ReflectionHelpers_GetPatternValue;
         internal static MethodInfo ReflectionHelpers_CopyRestProperties;
@@ -370,6 +371,7 @@ namespace Jurassic.Compiler
             NumericOperators_CompareNumberObject = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.Compare), typeof(double), typeof(object), typeof(int));
             NumericOperators_Negate = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.Negate), typeof(object));
             NumericOperators_BitwiseNot = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.BitwiseNot), typeof(object));
+            NumericOperators_IncrementValue = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.IncrementValue), typeof(object), typeof(bool));
             NumericOperators_Increment = GetStaticMethod(typeof(NumericOperators), nameof(NumericOperators.Increment), typeof(object), typeof(bool));
             TypeConverter_ToNumeric = GetStaticMethod(typeof(TypeConverter), nameof(TypeConverter.ToNumeric), typeof(object));
             ReflectionHelpers_GetPatternValue = GetStaticMethod(typeof(ReflectionHelpers), nameof(GetPatternValue), typeof(ScriptEngine), typeof(object), typeof(object));
