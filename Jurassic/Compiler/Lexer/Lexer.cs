@@ -399,8 +399,9 @@ namespace Jurassic.Compiler
                 }
             }
 
-            // "async" and "await" cannot contain escape sequences when used as keywords.
-            if (containsEscape && (name.ToString() == "async" || name.ToString() == "await"))
+            // "async", "await" and "let" (outside strict mode) cannot contain escape sequences
+            // when used as keywords.
+            if (containsEscape && (name.ToString() == "async" || name.ToString() == "await" || (name.ToString() == "let" && !this.StrictMode)))
                 return IdentifierToken.CreateEscaped(name.ToString());
 
             // Check if the identifier is actually a keyword, boolean literal, or null literal.

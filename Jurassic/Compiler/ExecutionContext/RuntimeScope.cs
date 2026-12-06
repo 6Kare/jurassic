@@ -319,6 +319,33 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Creates a copy of this scope with the same variables and values, for the next
+        /// iteration of a for loop that declares let variables (CreatePerIterationEnvironment).
+        /// </summary>
+        /// <returns> A new scope. </returns>
+        internal RuntimeScope CreatePerIterationCopy()
+        {
+            var copy = (RuntimeScope)MemberwiseClone();
+            if (this.values != null)
+                copy.values = new Dictionary<string, LocalValue>(this.values);
+            return copy;
+        }
+
+        /// <summary>
+        /// Initializes the given variable (the declaration of a let, const or class binding).
+        /// Unlike <see cref="SetValue"/>, a binding that is not initialized yet or that is
+        /// constant can be set.
+        /// </summary>
+        /// <param name="variableName"> The name of the variable. </param>
+        /// <param name="value"> The initial value of the variable. </param>
+        /// <param name="lineNumber"> The line number in the source file the variable was set. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        internal void InitializeValue(string variableName, object value, int lineNumber, string sourcePath)
+        {
+            SetValueCore(variableName, value, strictMode: false, lineNumber, sourcePath, initialize: true);
+        }
+
+        /// <summary>
         /// Sets the value of the given variable.
         /// </summary>
         /// <param name="variableName"> The name of the variable. </param>
@@ -327,7 +354,10 @@ namespace Jurassic.Compiler
         /// the variable. </param>
         /// <param name="lineNumber"> The line number in the source file the variable was set. </param>
         /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
-        private void SetValueCore(string variableName, object value, bool strictMode, int lineNumber, string sourcePath)
+        /// <param name="initialize"> <c>true</c> to initialize a let, const or class binding;
+        /// <c>false</c> for an assignment, which throws if the binding is not initialized yet
+        /// or is constant. </param>
+        private void SetValueCore(string variableName, object value, bool strictMode, int lineNumber, string sourcePath, bool initialize = false)
         {
             if (variableName == null)
                 throw new ArgumentNullException(nameof(variableName));
@@ -338,8 +368,13 @@ namespace Jurassic.Compiler
             {
                 if (scope.values != null && scope.values.TryGetValue(variableName, out var localValue))
                 {
-                    if (localValue.Value != null && localValue.Flags.HasFlag(LocalFlags.ReadOnly))
-                        throw new JavaScriptException(ErrorType.TypeError, $"Illegal assignment to constant variable '{variableName}'.", lineNumber, sourcePath);
+                    if (!initialize)
+                    {
+                        if (localValue.Value == null)
+                            throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{variableName}' before initialization.", lineNumber, sourcePath);
+                        if (localValue.Flags.HasFlag(LocalFlags.ReadOnly))
+                            throw new JavaScriptException(ErrorType.TypeError, $"Illegal assignment to constant variable '{variableName}'.", lineNumber, sourcePath);
+                    }
                     scope.values[variableName] = new LocalValue { Value = value, Flags = localValue.Flags };
                     return;
                 }

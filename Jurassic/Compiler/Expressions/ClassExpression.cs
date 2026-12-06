@@ -153,7 +153,7 @@ namespace Jurassic.Compiler
             if (Name != null)
             {
                 generator.Duplicate();
-                new NameExpression(Scope, Name).GenerateSet(generator, optimizationInfo, PrimitiveType.Object);
+                new NameExpression(Scope, Name) { IsInitialization = true }.GenerateSet(generator, optimizationInfo, PrimitiveType.Object);
             }
         }
 

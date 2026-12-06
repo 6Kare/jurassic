@@ -749,6 +749,22 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void __proto__()
+        {
+            // Object.prototype.__proto__ gets and sets the prototype (Annex B.2.2.1).
+            Assert.AreEqual(true, Evaluate("({}).__proto__ === Object.prototype"));
+            Assert.AreEqual(true, Evaluate("var o = {}; o.__proto__ = Array.prototype; o instanceof Array"));
+            Assert.AreEqual(0, Evaluate("var o = {}; o.__proto__ = Array.prototype; Object.getOwnPropertyNames(o).length"));
+            Assert.AreEqual(true, Evaluate("var o = {}; o.__proto__ = 5; Object.getPrototypeOf(o) === Object.prototype"));
+            Assert.AreEqual("__proto__", Evaluate("var o = Object.create(null); o.__proto__ = 5; Object.keys(o).join()"));
+            Assert.AreEqual("TypeError", Evaluate("try { Object.prototype.__proto__ = {}; 'no error' } catch (e) { e.name }"));
+            Assert.AreEqual("get __proto__,set __proto__,false,true", Evaluate("var d = Object.getOwnPropertyDescriptor(Object.prototype, '__proto__'); d.get.name + ',' + d.set.name + ',' + d.enumerable + ',' + d.configurable"));
+
+            // The cycle check stops at a proxy.
+            Assert.AreEqual(true, Evaluate("var root = {}, leaf = Object.create(new Proxy(Object.create(root), {})); root.__proto__ = leaf; Object.getPrototypeOf(root) === leaf"));
+        }
+
+        [TestMethod]
         public void setPrototypeOf()
         {
             // Returns the object that was modified.

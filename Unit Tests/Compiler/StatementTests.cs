@@ -444,8 +444,34 @@ namespace UnitTests
 
             // for (let i ...) { }
             Assert.AreEqual(13, Evaluate("var i = 10, g = i; for (let i = 0; i < 3; i ++) { g += i; } g;"));
+
+            // Each iteration has its own copy of the let variables, so closures keep the value of
+            // their iteration.
+            Assert.AreEqual("0,1,2", Evaluate("var fs = []; for (let i = 0; i < 3; i++) fs.push(() => i); fs.map(f => f()).join()"));
+            Assert.AreEqual("0:10,1:11,2:12", Evaluate("var fs = []; for (let i = 0, j = 10; i < 3; i++, j++) fs.push(() => i + ':' + j); fs.map(f => f()).join()"));
+            Assert.AreEqual("0,1,1", Evaluate("var fs = []; for (let i = 0; i < 2; i++) fs.push(() => i++); fs[0]() + ',' + fs[0]() + ',' + fs[1]()"));
+            Assert.AreEqual("0,1,2", Evaluate("var g = (function*() { var fs = []; for (let i = 0; i < 3; i++) { yield i; fs.push(() => i); } return fs.map(f => f()).join(); })(); g.next(); g.next(); g.next(); g.next().value"));
             Assert.AreEqual("ReferenceError: _letVar1 is not defined.", EvaluateExceptionMessage("do { let _letVar1 = 5; } while (_letVar1 > 5);"));
             Assert.AreEqual("ReferenceError: _letVar2 is not defined.", EvaluateExceptionMessage("for (; _letVar2 < 2; _letVar2++) { let _letVar2; }"));
+
+            // An assignment before the declaration throws too (also in functions, closures,
+            // destructuring and for class declarations).
+            Assert.AreEqual("ReferenceError: Cannot access 'x' before initialization.", EvaluateExceptionMessage("{ x = 1; let x; }"));
+            Assert.AreEqual("ReferenceError: Cannot access 'x' before initialization.", EvaluateExceptionMessage("(function() { x = 1; let x; })()"));
+            Assert.AreEqual("ReferenceError: Cannot access 'x' before initialization.", EvaluateExceptionMessage("(function() { function f() { x = 1; } f(); let x; })()"));
+            Assert.AreEqual("ReferenceError: Cannot access 'x' before initialization.", EvaluateExceptionMessage("(function() { [x] = [1]; let x; })()"));
+            Assert.AreEqual("ReferenceError: Cannot access 'C' before initialization.", EvaluateExceptionMessage("(function() { C = 1; class C { } })()"));
+            Assert.AreEqual(4, Evaluate("(function() { let x; x = 4; return x; })()"));
+
+            // A function declared in a block is not hoisted over a let declaration (Annex B.3.3).
+            Assert.AreEqual(123, Evaluate("(function() { let f = 123; { function f() { } } return f; })()"));
+
+            // Parameters are initialized in order.
+            Assert.AreEqual("ReferenceError: Cannot access 'b' before initialization.", EvaluateExceptionMessage("(function(a = b, b) { })()"));
+            Assert.AreEqual("ReferenceError: Cannot access 'a' before initialization.", EvaluateExceptionMessage("((a = a) => { })()"));
+            Assert.AreEqual("ReferenceError: Cannot access 'b' before initialization.", EvaluateExceptionMessage("(function([x] = [b], b) { })()"));
+            Assert.AreEqual(2, Evaluate("(function(a, b = a + 1) { return b; })(1)"));
+            Assert.AreEqual(5, Evaluate("(function(a = () => b, b = 5) { return a(); })()"));
         }
 
         [TestMethod]
@@ -497,11 +523,55 @@ namespace UnitTests
 
             // 'const' variables are read-only.
             Assert.AreEqual("TypeError: Illegal assignment to constant variable 'x'.", EvaluateExceptionMessage("const x = 5; x = 6"));
+            Assert.AreEqual("TypeError: Illegal assignment to constant variable 'x'.", EvaluateExceptionMessage("{ const x = 5; x = 6; }"));
+            Assert.AreEqual("TypeError: Illegal assignment to constant variable 'x'.", EvaluateExceptionMessage("(function() { const x = 5; x += 6; })()"));
+            Assert.AreEqual("TypeError: Illegal assignment to constant variable 'x'.", EvaluateExceptionMessage("(function() { const x = 5; function f() { x++; } f(); })()"));
+            Assert.AreEqual("TypeError: Illegal assignment to constant variable 'x'.", EvaluateExceptionMessage("(function() { const x = 5; [x] = [6]; })()"));
+            Assert.AreEqual("1,2", Evaluate("(function() { var r = []; for (const x of [1, 2]) r.push(x); return r.join(); })()"));
 
             // const cannot appear in a single-statement context.
             Assert.AreEqual("SyntaxError: Lexical declaration cannot appear in a single-statement context.", EvaluateExceptionMessage(@"
                 if (true)
                     const x = 5;"));
+        }
+
+        [TestMethod]
+        public void LexicalRedeclaration()
+        {
+            // A lexical declaration conflicts with a var declaration in the same block, or one
+            // that is hoisted through it, and with a function declared in the same block.
+            Assert.AreEqual("SyntaxError: Identifier 'x' has already been declared.", EvaluateExceptionMessage("{ let x; var x; }"));
+            Assert.AreEqual("SyntaxError: Identifier 'x' has already been declared.", EvaluateExceptionMessage("{ var x; let x; }"));
+            Assert.AreEqual("SyntaxError: Identifier 'x' has already been declared.", EvaluateExceptionMessage("let x; { var x; }"));
+            Assert.AreEqual("SyntaxError: Identifier 'f' has already been declared.", EvaluateExceptionMessage("{ function f() { } let f; }"));
+            Assert.AreEqual("SyntaxError: Identifier 'f' has already been declared.", EvaluateExceptionMessage("{ function f() { } var f; }"));
+            Assert.AreEqual("SyntaxError: Identifier 'C' has already been declared.", EvaluateExceptionMessage("{ class C { } function C() { } }"));
+            Assert.AreEqual("SyntaxError: Identifier 'i' has already been declared.", EvaluateExceptionMessage("for (let i; ;) { var i; }"));
+            Assert.AreEqual("SyntaxError: Identifier 'e' has already been declared.", EvaluateExceptionMessage("try { } catch (e) { let e; }"));
+            Assert.AreEqual("SyntaxError: Identifier 'e' has already been declared.", EvaluateExceptionMessage("try { } catch ([e]) { var e; }"));
+
+            // Outside strict mode, a block can declare a plain function twice (Annex B.3.3.4).
+            Assert.AreEqual(2, Evaluate("{ function f() { return 1; } function f() { return 2; } } f()"));
+            Assert.AreEqual("SyntaxError: Identifier 'f' has already been declared.", EvaluateExceptionMessage("'use strict'; { function f() { } function f() { } }"));
+            Assert.AreEqual("SyntaxError: Identifier 'f' has already been declared.", EvaluateExceptionMessage("{ function* f() { } function f() { } }"));
+
+            // A var declaration can redeclare a catch parameter that is a name (Annex B.3.5); its
+            // initializer assigns to the catch parameter.
+            Assert.AreEqual("5,undefined", Evaluate("var r = []; try { throw 1; } catch (e) { var e = 5; r.push(e); } r.push(String(e)); r.join()"));
+
+            // Declarations in separate blocks do not conflict.
+            Assert.AreEqual(Undefined.Value, Evaluate("{ let z; } var z;"));
+            Assert.AreEqual(Undefined.Value, Evaluate("{ var w; } { let w; }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("(function () { var f; function f() { } })()"));
+
+            // The case clauses of a switch statement share a block scope.
+            Assert.AreEqual("SyntaxError: Identifier 'a' has already been declared.", EvaluateExceptionMessage("switch (1) { case 1: let a; case 2: let a; }"));
+            Assert.AreEqual("SyntaxError: Identifier 'a' has already been declared.", EvaluateExceptionMessage("switch (1) { case 1: let a; default: var a; }"));
+            Assert.AreEqual("5,undefined", Evaluate("var r = []; switch (1) { case 1: let a = 5; r.push(a); } r.push(typeof a); r.join()"));
+            Assert.AreEqual("ReferenceError", Evaluate("(function () { switch (2) { case 1: let a = 1; case 2: try { a; } catch (e) { return e.name; } } })()"));
+
+            // "let" written with escape sequences is not a let declaration.
+            Assert.AreEqual(Undefined.Value, Evaluate("this.let = 0; l\\u0065t\n a; var a;"));
         }
 
         [TestMethod]

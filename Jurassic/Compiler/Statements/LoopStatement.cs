@@ -127,6 +127,10 @@ namespace Jurassic.Compiler
             if (this.InitStatement != null)
                 this.InitStatement.GenerateCode(generator, optimizationInfo);
 
+            // Each iteration has its own copy of the let variables of the loop, so that closures
+            // keep the value of their iteration (CreatePerIterationEnvironment).
+            this.Scope?.GeneratePerIterationCopy(generator);
+
             // Set up some labels.
             var continueTarget = generator.CreateLabel();
             var breakTarget = generator.CreateLabel();
@@ -148,6 +152,9 @@ namespace Jurassic.Compiler
 
             // The continue statement jumps here.
             generator.DefineLabelPosition(continueTarget);
+
+            // A new copy of the let variables for the next iteration.
+            this.Scope?.GeneratePerIterationCopy(generator);
 
             // Increment the loop variable.
             if (this.IncrementStatement != null)

@@ -23,10 +23,12 @@ namespace Jurassic.Compiler
         /// <param name="scope"> The scope the variable is defined within. </param>
         /// <param name="name"> The name of the variable to set. </param>
         /// <param name="value"> The value to set the variable to. </param>
-        public AssignmentExpression(Scope scope, string name, Expression value)
+        /// <param name="isInitialization"> <c>true</c> if the assignment initializes a let,
+        /// const or class binding. </param>
+        public AssignmentExpression(Scope scope, string name, Expression value, bool isInitialization = false)
             : base(Operator.Assignment)
         {
-            this.Push(new NameExpression(scope, name));
+            this.Push(new NameExpression(scope, name) { IsInitialization = isInitialization });
             this.Push(value);
         }
 

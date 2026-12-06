@@ -106,7 +106,39 @@ namespace Jurassic.Library
             var engine = obj.Engine;
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
+            properties.Add(new PropertyNameAndValue("__proto__", new PropertyDescriptor(
+                new ClrStubFunction(engine, "get __proto__", 0, GetProto),
+                new ClrStubFunction(engine, "set __proto__", 1, SetProto),
+                PropertyAttributes.Configurable)));
             obj.InitializeProperties(properties);
+        }
+
+        /// <summary>
+        /// Implements the getter of Object.prototype.__proto__ (Annex B.2.2.1): returns the
+        /// prototype of the object.
+        /// </summary>
+        private static object GetProto(ScriptEngine engine, object thisObject, object[] arguments)
+        {
+            var obj = TypeConverter.ToObject(engine, thisObject);
+            return (object)obj.Prototype ?? Null.Value;
+        }
+
+        /// <summary>
+        /// Implements the setter of Object.prototype.__proto__ (Annex B.2.2.1): sets the
+        /// prototype of the object, if the value is an object or null.
+        /// </summary>
+        private static object SetProto(ScriptEngine engine, object thisObject, object[] arguments)
+        {
+            if (thisObject == null || thisObject == Undefined.Value || thisObject == Null.Value)
+                throw new JavaScriptException(ErrorType.TypeError, "Object.prototype.__proto__ called on null or undefined.");
+            var prototype = arguments.Length > 0 ? arguments[0] : Undefined.Value;
+            if (!(prototype is ObjectInstance) && prototype != Null.Value)
+                return Undefined.Value;
+            if (!(thisObject is ObjectInstance obj))
+                return Undefined.Value;
+            if (!obj.SetPrototype(prototype as ObjectInstance, throwOnError: false))
+                throw new JavaScriptException(ErrorType.TypeError, "Object.prototype.__proto__ setter failed.");
+            return Undefined.Value;
         }
 
 
@@ -242,9 +274,10 @@ namespace Jurassic.Library
                 return false;
             }
 
-            // Check there are no circular references in the prototype chain.
+            // Check there are no circular references in the prototype chain (up to a proxy,
+            // whose prototype is not known).
             var ancestor = prototype;
-            while (ancestor != null)
+            while (ancestor != null && !(ancestor is IProxyInstance))
             {
                 if (ancestor == this)
                 {

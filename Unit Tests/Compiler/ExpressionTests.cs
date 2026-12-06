@@ -1397,6 +1397,16 @@ namespace UnitTests
             Assert.AreEqual(1, Evaluate("x = {0: 1, 1: 2}[0]"));
             Assert.AreEqual(2, Evaluate("x = {a: 1, b: 2}.b"));
             Assert.AreEqual(2, Evaluate("x = {a: 1, a: 2}.a"));   // This is an error in strict mode.
+
+            // "__proto__: value" sets the prototype (Annex B.3.1), unless the name is computed or
+            // shorthand; it can only appear once.
+            Assert.AreEqual(true, Evaluate("var p = function() { }; Object.getPrototypeOf({ __proto__: p }) === p"));
+            Assert.AreEqual(Null.Value, Evaluate("Object.getPrototypeOf({ '__proto__': null })"));
+            Assert.AreEqual(false, Evaluate("({ __proto__: 1 }).hasOwnProperty('__proto__')"));
+            Assert.AreEqual(true, Evaluate("({ ['__proto__']: 1 }).hasOwnProperty('__proto__')"));
+            Assert.AreEqual(true, Evaluate("var __proto__ = 1; ({ __proto__ }).hasOwnProperty('__proto__')"));
+            Assert.AreEqual("SyntaxError: Duplicate __proto__ fields are not allowed in object literals.", EvaluateExceptionMessage("({ __proto__: null, __proto__: null })"));
+            Assert.AreEqual(1, Evaluate("var a, b; ({ __proto__: a, __proto__: b } = { }); 1"));
             Assert.AreEqual(3, Evaluate("var obj = {valueOf:0, toString:1, foo:2}; x = 0; for (var y in obj) { x ++; } x"));
 
             // Keywords are allowed in ES5.
@@ -1866,6 +1876,20 @@ namespace UnitTests
                 }
                 new Dog()"));
 
+            // A second super() call calls the parent constructor before throwing.
+            Assert.AreEqual("P,P,ReferenceError", Evaluate(@"
+                var log = [];
+                class P { constructor() { log.push('P'); } }
+                class Q extends P { constructor() { super(); try { super(); } catch (e) { log.push(e.name); } } }
+                new Q();
+                log.join()"));
+
+            // super() can be called from an arrow function in the constructor.
+            Assert.AreEqual(1, Evaluate(@"
+                class A { constructor() { this.k = 1; } }
+                class B extends A { constructor() { var f = () => super(); f(); } }
+                new B().k"));
+
             // 'super' keyword can only be used in a derived constructor.
             Assert.AreEqual("SyntaxError: 'super' calls can only be made from a derived constructor.", EvaluateExceptionMessage(@"super();"));
             Assert.AreEqual("SyntaxError: 'super' calls can only be made from a derived constructor.", EvaluateExceptionMessage(@"
@@ -1924,7 +1948,17 @@ namespace UnitTests
 
                 obj.qux();"));
 
-            // Super works inside an object literal.
+            // In a constructor, super refers to the prototype of the parent class, not to the
+            // parent class (also in arrow functions).
+            Assert.AreEqual("proto,proto", Evaluate(@"
+                class A { m() { return 'proto'; } static m() { return 'static'; } }
+                class B extends A { constructor() { super(); this.v = super.m() + ',' + (() => super.m())(); } }
+                new B().v"));
+
+            // Super works inside an object literal, also with a prototype set by __proto__.
+            Assert.AreEqual("p", Evaluate(@"
+                var obj = { __proto__: { m() { return 'p'; } }, m() { return super.m(); } };
+                obj.m()"));
             Assert.AreEqual("method1", Evaluate(@"
                 var obj1 = {
                     method1() {

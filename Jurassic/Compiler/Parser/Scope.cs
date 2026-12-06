@@ -40,6 +40,89 @@ namespace Jurassic.Compiler
 
         private Dictionary<string, FunctionExpression> hoistedFunctions;
 
+        // The scope each hoisted function was declared in.
+        private Dictionary<string, Scope> hoistedFunctionDeclaringScopes;
+
+        // The var names declared only by functions declared in a block (Annex B.3.3).
+        private HashSet<string> blockFunctionOnlyNames;
+
+        /// <summary>
+        /// The kind of a lexical declaration, for the redeclaration checks of the parser.
+        /// </summary>
+        internal enum LexicalDeclarationKind
+        {
+            /// <summary> A let, const or class declaration, a generator or async function
+            /// declaration in a block, or a catch parameter that is a pattern. </summary>
+            Other,
+
+            /// <summary> A plain function declaration in a block. </summary>
+            PlainFunction,
+
+            /// <summary> A catch parameter that is a name. </summary>
+            SimpleCatchParameter,
+        }
+
+        // The names lexically declared in this scope, and the var names declared in this scope
+        // or in a block inside it.  Only used by the parser, to detect conflicting declarations.
+        private Dictionary<string, LexicalDeclarationKind> lexicalDeclarations;
+        private HashSet<string> varDeclaredNames;
+
+        /// <summary>
+        /// Records a lexical declaration (let, const, class, a function declaration in a block or
+        /// a catch parameter) in this scope.
+        /// </summary>
+        /// <param name="name"> The declared name. </param>
+        /// <param name="kind"> The kind of declaration. </param>
+        /// <param name="strictMode"> <c>true</c> if the declaration is strict mode code. </param>
+        /// <returns> <c>false</c> if the name conflicts with another declaration in the scope. </returns>
+        internal bool TryDeclareLexicalName(string name, LexicalDeclarationKind kind, bool strictMode)
+        {
+            if (this.varDeclaredNames != null && this.varDeclaredNames.Contains(name))
+                return false;
+            if (this.lexicalDeclarations != null && this.lexicalDeclarations.TryGetValue(name, out var existingKind))
+            {
+                // Outside strict mode, a block can declare a plain function twice (Annex B.3.3.4).
+                if (kind != LexicalDeclarationKind.PlainFunction || existingKind != LexicalDeclarationKind.PlainFunction || strictMode)
+                    return false;
+            }
+            if (this.lexicalDeclarations == null)
+                this.lexicalDeclarations = new Dictionary<string, LexicalDeclarationKind>();
+            this.lexicalDeclarations[name] = kind;
+            return true;
+        }
+
+        /// <summary>
+        /// Records a var declaration (or a function declaration that is not in a block) in this
+        /// scope and in the scopes it is hoisted through.
+        /// </summary>
+        /// <param name="name"> The declared name. </param>
+        /// <returns> <c>false</c> if the name conflicts with a lexical declaration. </returns>
+        internal bool TryDeclareVarName(string name)
+        {
+            for (var scope = this; scope != null; scope = scope.ParentScope)
+            {
+                // A var declaration can redeclare a catch parameter that is a name (Annex B.3.5).
+                if (scope.lexicalDeclarations != null && scope.lexicalDeclarations.TryGetValue(name, out var kind) &&
+                    kind != LexicalDeclarationKind.SimpleCatchParameter)
+                    return false;
+                if (scope.varDeclaredNames == null)
+                    scope.varDeclaredNames = new HashSet<string>();
+                scope.varDeclaredNames.Add(name);
+                if (scope.Type != ScopeType.Block && scope.Type != ScopeType.With)
+                    break;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether this is a block scope (a block, a switch, a loop
+        /// head or a catch clause), rather than function, global or eval code.
+        /// </summary>
+        internal bool IsBlock
+        {
+            get { return this.Type == ScopeType.Block; }
+        }
+
         /// <summary>
         /// 
         /// </summary>
@@ -208,8 +291,17 @@ namespace Jurassic.Compiler
                     declarationScope = declarationScope.ParentScope;
             }
 
+            if (declarationScope != null && keyword == KeywordToken.Var && hoistedFunction == null)
+                declarationScope.blockFunctionOnlyNames?.Remove(name);
             if (declarationScope != null && !declarationScope.variables.ContainsKey(name))
             {
+                if (hoistedFunction != null && this.Type == ScopeType.Block)
+                {
+                    if (declarationScope.blockFunctionOnlyNames == null)
+                        declarationScope.blockFunctionOnlyNames = new HashSet<string>();
+                    declarationScope.blockFunctionOnlyNames.Add(name);
+                }
+
                 // This is a local variable that has not been declared before.
                 var variable = new DeclaredVariable()
                 {
@@ -227,8 +319,12 @@ namespace Jurassic.Compiler
                 while (hoistedScope != null && hoistedScope.Type == ScopeType.Block)
                     hoistedScope = hoistedScope.ParentScope;
                 if (hoistedScope.hoistedFunctions == null)
+                {
                     hoistedScope.hoistedFunctions = new Dictionary<string, FunctionExpression>();
+                    hoistedScope.hoistedFunctionDeclaringScopes = new Dictionary<string, Scope>();
+                }
                 hoistedScope.hoistedFunctions[name] = hoistedFunction;
+                hoistedScope.hoistedFunctionDeclaringScopes[name] = this;
             }
         }
 
@@ -243,6 +339,17 @@ namespace Jurassic.Compiler
             if (GenerateScopeCreationWasCalled)
                 return;
             GenerateScopeCreationWasCalled = true;
+
+            // A function declared in a block creates no var binding if hoisting it would conflict
+            // with a let, const or class declaration (Annex B.3.3).
+            if (this.blockFunctionOnlyNames != null && this.hoistedFunctionDeclaringScopes != null)
+            {
+                foreach (var name in this.blockFunctionOnlyNames)
+                {
+                    if (this.hoistedFunctionDeclaringScopes.TryGetValue(name, out var declaringScope) && HoistingConflicts(name, declaringScope))
+                        this.variables.Remove(name);
+                }
+            }
 
             // We can optimize this away if there are zero variables declared in the scope,
             // UNLESS it's a with scope (as then we need something to bind to).
@@ -367,6 +474,22 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Generates code that replaces the RuntimeScope instance of this scope with a copy, if
+        /// it has one and declares let variables (CreatePerIterationEnvironment, for the head of a
+        /// for loop): closures created so far keep the previous copy.  Variables stored in IL
+        /// locals need no copy, as no closure can refer to them.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        internal void GeneratePerIterationCopy(ILGenerator generator)
+        {
+            if (this.GeneratedRuntimeScope == null || !this.variables.Values.Any(v => v.Keyword == KeywordToken.Let))
+                return;
+            generator.LoadVariable(this.GeneratedRuntimeScope);
+            generator.Call(ReflectionHelpers.RuntimeScope_CreatePerIterationCopy);
+            generator.StoreVariable(this.GeneratedRuntimeScope);
+        }
+
+        /// <summary>
         /// Generates code that pushes a RuntimeScope instance to the top of the stack.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>
@@ -387,6 +510,27 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Determines whether hoisting a function to this scope conflicts with a let, const or
+        /// class declaration in the scope the function was declared in, or between that scope
+        /// and this one.
+        /// </summary>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="declaringScope"> The scope the function was declared in. </param>
+        /// <returns> <c>true</c> if the function must not be hoisted. </returns>
+        private bool HoistingConflicts(string name, Scope declaringScope)
+        {
+            for (var scope = declaringScope; scope != null; scope = scope.ParentScope)
+            {
+                if (scope.variables.TryGetValue(name, out var variable) && variable.Keyword != KeywordToken.Var &&
+                    (scope.lexicalDeclarations == null || !scope.lexicalDeclarations.TryGetValue(name, out var kind) || kind != LexicalDeclarationKind.SimpleCatchParameter))
+                    return true;
+                if (scope == this)
+                    break;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Generates code that initializes the variable and function declarations.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>
@@ -397,6 +541,11 @@ namespace Jurassic.Compiler
             {
                 foreach (var nameAndValue in this.hoistedFunctions)
                 {
+                    // A function declared in a block is not hoisted if that would conflict with
+                    // a let, const or class declaration in an enclosing scope (Annex B.3.3).
+                    if (HoistingConflicts(nameAndValue.Key, this.hoistedFunctionDeclaringScopes[nameAndValue.Key]))
+                        continue;
+
                     // Make sure the scope is valid.
                     nameAndValue.Value.Scope.GenerateScopeCreation(generator, optimizationInfo);
 

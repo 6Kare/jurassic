@@ -331,7 +331,7 @@ namespace Jurassic.Compiler
             if (this.CatchPattern != null)
                 this.CatchPattern.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
             else
-                new NameExpression(CatchBlock.Scope, this.CatchVariableName).GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                new NameExpression(CatchBlock.Scope, this.CatchVariableName) { IsInitialization = true }.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
         }
 
         /// <summary>

@@ -29,6 +29,15 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets the block scope shared by the case clauses.  Can be <c>null</c>.
+        /// </summary>
+        public Scope Scope
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
         /// Gets a list of case clauses (including the default clause).
         /// </summary>
         public IList<SwitchCase> CaseClauses
@@ -61,6 +70,13 @@ namespace Jurassic.Compiler
             // Save the switch value in a variable.
             var switchValue = generator.CreateTemporaryVariable(typeof(object));
             generator.StoreVariable(switchValue);
+
+            // The case clauses are evaluated in the scope of the switch block.
+            if (this.Scope != null)
+            {
+                this.Scope.GenerateScopeCreation(generator, optimizationInfo);
+                this.Scope.GenerateHoistedDeclarations(generator, optimizationInfo);
+            }
 
             for (int i = 0; i < this.CaseClauses.Count; i ++)
             {

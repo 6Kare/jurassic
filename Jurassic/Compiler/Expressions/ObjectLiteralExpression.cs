@@ -41,10 +41,16 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         public override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
-            // "{ a = 1 }" is only valid as a destructuring pattern.
+            // "{ a = 1 }" and "{ __proto__: a, __proto__: b }" are only valid as destructuring
+            // patterns.
+            int prototypeSetterCount = 0;
             foreach (var property in this.Properties)
+            {
                 if (property.IsCoverInitializedName)
                     throw new SyntaxErrorException("Invalid shorthand property initializer.", optimizationInfo.SourceSpan.StartLine, optimizationInfo.Source.Path, optimizationInfo.FunctionName);
+                if (property.IsPrototypeSetter && ++prototypeSetterCount > 1)
+                    throw new SyntaxErrorException("Duplicate __proto__ fields are not allowed in object literals.", optimizationInfo.SourceSpan.StartLine, optimizationInfo.Source.Path, optimizationInfo.FunctionName);
+            }
 
             // Create a new object.
             EmitHelpers.LoadScriptEngine(generator);
@@ -66,6 +72,15 @@ namespace Jurassic.Compiler
                     property.Value.GenerateCode(generator, optimizationInfo);
                     EmitConversion.ToAny(generator, property.Value.ResultType);
                     generator.Call(ReflectionHelpers.ReflectionHelpers_CopyDataProperties);
+                    continue;
+                }
+
+                // "__proto__: value" sets the prototype.
+                if (property.IsPrototypeSetter)
+                {
+                    property.Value.GenerateCode(generator, optimizationInfo);
+                    EmitConversion.ToAny(generator, property.Value.ResultType);
+                    generator.Call(ReflectionHelpers.ReflectionHelpers_SetObjectLiteralPrototype);
                     continue;
                 }
 

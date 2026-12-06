@@ -412,6 +412,23 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Marks the names in the given expression that refer to uninitialized parameters (not
+        /// inside nested functions or classes, whose child nodes are not visited).
+        /// </summary>
+        /// <param name="node"> The expression to search.  Can be <c>null</c>. </param>
+        /// <param name="uninitialized"> The names of the uninitialized parameters. </param>
+        private void MarkTemporalDeadZone(AstNode node, HashSet<string> uninitialized)
+        {
+            if (node == null || uninitialized.Count == 0)
+                return;
+            if (node is NameExpression name && uninitialized.Contains(name.Name) &&
+                name.Scope.FindStaticVariable(name.Name)?.Scope == this.BaseScope)
+                name.IsInTemporalDeadZone = true;
+            foreach (var child in node.ChildNodes)
+                MarkTemporalDeadZone(child, uninitialized);
+        }
+
+        /// <summary>
         /// Generates IL for the script.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>
@@ -464,6 +481,20 @@ namespace Jurassic.Compiler
                     ReflectionHelpers.ExecutionContext_CreateUnmappedArgumentsInstance);
                 var arguments = new NameExpression(this.BaseScope, "arguments");
                 arguments.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+            }
+
+            // Parameters are initialized in order, so a default value that refers to its own
+            // parameter or a later one (not inside a nested function) throws a ReferenceError.
+            if (this.Arguments.Any(a => a.DefaultValue != null || a.Pattern != null))
+            {
+                for (int i = 0; i < this.Arguments.Count; i++)
+                {
+                    var uninitialized = new HashSet<string>(this.Arguments.Skip(i + 1).SelectMany(a => a.BoundNames));
+                    if (this.Arguments[i].Pattern == null)
+                        uninitialized.Add(this.Arguments[i].Name);
+                    MarkTemporalDeadZone(this.Arguments[i].DefaultValue, uninitialized);
+                    MarkTemporalDeadZone(this.Arguments[i].Pattern, uninitialized);
+                }
             }
 
             // Transfer the argument values into the scope.

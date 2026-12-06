@@ -43,6 +43,28 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets a value that indicates whether setting the variable initializes it (the
+        /// name in a let, const, class or catch declaration), rather than assigning to it.  An
+        /// assignment to a let, const or class binding that is not initialized yet throws a
+        /// ReferenceError, and an assignment to a const binding throws a TypeError.
+        /// </summary>
+        public bool IsInitialization { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the name refers to a binding that is
+        /// known to be uninitialized when the name is evaluated (a parameter referenced by a
+        /// default value of itself or of an earlier parameter).  Getting the value then throws a
+        /// ReferenceError.
+        /// </summary>
+        public bool IsInTemporalDeadZone { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the name is "let" written with escape
+        /// sequences, which never starts a let declaration.
+        /// </summary>
+        public bool IsEscapedLet { get; set; }
+
+        /// <summary>
         /// Gets the type that results from evaluating this expression.
         /// </summary>
         public override PrimitiveType ResultType
@@ -104,6 +126,18 @@ namespace Jurassic.Compiler
         /// the name is unresolvable; <c>false</c> to output <c>null</c> instead. </param>
         public void GenerateGet(ILGenerator generator, OptimizationInfo optimizationInfo, bool throwIfUnresolvable)
         {
+            if (this.IsInTemporalDeadZone)
+            {
+                // Throw a ReferenceError, keeping the stack consistent for the code that follows.
+                var afterThrow = generator.CreateLabel();
+                generator.LoadNull();
+                generator.Duplicate();
+                generator.BranchIfNotNull(afterThrow);
+                EmitHelpers.EmitThrow(generator, ErrorType.ReferenceError, $"Cannot access '{Name}' before initialization.");
+                generator.DefineLabelPosition(afterThrow);
+                return;
+            }
+
             // If we have allocated an IL variable, use it.
             var variableInfo = Scope.FindStaticVariable(Name);
             if (variableInfo != null && variableInfo.Store != null)
@@ -175,6 +209,21 @@ namespace Jurassic.Compiler
             var variableInfo = Scope.FindStaticVariable(Name);
             if (variableInfo != null && variableInfo.Store != null)
             {
+                if (!this.IsInitialization && variableInfo.Keyword != KeywordToken.Var)
+                {
+                    // An assignment to a let, const or class binding: it must be initialized
+                    // and not constant.
+                    if (variableInfo.Type == PrimitiveType.Any)
+                    {
+                        var afterIf = generator.CreateLabel();
+                        generator.LoadVariable(variableInfo.Store);
+                        generator.BranchIfNotNull(afterIf);
+                        EmitHelpers.EmitThrow(generator, ErrorType.ReferenceError, $"Cannot access '{Name}' before initialization.");
+                        generator.DefineLabelPosition(afterIf);
+                    }
+                    if (variableInfo.Keyword == KeywordToken.Const)
+                        EmitHelpers.EmitThrow(generator, ErrorType.TypeError, $"Illegal assignment to constant variable '{Name}'.");
+                }
                 EmitConversion.Convert(generator, valueType, variableInfo.Type);
                 generator.StoreVariable(variableInfo.Store);
                 return;
@@ -189,7 +238,8 @@ namespace Jurassic.Compiler
             EmitConversion.ToAny(generator, valueType);
             generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
             generator.LoadStringOrNull(optimizationInfo.Source.Path);
-            generator.Call(optimizationInfo.StrictMode ? ReflectionHelpers.RuntimeScope_SetValueStrict : ReflectionHelpers.RuntimeScope_SetValue);
+            generator.Call(this.IsInitialization ? ReflectionHelpers.RuntimeScope_InitializeValue :
+                optimizationInfo.StrictMode ? ReflectionHelpers.RuntimeScope_SetValueStrict : ReflectionHelpers.RuntimeScope_SetValue);
             generator.ReleaseTemporaryVariable(temp);
         }
 

@@ -28,6 +28,7 @@ namespace Jurassic.Compiler
         private bool isGenerator;
         private bool isAsync;
         private bool generatorDeclarationNotAllowed;
+        private bool functionDeclarationIsIfStatementBody;
 
 
 
@@ -507,6 +508,7 @@ namespace Jurassic.Compiler
                 if (this.StrictMode || !isIfStatementBody)
                     throw new SyntaxErrorException("Function declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
                 this.generatorDeclarationNotAllowed = true;
+                this.functionDeclarationIsIfStatementBody = true;
             }
             if (!addingToExistingBlock && this.nextToken == IdentifierToken.Async && GetAsyncFunctionAhead() == AsyncFunctionAhead.Function)
                 throw new SyntaxErrorException("Async function declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
@@ -713,7 +715,22 @@ namespace Jurassic.Compiler
                 throw new SyntaxErrorException("'let' is not allowed here.", this.LineNumber, this.SourcePath);
             if (keyword != KeywordToken.Var && this.currentScope.HasDeclaredVariable(name))
                 throw new SyntaxErrorException($"Identifier '{name}' has already been declared.", this.LineNumber, this.SourcePath);
+            if (keyword == KeywordToken.Var)
+                CheckDeclaration(this.currentScope.TryDeclareVarName(name), name);
+            else
+                CheckDeclaration(this.currentScope.TryDeclareLexicalName(name, Scope.LexicalDeclarationKind.Other, this.StrictMode), name);
             this.currentScope.DeclareVariable(keyword, name);
+        }
+
+        /// <summary>
+        /// Throws a SyntaxError if a declaration conflicts with another one.
+        /// </summary>
+        /// <param name="valid"> <c>false</c> if the declaration conflicts with another one. </param>
+        /// <param name="name"> The declared name. </param>
+        private void CheckDeclaration(bool valid, string name)
+        {
+            if (!valid)
+                throw new SyntaxErrorException($"Identifier '{name}' has already been declared.", this.LineNumber, this.SourcePath);
         }
 
         /// <summary>
@@ -724,7 +741,7 @@ namespace Jurassic.Compiler
         /// <returns> <c>true</c> if the next tokens are "let [" or "let {". </returns>
         private bool IsLetPatternAhead()
         {
-            if (!(this.nextToken is IdentifierToken identifier) || identifier.Name != "let")
+            if (this.nextToken != IdentifierToken.Let)
                 return false;
             int start = this.lexer.BeginLookahead();
             var originalState = this.lexer.ParserExpressionState;
@@ -806,7 +823,7 @@ namespace Jurassic.Compiler
                     element.IsRest = true;
                     var restName = ExpectIdentifier();
                     ValidateVariableName(restName);
-                    element.Target = new NameExpression(this.currentScope, restName);
+                    element.Target = new NameExpression(this.currentScope, restName) { IsInitialization = true };
                     elements.Add(element);
                     if (this.nextToken != PunctuatorToken.RightBrace)
                         throw new SyntaxErrorException("A rest element must be the last element.", this.LineNumber, this.SourcePath);
@@ -826,7 +843,7 @@ namespace Jurassic.Compiler
                     if (!(keyToken is IdentifierToken identifier))
                         throw new SyntaxErrorException($"Expected ':' but found {Token.ToText(this.nextToken)}.", this.LineNumber, this.SourcePath);
                     ValidateVariableName(identifier.Name);
-                    element.Target = new NameExpression(this.currentScope, identifier.Name);
+                    element.Target = new NameExpression(this.currentScope, identifier.Name) { IsInitialization = true };
                 }
                 if (this.nextToken == PunctuatorToken.Assignment)
                 {
@@ -855,7 +872,9 @@ namespace Jurassic.Compiler
                 return ParseBindingPattern();
             var name = ExpectIdentifier();
             ValidateVariableName(name);
-            return new NameExpression(this.currentScope, name);
+
+            // Binding patterns declare their names, so setting them initializes the binding.
+            return new NameExpression(this.currentScope, name) { IsInitialization = true };
         }
 
         /// <summary>
@@ -1052,7 +1071,7 @@ namespace Jurassic.Compiler
                 {
                     // Parse the init statement as an expression.
                     var initExpression = ParseExpression(PunctuatorToken.Semicolon, KeywordToken.In, IdentifierToken.Of);
-                    if (this.nextToken is IdentifierToken && initExpression is NameExpression nameExpression && nameExpression.Name == "let")
+                    if (this.nextToken is IdentifierToken && initExpression is NameExpression nameExpression && nameExpression.Name == "let" && !nameExpression.IsEscapedLet)
                     {
                         initStatement = ParseVarLetOrConst(KeywordToken.Let, consumeKeyword: false, insideForLoop: true);
                     }
@@ -1089,7 +1108,7 @@ namespace Jurassic.Compiler
                             forInOfReference = declaration.Pattern;
                         }
                         else
-                            forInOfReference = new NameExpression(this.currentScope, declaration.VariableName);
+                            forInOfReference = new NameExpression(this.currentScope, declaration.VariableName) { IsInitialization = declaration.Keyword != KeywordToken.Var };
                     }
                 }
                 else if (initStatement is VarLetOrConstStatement initDeclarations &&
@@ -1367,58 +1386,63 @@ namespace Jurassic.Compiler
             // Consume the start brace ({).
             this.Expect(PunctuatorToken.LeftBrace);
 
-            SwitchCase defaultClause = null;
-            while (true)
+            // The case clauses share a block scope.
+            result.Scope = Scope.CreateBlockScope(this.currentScope);
+            using (CreateScopeContext(result.Scope))
             {
-                if (this.nextToken == KeywordToken.Case)
+                SwitchCase defaultClause = null;
+                while (true)
                 {
-                    var caseClause = new SwitchCase();
+                    if (this.nextToken == KeywordToken.Case)
+                    {
+                        var caseClause = new SwitchCase();
 
-                    // Read the case keyword.
-                    this.Expect(KeywordToken.Case);
+                        // Read the case keyword.
+                        this.Expect(KeywordToken.Case);
 
-                    // Parse the case expression.
-                    caseClause.Value = ParseExpression(PunctuatorToken.Colon);
+                        // Parse the case expression.
+                        caseClause.Value = ParseExpression(PunctuatorToken.Colon);
 
-                    // Consume the colon.
-                    this.Expect(PunctuatorToken.Colon);
+                        // Consume the colon.
+                        this.Expect(PunctuatorToken.Colon);
 
-                    // Zero or more statements can be added to the case statement.
-                    while (this.nextToken != KeywordToken.Case && this.nextToken != KeywordToken.Default && this.nextToken != PunctuatorToken.RightBrace)
-                        caseClause.BodyStatements.Add(ParseStatement(addingToExistingBlock: true));
+                        // Zero or more statements can be added to the case statement.
+                        while (this.nextToken != KeywordToken.Case && this.nextToken != KeywordToken.Default && this.nextToken != PunctuatorToken.RightBrace)
+                            caseClause.BodyStatements.Add(ParseStatement(addingToExistingBlock: true));
 
-                    // Add the case clause to the switch statement.
-                    result.CaseClauses.Add(caseClause);
-                }
-                else if (this.nextToken == KeywordToken.Default)
-                {
-                    // Make sure this is the only default clause.
-                    if (defaultClause != null)
-                        throw new SyntaxErrorException("Only one default clause is allowed.", this.LineNumber, this.SourcePath);
+                        // Add the case clause to the switch statement.
+                        result.CaseClauses.Add(caseClause);
+                    }
+                    else if (this.nextToken == KeywordToken.Default)
+                    {
+                        // Make sure this is the only default clause.
+                        if (defaultClause != null)
+                            throw new SyntaxErrorException("Only one default clause is allowed.", this.LineNumber, this.SourcePath);
 
-                    defaultClause = new SwitchCase();
+                        defaultClause = new SwitchCase();
 
-                    // Read the case keyword.
-                    this.Expect(KeywordToken.Default);
+                        // Read the case keyword.
+                        this.Expect(KeywordToken.Default);
 
-                    // Consume the colon.
-                    this.Expect(PunctuatorToken.Colon);
+                        // Consume the colon.
+                        this.Expect(PunctuatorToken.Colon);
 
-                    // Zero or more statements can be added to the case statement.
-                    while (this.nextToken != KeywordToken.Case && this.nextToken != KeywordToken.Default && this.nextToken != PunctuatorToken.RightBrace)
-                        defaultClause.BodyStatements.Add(ParseStatement(addingToExistingBlock: true));
+                        // Zero or more statements can be added to the case statement.
+                        while (this.nextToken != KeywordToken.Case && this.nextToken != KeywordToken.Default && this.nextToken != PunctuatorToken.RightBrace)
+                            defaultClause.BodyStatements.Add(ParseStatement(addingToExistingBlock: true));
 
-                    // Add the default clause to the switch statement.
-                    result.CaseClauses.Add(defaultClause);
-                }
-                else if (this.nextToken == PunctuatorToken.RightBrace)
-                {
-                    break;
-                }
-                else
-                {
-                    // Statements cannot be added directly after the switch.
-                    throw new SyntaxErrorException("Expected 'case' or 'default'.", this.LineNumber, this.SourcePath);
+                        // Add the default clause to the switch statement.
+                        result.CaseClauses.Add(defaultClause);
+                    }
+                    else if (this.nextToken == PunctuatorToken.RightBrace)
+                    {
+                        break;
+                    }
+                    else
+                    {
+                        // Statements cannot be added directly after the switch.
+                        throw new SyntaxErrorException("Expected 'case' or 'default'.", this.LineNumber, this.SourcePath);
+                    }
                 }
             }
 
@@ -1503,6 +1527,7 @@ namespace Jurassic.Compiler
                         {
                             if (catchScope.HasDeclaredVariable(name))
                                 throw new SyntaxErrorException($"Identifier '{name}' has already been declared.", this.LineNumber, this.SourcePath);
+                            CheckDeclaration(catchScope.TryDeclareLexicalName(name, Scope.LexicalDeclarationKind.Other, this.StrictMode), name);
                             catchScope.DeclareVariable(KeywordToken.Let, name);
                         }
                         this.Expect(PunctuatorToken.RightParenthesis);
@@ -1517,11 +1542,14 @@ namespace Jurassic.Compiler
                         // Read the right parenthesis.
                         this.Expect(PunctuatorToken.RightParenthesis);
 
-                        // Parse the statements inside the catch block.
-                        result.CatchBlock = ParseBlock();
+                        // Add the catch variable to the scope of the catch block (before parsing
+                        // the block, so that conflicting declarations in it are detected).
+                        var catchScope = Scope.CreateBlockScope(this.currentScope);
+                        catchScope.TryDeclareLexicalName(result.CatchVariableName, Scope.LexicalDeclarationKind.SimpleCatchParameter, this.StrictMode);
+                        catchScope.DeclareVariable(KeywordToken.Let, result.CatchVariableName);
 
-                        // Add the catch variable to the scope.
-                        result.CatchBlock.Scope.DeclareVariable(KeywordToken.Let, result.CatchVariableName);
+                        // Parse the statements inside the catch block.
+                        result.CatchBlock = ParseBlock(catchScope);
                     }
                 }
             }
@@ -1589,6 +1617,8 @@ namespace Jurassic.Compiler
             bool isGenerator = false;
             bool generatorNotAllowed = this.generatorDeclarationNotAllowed;
             this.generatorDeclarationNotAllowed = false;
+            bool isIfStatementBody = this.functionDeclarationIsIfStatementBody;
+            this.functionDeclarationIsIfStatementBody = false;
             if (this.nextToken == PunctuatorToken.Multiply)
             {
                 if (generatorNotAllowed)
@@ -1610,6 +1640,18 @@ namespace Jurassic.Compiler
                         codeContext: CodeContext.Function,
                         isGenerator: isGenerator,
                         isAsync: isAsync);
+
+            // A function declared in a block is a lexical declaration of the block; otherwise it
+            // is like a var declaration.  The body of an if statement is like a block of its own
+            // (Annex B.3.4), so a declaration there conflicts with nothing.
+            if (isIfStatementBody)
+            {
+            }
+            else if (this.currentScope.IsBlock)
+                CheckDeclaration(this.currentScope.TryDeclareLexicalName(functionName,
+                    isGenerator || isAsync ? Scope.LexicalDeclarationKind.Other : Scope.LexicalDeclarationKind.PlainFunction, this.StrictMode), functionName);
+            else
+                CheckDeclaration(this.currentScope.TryDeclareVarName(functionName), functionName);
 
             // Add the function to the top-level scope.
             this.currentScope.DeclareVariable(KeywordToken.Var, functionName, hoistedFunction: expression);
@@ -1856,7 +1898,7 @@ namespace Jurassic.Compiler
                 // Read the rest of the statement.
                 return ParseStatementNoNewContext();
             }
-            else if (this.nextToken is IdentifierToken && expression is NameExpression nameExpression && nameExpression.Name == "let")
+            else if (this.nextToken is IdentifierToken && expression is NameExpression nameExpression && nameExpression.Name == "let" && !nameExpression.IsEscapedLet)
             {
                 return ParseVarLetOrConst(KeywordToken.Let, consumeKeyword: false);
             }
@@ -2094,7 +2136,7 @@ namespace Jurassic.Compiler
                             break;
 
                         // Check for 'let' contextual keyword.
-                        if (root is NameExpression nameExpression && nameExpression.Name == "let" && this.nextToken is IdentifierToken)
+                        if (root is NameExpression nameExpression && nameExpression.Name == "let" && !nameExpression.IsEscapedLet && this.nextToken is IdentifierToken)
                             break;
 
                         throw new SyntaxErrorException(string.Format("Expected operator but found {0}", Token.ToText(this.nextToken)), this.LineNumber, this.SourcePath);
@@ -2129,7 +2171,10 @@ namespace Jurassic.Compiler
                     {
                         // If the token is an identifier, convert it to a NameExpression.
                         var identifierName = ((IdentifierToken)this.nextToken).Name;
-                        terminal = new NameExpression(this.currentScope, identifierName);
+                        terminal = new NameExpression(this.currentScope, identifierName)
+                        {
+                            IsEscapedLet = identifierName == "let" && this.nextToken != IdentifierToken.Let,
+                        };
 
                         // In an async function, "await" (written with escape sequences) cannot
                         // be an identifier.
@@ -2619,7 +2664,10 @@ namespace Jurassic.Compiler
                         FunctionExpression.InferName(propertyValue, propertyName.StaticName);
 
                     // Add the property to the list.
-                    properties.Add(new PropertyDeclaration(propertyName, propertyValue));
+                    properties.Add(new PropertyDeclaration(propertyName, propertyValue)
+                    {
+                        IsPrototypeSetter = propertyName.HasStaticName && propertyName.StaticName == "__proto__",
+                    });
                 }
 
                 // Read past the comma.
@@ -3306,9 +3354,10 @@ namespace Jurassic.Compiler
             this.Consume();
 
             // For 'class A' construct an expression like 'A = class A'.
+            CheckDeclaration(this.currentScope.TryDeclareLexicalName(className, Scope.LexicalDeclarationKind.Other, this.StrictMode), className);
             this.currentScope.DeclareVariable(KeywordToken.Let, className);
             var result = new ExpressionStatement(this.labelsForCurrentStatement,
-                new AssignmentExpression(this.currentScope, className, classExpression));
+                new AssignmentExpression(this.currentScope, className, classExpression, isInitialization: true));
             result.SourceSpan = new SourceCodeSpan(startPosition, this.PositionBeforeWhitespace);
             return result;
         }

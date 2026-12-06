@@ -108,6 +108,9 @@ namespace Jurassic.Library
                         functionContainer: this);
                 }
 
+                // In the constructor, "super.x" refers to the prototype of the prototype object.
+                context.HomeObject = this.InstancePrototype;
+
                 // Call the function.
                 var result = this.constructor.Body(context, argumentValues);
 

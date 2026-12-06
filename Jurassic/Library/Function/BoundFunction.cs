@@ -20,7 +20,7 @@ namespace Jurassic.Library
         /// <param name="boundThis"> The value of the "this" parameter when the target function is called. </param>
         /// <param name="boundArguments"> Zero or more bound argument values. </param>
         internal BoundFunction(FunctionInstance targetFunction, object boundThis, object[] boundArguments)
-            : base(targetFunction.Prototype)
+            : base(targetFunction.Engine, targetFunction.Prototype)
         {
             if (targetFunction == null)
                 throw new ArgumentNullException(nameof(targetFunction));

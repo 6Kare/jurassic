@@ -170,7 +170,7 @@ namespace Jurassic.Compiler
         public AssignmentExpression CreateAssignment(Scope scope, Expression value)
         {
             if (this.Pattern == null)
-                return new AssignmentExpression(scope, this.VariableName, value);
+                return new AssignmentExpression(scope, this.VariableName, value, isInitialization: this.Keyword != KeywordToken.Var);
             var result = new AssignmentExpression(Operator.Assignment);
             result.Push(this.Pattern);
             result.Push(value);

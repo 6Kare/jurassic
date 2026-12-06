@@ -183,8 +183,20 @@ namespace Jurassic.Compiler
         /// </summary>
         public ObjectInstance SuperValue
         {
-            get { return FunctionContainer?.Prototype; }
+            get
+            {
+                // An arrow function uses the home object of the enclosing function.
+                if (ThisBindingStatus == BindingStatus.Lexical)
+                    return lexicalContext.SuperValue;
+                return (HomeObject ?? FunctionContainer)?.Prototype;
+            }
         }
+
+        /// <summary>
+        /// Gets or sets the object whose prototype "super.x" refers to, if it is not the function
+        /// container: the prototype object of a class, for its constructor.
+        /// </summary>
+        internal ObjectInstance HomeObject { get; set; }
 
         /// <summary>
         /// Corresponds to a super(...argumentValues) call.
@@ -197,13 +209,13 @@ namespace Jurassic.Compiler
             if (ThisBindingStatus == BindingStatus.Lexical)
                 return lexicalContext.CallSuperClass(argumentValues);
 
-            if (ThisBindingStatus != BindingStatus.Uninitialized)
-                throw new JavaScriptException(ErrorType.ReferenceError, "Super constructor may only be called once.");
-
             if (FunctionContainer.Prototype is FunctionInstance super)
             {
-                // Call the base class constructor.
+                // Call the base class constructor.  Calling super() twice calls it twice, then
+                // throws.
                 var result = super.ConstructLateBound(NewTarget, argumentValues);
+                if (ThisBindingStatus != BindingStatus.Uninitialized)
+                    throw new JavaScriptException(ErrorType.ReferenceError, "Super constructor may only be called once.");
                 ThisBindingStatus = BindingStatus.Initialized;
                 thisValue = result;
                 return result;

@@ -138,6 +138,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo ReflectionHelpers_CreateAsyncGeneratorFunction;
         internal static MethodInfo ReflectionHelpers_GetFunctionName;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralValue;
+        internal static MethodInfo ReflectionHelpers_SetObjectLiteralPrototype;
         internal static MethodInfo ReflectionHelpers_CopyDataProperties;
         internal static ConstructorInfo List_Object_Constructor;
         internal static MethodInfo List_Object_Add;
@@ -184,6 +185,8 @@ namespace Jurassic.Compiler
         internal static MethodInfo RuntimeScope_GetValueNoThrow;
         internal static MethodInfo RuntimeScope_SetValue;
         internal static MethodInfo RuntimeScope_SetValueStrict;
+        internal static MethodInfo RuntimeScope_InitializeValue;
+        internal static MethodInfo RuntimeScope_CreatePerIterationCopy;
         internal static MethodInfo RuntimeScope_Delete;
         internal static MethodInfo RuntimeScope_With;
         internal static MethodInfo RuntimeScope_ImplicitThis;
@@ -326,6 +329,7 @@ namespace Jurassic.Compiler
 
             // Object literals
             ReflectionHelpers_SetObjectLiteralValue = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralValue", typeof(ObjectInstance), typeof(object), typeof(object));
+            ReflectionHelpers_SetObjectLiteralPrototype = GetStaticMethod(typeof(ReflectionHelpers), nameof(SetObjectLiteralPrototype), typeof(ObjectInstance), typeof(object));
             ReflectionHelpers_SetObjectLiteralGetter = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralGetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
             ReflectionHelpers_SetObjectLiteralSetter = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralSetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
             ReflectionHelpers_CopyDataProperties = GetStaticMethod(typeof(ReflectionHelpers), nameof(CopyDataProperties), typeof(ObjectInstance), typeof(object));
@@ -385,6 +389,8 @@ namespace Jurassic.Compiler
             RuntimeScope_GetValueNoThrow = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetValueNoThrow), typeof(string), typeof(int), typeof(string));
             RuntimeScope_SetValue = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetValue), typeof(string), typeof(object), typeof(int), typeof(string));
             RuntimeScope_SetValueStrict = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetValueStrict), typeof(string), typeof(object), typeof(int), typeof(string));
+            RuntimeScope_InitializeValue = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.InitializeValue), typeof(string), typeof(object), typeof(int), typeof(string));
+            RuntimeScope_CreatePerIterationCopy = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.CreatePerIterationCopy));
             RuntimeScope_Delete = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.Delete), typeof(string));
             RuntimeScope_With = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.With), typeof(object));
             RuntimeScope_ImplicitThis = GetInstanceMethod(typeof(RuntimeScope), "get_" + nameof(RuntimeScope.ImplicitThis));
@@ -513,6 +519,20 @@ namespace Jurassic.Compiler
         public static void SetObjectLiteralValue(ObjectInstance obj, object key, object value)
         {
             obj.DefineProperty(key, new PropertyDescriptor(value, PropertyAttributes.FullAccess), throwOnError: false);
+        }
+
+        /// <summary>
+        /// Sets the prototype of an object literal ("__proto__: value"), if the value is an
+        /// object or null (Annex B.3.1).
+        /// </summary>
+        /// <param name="obj"> The object literal. </param>
+        /// <param name="value"> The new prototype. </param>
+        public static void SetObjectLiteralPrototype(ObjectInstance obj, object value)
+        {
+            if (value is ObjectInstance prototype)
+                obj.SetPrototype(prototype, throwOnError: false);
+            else if (value == Null.Value)
+                obj.SetPrototype(null, throwOnError: false);
         }
 
         /// <summary>

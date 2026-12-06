@@ -172,6 +172,10 @@ namespace UnitTests
             // length
             Assert.AreEqual(1, Evaluate("Function.prototype.bind.length"));
 
+            // A bound function has the prototype of the target function, even null.
+            Assert.AreEqual(true, Evaluate("var f = function() { }; Object.setPrototypeOf(f, null); Object.getPrototypeOf(Function.prototype.bind.call(f)) === null"));
+            Assert.AreEqual(true, Evaluate("var p = { }, f = function() { }; Object.setPrototypeOf(f, p); Object.getPrototypeOf(Function.prototype.bind.call(f)) === p"));
+
             // Caller and arguments throw a TypeError exception.
             Assert.AreEqual("TypeError", EvaluateExceptionType(@"
                 function foo() { return bar.arguments; }

@@ -49,5 +49,12 @@
         /// expression.
         /// </summary>
         public bool IsCoverInitializedName { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the property is "__proto__: value" (the
+        /// name is not computed or shorthand), which sets the prototype of the object instead of
+        /// defining a property (Annex B.3.1).
+        /// </summary>
+        public bool IsPrototypeSetter { get; set; }
     }
 }
