@@ -89,9 +89,9 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return ((PromiseConstructor)thisObj).Race(Undefined.Value);
 				default:
-					return ((PromiseConstructor)thisObj).Race(TypeConverter.ToObject(engine, args[0]));
+					return ((PromiseConstructor)thisObj).Race(args[0]);
 			}
 		}
 
@@ -103,9 +103,9 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return ((PromiseConstructor)thisObj).All(Undefined.Value);
 				default:
-					return ((PromiseConstructor)thisObj).All(TypeConverter.ToObject(engine, args[0]));
+					return ((PromiseConstructor)thisObj).All(args[0]);
 			}
 		}
 

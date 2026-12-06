@@ -168,143 +168,23 @@ namespace Jurassic.Library
         /// settle. All elements of the passed iterable are resolved to promises.
         /// </summary>
         /// <param name="iterable"> An iterable object such as an Array. </param>
-        /// <returns></returns>
+        /// <returns> A new promise. </returns>
         [JSInternalFunction(Name = "race")]
-        public PromiseInstance Race(ObjectInstance iterable)
+        public PromiseInstance Race(object iterable)
         {
-            if (iterable == null)
-                throw new JavaScriptException(ErrorType.TypeError, "The parameter must be an iterable.");
-
-            var promises = TypeUtilities.ForOf(Engine, iterable);
-
-            var result = new PromiseInstance(Engine.Promise.InstancePrototype);
-            foreach (var promiseOrValue in promises)
-                Resolve(promiseOrValue).Then(result.ResolveFunction, result.RejectFunction);
-            return result;
+            return PerformCombinator(iterable, CombinatorKind.Race);
         }
 
         /// <summary>
-        /// Returns a Promise. It takes one argument: a list of Promises that determine whether
-        /// the new Promise is fulfilled or rejected.
+        /// Returns a promise that is fulfilled with an array of the values of the promises in the
+        /// iterable once all of them are fulfilled, or rejected as soon as one of them is rejected.
         /// </summary>
         /// <param name="iterable"> An iterable object such as an Array. </param>
-        /// <returns></returns>
+        /// <returns> A new promise. </returns>
         [JSInternalFunction(Name = "all")]
-        public PromiseInstance All(ObjectInstance iterable)
+        public PromiseInstance All(object iterable)
         {
-            if (iterable == null)
-                throw new JavaScriptException(ErrorType.TypeError, "The parameter must be an iterable.");
-
-            var promises = TypeUtilities.ForOf(iterable.Engine, iterable).ToList();
-            var results = Engine.Array.Construct(new object[promises.Count]);
-            var count = promises.Count;
-
-            var promise = new PromiseInstance(iterable.Engine.Promise.InstancePrototype);
-
-            // The promise is resolved immediately if the iterable is empty.
-            if (promises.Count == 0)
-            {
-                promise.Resolve(results);
-                return promise;
-            }
-
-            for (var i = 0; i < promises.Count; i++)
-            {
-                if (promise.State != PromiseState.Pending) break;
-
-                if (promises[i] is PromiseInstance p)
-                {
-                    if (p.State == PromiseState.Rejected)
-                    {
-                        promise.Reject(p.Result);
-                        break;
-                    }
-                    else if (p.State == PromiseState.Fulfilled)
-                    {
-                        results[i] = p.Result;
-                        if (--count == 0)
-                        {
-                            promise.Resolve(results);
-                            break;
-                        }
-                        continue;
-                    }
-
-                    var j = i; // Some C# versions need this.
-                    p.Then(new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
-                    {
-                        if (promise.State != PromiseState.Pending)
-                            return Undefined.Value;
-
-                        results[j] = args[0];
-
-                        if (--count == 0)
-                        {
-                            promise.Resolve(results);
-                        }
-                        return Undefined.Value;
-                    }),
-                        new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
-                        {
-                            promise.Reject(args[0]);
-                            return Undefined.Value;
-                        }));
-
-                    continue;
-                }
-                else if (promises[i] is ObjectInstance obj && obj.HasProperty("then"))
-                {
-                    FunctionInstance then;
-                    try
-                    {
-                        then = obj.GetPropertyValue("then") as FunctionInstance;
-                    }
-                    catch (JavaScriptException jex)
-                    {
-                        promise.Reject(jex.GetErrorObject(Engine));
-                        break;
-                    }
-
-                    if (then != null)
-                    {
-                        try
-                        {
-                            var j = i; // Some C# versions need this.
-                            var resolve = new ClrStubFunction(iterable.Engine.Function.InstancePrototype, (engine, ths, arg) =>
-                            {
-                                if (promise.State != PromiseState.Pending) return Undefined.Value;
-
-                                results[j] = arg.Length == 0
-                                    ? Undefined.Value
-                                    : arg[0];
-
-                                if (--count == 0)
-                                {
-                                    promise.Resolve(results);
-                                }
-                                return Undefined.Value;
-                            });
-
-                            then.Call(obj, resolve, promise.RejectFunction);
-                            continue;
-                        }
-                        catch (JavaScriptException jex)
-                        {
-                            promise.Reject(jex.GetErrorObject(Engine));
-                            break;
-                        }
-                    }
-                }
-
-                results[i] = promises[i];
-                if (--count == 0)
-                {
-                    promise.Resolve(results);
-                    break;
-                }
-            }
-
-            return promise;
+            return PerformCombinator(iterable, CombinatorKind.All);
         }
 
         /// <summary>
@@ -316,7 +196,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "allSettled")]
         public PromiseInstance AllSettled(object iterable)
         {
-            return PerformCombinator(iterable, isAny: false);
+            return PerformCombinator(iterable, CombinatorKind.AllSettled);
         }
 
         /// <summary>
@@ -328,7 +208,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "any")]
         public PromiseInstance Any(object iterable)
         {
-            return PerformCombinator(iterable, isAny: true);
+            return PerformCombinator(iterable, CombinatorKind.Any);
         }
 
         /// <summary>
@@ -371,18 +251,43 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// Implements Promise.allSettled and Promise.any.
+        /// The Promise functions implemented by <see cref="PerformCombinator"/>.
+        /// </summary>
+        private enum CombinatorKind
+        {
+            All,
+            AllSettled,
+            Any,
+            Race,
+        }
+
+        /// <summary>
+        /// Implements Promise.all, Promise.allSettled, Promise.any and Promise.race
+        /// (PerformPromiseAll, PerformPromiseAllSettled, PerformPromiseAny and PerformPromiseRace).
+        /// The iterator is stepped one value at a time, so an infinite iterator does not hang if
+        /// resolving or subscribing to a value throws.
         /// </summary>
         /// <param name="iterable"> An iterable of promises or values. </param>
-        /// <param name="isAny"> <c>true</c> for Promise.any, <c>false</c> for Promise.allSettled. </param>
+        /// <param name="kind"> The function to implement. </param>
         /// <returns> A new promise. </returns>
-        private PromiseInstance PerformCombinator(object iterable, bool isAny)
+        private PromiseInstance PerformCombinator(object iterable, CombinatorKind kind)
         {
             var promise = new PromiseInstance(this.InstancePrototype);
             IteratorRecord iterator = null;
             bool iteratorDone = false;
             var values = new List<object>();
             int remaining = 1;
+
+            // Settles the promise once every element has been fulfilled (all), settled
+            // (allSettled) or rejected (any).
+            void Finish()
+            {
+                if (kind == CombinatorKind.Any)
+                    promise.Reject(Engine.AggregateError.Create(values, "All promises were rejected"));
+                else
+                    promise.Resolve(Engine.Array.New(values.ToArray()));
+            }
+
             try
             {
                 if (!(this["resolve"] is FunctionInstance resolveFunction))
@@ -406,31 +311,48 @@ namespace Jurassic.Library
                         break;
                     }
 
+                    // The element functions of one element share these variables.
                     int index = values.Count;
-                    values.Add(Undefined.Value);
-                    var nextPromise = TypeConverter.ToObject(Engine, resolveFunction.CallLateBound(this, iterator.Current));
                     bool alreadyCalled = false;
-                    FunctionInstance onFulfilled, onRejected;
-                    if (isAny)
+                    FunctionInstance CreateElementFunction(Func<object, object> toValue)
                     {
-                        onFulfilled = promise.ResolveFunction;
-                        onRejected = new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
+                        return new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
                         {
                             if (alreadyCalled)
                                 return Undefined.Value;
                             alreadyCalled = true;
-                            values[index] = args.Length > 0 ? args[0] : Undefined.Value;
+                            values[index] = toValue(args.Length > 0 ? args[0] : Undefined.Value);
                             if (--remaining == 0)
-                                promise.Reject(engine.AggregateError.Create(values, "All promises were rejected"));
+                                Finish();
                             return Undefined.Value;
                         });
                     }
-                    else
+
+                    if (kind != CombinatorKind.Race)
+                        values.Add(Undefined.Value);
+                    var nextPromise = TypeConverter.ToObject(Engine, resolveFunction.CallLateBound(this, iterator.Current));
+                    FunctionInstance onFulfilled, onRejected;
+                    switch (kind)
                     {
-                        onFulfilled = CreateSettledFunction(promise, values, index, () => alreadyCalled, () => alreadyCalled = true, () => --remaining, "fulfilled", "value");
-                        onRejected = CreateSettledFunction(promise, values, index, () => alreadyCalled, () => alreadyCalled = true, () => --remaining, "rejected", "reason");
+                        case CombinatorKind.All:
+                            onFulfilled = CreateElementFunction(value => value);
+                            onRejected = promise.RejectFunction;
+                            break;
+                        case CombinatorKind.AllSettled:
+                            onFulfilled = CreateElementFunction(value => CreateSettledResult("fulfilled", "value", value));
+                            onRejected = CreateElementFunction(reason => CreateSettledResult("rejected", "reason", reason));
+                            break;
+                        case CombinatorKind.Any:
+                            onFulfilled = promise.ResolveFunction;
+                            onRejected = CreateElementFunction(reason => reason);
+                            break;
+                        default:
+                            onFulfilled = promise.ResolveFunction;
+                            onRejected = promise.RejectFunction;
+                            break;
                     }
-                    remaining++;
+                    if (kind != CombinatorKind.Race)
+                        remaining++;
                     if (!(nextPromise["then"] is FunctionInstance then))
                         throw new JavaScriptException(ErrorType.TypeError, "The 'then' property is not a function.");
                     then.CallLateBound(nextPromise, onFulfilled, onRejected);
@@ -444,35 +366,20 @@ namespace Jurassic.Library
                 return promise;
             }
 
-            if (--remaining == 0)
-            {
-                if (isAny)
-                    promise.Reject(Engine.AggregateError.Create(values, "All promises were rejected"));
-                else
-                    promise.Resolve(Engine.Array.New(values.ToArray()));
-            }
+            if (kind != CombinatorKind.Race && --remaining == 0)
+                Finish();
             return promise;
         }
 
         /// <summary>
-        /// Creates a resolve or reject element function for Promise.allSettled.
+        /// Creates an element of the array that Promise.allSettled is fulfilled with.
         /// </summary>
-        private ClrStubFunction CreateSettledFunction(PromiseInstance promise, List<object> values, int index,
-            Func<bool> getAlreadyCalled, Action setAlreadyCalled, Func<int> decrementRemaining, string status, string valueKey)
+        private ObjectInstance CreateSettledResult(string status, string valueKey, object value)
         {
-            return new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
-            {
-                if (getAlreadyCalled())
-                    return Undefined.Value;
-                setAlreadyCalled();
-                var result = engine.Object.Construct();
-                result["status"] = status;
-                result[valueKey] = args.Length > 0 ? args[0] : Undefined.Value;
-                values[index] = result;
-                if (decrementRemaining() == 0)
-                    promise.Resolve(engine.Array.New(values.ToArray()));
-                return Undefined.Value;
-            });
+            var result = Engine.Object.Construct();
+            result["status"] = status;
+            result[valueKey] = value;
+            return result;
         }
     }
 }

@@ -102,14 +102,6 @@ namespace Jurassic.TestSuiteRunner
         /// </summary>
         private static readonly HashSet<string> MemoryIntensiveTests = new HashSet<string>(StringComparer.Ordinal)
         {
-            // Promise.all and Promise.race collect the whole (infinite) iterator before
-            // resolving its values.
-            "built-ins/Promise/all/invoke-resolve-error-close.js",
-            "built-ins/Promise/all/invoke-then-error-close.js",
-            "built-ins/Promise/all/invoke-then-get-error-close.js",
-            "built-ins/Promise/race/invoke-resolve-error-close.js",
-            "built-ins/Promise/race/invoke-then-error-close.js",
-            "built-ins/Promise/race/invoke-then-get-error-close.js",
             "staging/sm/Array/from_basics.js",
             "staging/sm/String/replace-math.js",
             "staging/sm/regress/regress-610026.js",

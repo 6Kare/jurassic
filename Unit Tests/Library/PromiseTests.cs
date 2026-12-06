@@ -903,7 +903,10 @@ namespace UnitTests
                         then: function(resolve, reject) { complete3 = [ resolve, reject ]; }
                     };
                     var promise = Promise.all([promise1, promise2, promise3]).then(function(r) { throw r }, function(r) { throw r });
-                    complete1[0](2);
+                    // The thenables' then methods are called in a job, after Promise.all returns.
+                    Promise.resolve().then(function() {
+                        complete1[0](2);
+                    });
                 })()");
             Assert.AreEqual(0, (int)testingContext.Length);
 
@@ -941,8 +944,11 @@ namespace UnitTests
                         then: function(resolve, reject) { complete3 = [ resolve, reject ]; }
                     };
                     var promise = Promise.all([promise1, promise2, promise3]).then(function(r) { throw r }, function(r) { throw r });
-                    complete1[0](2);
-                    complete2[0](3);
+                    // The thenables' then methods are called in a job, after Promise.all returns.
+                    Promise.resolve().then(function() {
+                        complete1[0](2);
+                        complete2[0](3);
+                    });
                 })()");
             Assert.AreEqual(0, (int)testingContext.Length);
 
@@ -962,9 +968,12 @@ namespace UnitTests
                         then: function(resolve, reject) { complete3 = [ resolve, reject ]; }
                     };
                     var promise = Promise.all([promise1, promise2, promise3]).then(function(r) { testingContext.push(r) }, function(r) { throw r });
-                    complete3[0](4);
-                    complete1[0](2);
-                    complete2[0](3);
+                    // The thenables' then methods are called in a job, after Promise.all returns.
+                    Promise.resolve().then(function() {
+                        complete3[0](4);
+                        complete1[0](2);
+                        complete2[0](3);
+                    });
                 })()");
             Assert.AreEqual(1, (int)testingContext.Length);
             arrayInstance = testingContext[0] as ArrayInstance;
@@ -989,8 +998,11 @@ namespace UnitTests
                         then: function(resolve, reject) { resolve(4) }
                     };
                     var promise = Promise.all([promise1, promise2, promise3]).then(function(r) { testingContext.push(r) }, function(r) { throw r });
-                    complete1[0](2);
-                    complete2[0](3);
+                    // The thenables' then methods are called in a job, after Promise.all returns.
+                    Promise.resolve().then(function() {
+                        complete1[0](2);
+                        complete2[0](3);
+                    });
                 })()");
             Assert.AreEqual(1, (int)testingContext.Length);
             arrayInstance = testingContext[0] as ArrayInstance;
@@ -1030,7 +1042,10 @@ namespace UnitTests
                         then: function(resolve, reject) { complete1 = [ resolve, reject ]; }
                     };
                     var promise = Promise.all([promise1, 3, 4]).then(function(r) { testingContext.push(r) }, function(r) { throw r });
-                    complete1[0](2);
+                    // The thenables' then methods are called in a job, after Promise.all returns.
+                    Promise.resolve().then(function() {
+                        complete1[0](2);
+                    });
                 })()");
             Assert.AreEqual(1, (int)testingContext.Length);
             arrayInstance = testingContext[0] as ArrayInstance;
@@ -1056,7 +1071,10 @@ namespace UnitTests
                         then: function(resolve, reject) { complete3 = [ resolve, reject ]; }
                     };
                     var promise = Promise.all([promise1, promise2, promise3]).then(function(r) { throw r }, function(r) { testingContext.push(r) });
-                    complete1[1](2);
+                    // The thenables' then methods are called in a job, after Promise.all returns.
+                    Promise.resolve().then(function() {
+                        complete1[1](2);
+                    });
                 })()");
             Assert.AreEqual(1, (int)testingContext.Length);
             Assert.AreEqual(2, (int)testingContext[0]);
@@ -1077,8 +1095,11 @@ namespace UnitTests
                         then: function(resolve, reject) { complete3 = [ resolve, reject ]; }
                     };
                     var promise = Promise.all([promise1, promise2, promise3]).then(function(r) { throw r }, function(r) { testingContext.push(r) });
-                    complete2[0](3);
-                    complete1[1](2);
+                    // The thenables' then methods are called in a job, after Promise.all returns.
+                    Promise.resolve().then(function() {
+                        complete2[0](3);
+                        complete1[1](2);
+                    });
                 })()");
             Assert.AreEqual(1, (int)testingContext.Length);
             Assert.AreEqual(2, (int)testingContext[0]);
@@ -1095,7 +1116,10 @@ namespace UnitTests
                         then: function(resolve, reject) { complete3 = [ resolve, reject ]; }
                     };
                     var promise = Promise.all([promise1, 3, promise3]).then(function(r) { throw r }, function(r) { testingContext.push(r) });
-                    complete1[1](2);
+                    // The thenables' then methods are called in a job, after Promise.all returns.
+                    Promise.resolve().then(function() {
+                        complete1[1](2);
+                    });
                 })()");
             Assert.AreEqual(1, (int)testingContext.Length);
             Assert.AreEqual(2, (int)testingContext[0]);
