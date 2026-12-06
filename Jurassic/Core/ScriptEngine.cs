@@ -329,6 +329,7 @@ namespace Jurassic
                     });
                     generatorPrototype.DefineProperty("constructor", new Library.PropertyDescriptor(functionPrototype, PropertyAttributes.Configurable), throwOnError: false);
                     this.generatorPrototype = generatorPrototype;
+                    new DynamicFunctionConstructor(this, "GeneratorFunction", functionPrototype, isGenerator: true, isAsync: false);
                     this.generatorFunctionPrototype = functionPrototype;
                 }
                 return this.generatorFunctionPrototype;
@@ -362,6 +363,7 @@ namespace Jurassic
                     {
                         new PropertyNameAndValue(Library.Symbol.ToStringTag, "AsyncFunction", PropertyAttributes.Configurable),
                     });
+                    new DynamicFunctionConstructor(this, "AsyncFunction", functionPrototype, isGenerator: false, isAsync: true);
                     this.asyncFunctionPrototype = functionPrototype;
                 }
                 return this.asyncFunctionPrototype;
@@ -407,6 +409,7 @@ namespace Jurassic
                     });
                     generatorPrototype.DefineProperty("constructor", new Library.PropertyDescriptor(functionPrototype, PropertyAttributes.Configurable), throwOnError: false);
                     this.asyncGeneratorPrototype = generatorPrototype;
+                    new DynamicFunctionConstructor(this, "AsyncGeneratorFunction", functionPrototype, isGenerator: true, isAsync: true);
                     this.asyncGeneratorFunctionPrototype = functionPrototype;
                 }
                 return this.asyncGeneratorFunctionPrototype;

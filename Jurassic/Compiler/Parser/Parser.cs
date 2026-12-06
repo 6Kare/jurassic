@@ -184,6 +184,35 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Makes the parser read the body of a generator or async function (used for functions
+        /// created from source text, e.g. by the GeneratorFunction constructor).
+        /// </summary>
+        /// <param name="isGenerator"> <c>true</c> if the body is a generator body. </param>
+        /// <param name="isAsync"> <c>true</c> if the body is an async body. </param>
+        internal void SetFunctionKind(bool isGenerator, bool isAsync)
+        {
+            this.isGenerator = isGenerator;
+            this.isAsync = isAsync;
+        }
+
+        /// <summary>
+        /// Throws a syntax error if the parameters of a generator contain "yield", or the
+        /// parameters of an async function contain "await".
+        /// </summary>
+        /// <param name="arguments"> The parameters. </param>
+        /// <param name="isGenerator"> <c>true</c> for a generator. </param>
+        /// <param name="isAsync"> <c>true</c> for an async function. </param>
+        /// <param name="lineNumber"> The line number for the error. </param>
+        /// <param name="sourcePath"> The source path for the error. </param>
+        internal static void CheckGeneratorOrAsyncParameters(IList<FunctionArgument> arguments, bool isGenerator, bool isAsync, int lineNumber, string sourcePath)
+        {
+            if (isGenerator && arguments.Any(a => a.Name == "yield" || (a.DefaultValue != null && ContainsYield(a.DefaultValue))))
+                throw new SyntaxErrorException("Generator parameters cannot contain 'yield'.", lineNumber, sourcePath);
+            if (isAsync && arguments.Any(a => a.Name == "await" || (a.DefaultValue != null && ContainsAwait(a.DefaultValue))))
+                throw new SyntaxErrorException("Async function parameters cannot contain 'await'.", lineNumber, sourcePath);
+        }
+
+        /// <summary>
         /// Determines whether the given node contains a yield expression or a reference to
         /// "yield" (not looking inside nested functions).
         /// </summary>
@@ -1406,13 +1435,9 @@ namespace Jurassic.Compiler
             this.methodOptimizationHints = originalMethodOptimizationHints;
             this.currentScope = originalScope;
 
-            // The parameters of a generator cannot contain "yield".
-            if (isGenerator && arguments.Any(a => a.Name == "yield" || (a.DefaultValue != null && ContainsYield(a.DefaultValue))))
-                throw new SyntaxErrorException("Generator parameters cannot contain 'yield'.", this.LineNumber, this.SourcePath);
-
-            // The parameters of an async function cannot contain "await".
-            if (isAsync && arguments.Any(a => a.Name == "await" || (a.DefaultValue != null && ContainsAwait(a.DefaultValue))))
-                throw new SyntaxErrorException("Async function parameters cannot contain 'await'.", this.LineNumber, this.SourcePath);
+            // The parameters of a generator cannot contain "yield", nor those of an async
+            // function "await".
+            CheckGeneratorOrAsyncParameters(arguments, isGenerator, isAsync, this.LineNumber, this.SourcePath);
 
             // Duplicate parameter names are not allowed if a parameter has a default value, or
             // in a method.

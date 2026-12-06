@@ -141,6 +141,10 @@ namespace UnitTests
             Assert.AreEqual("TypeError", EvaluateExceptionType("async function* g() { } new g()"));
             Assert.AreEqual("symbol", Evaluate("typeof Symbol.asyncIterator"));
             Assert.AreEqual("async function* g() {\n yield 1; \n}", Evaluate("async function* g() { yield 1; } g.toString()"));
+
+            // The AsyncGeneratorFunction constructor.
+            Assert.AreEqual("AsyncGeneratorFunction,true", Evaluate("var AGF = Object.getPrototypeOf(async function* () { }).constructor; AGF.name + ',' + (AGF.prototype.constructor === AGF)"));
+            Assert.AreEqual(true, Evaluate("var AGF = Object.getPrototypeOf(async function* () { }).constructor; Object.getPrototypeOf(AGF('yield 1')) === AGF.prototype"));
         }
     }
 }

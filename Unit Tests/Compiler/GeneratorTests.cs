@@ -128,6 +128,24 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void Constructor()
+        {
+            // GeneratorFunction is not a global; it is reached through the prototype.
+            Assert.AreEqual("undefined", Evaluate("typeof GeneratorFunction"));
+            Assert.AreEqual("GeneratorFunction,1", Evaluate("var GF = Object.getPrototypeOf(function* () { }).constructor; GF.name + ',' + GF.length"));
+            Assert.AreEqual(true, Evaluate("var GF = Object.getPrototypeOf(function* () { }).constructor; Object.getPrototypeOf(GF) === Function"));
+            Assert.AreEqual("1,2", Evaluate("var GF = Object.getPrototypeOf(function* () { }).constructor; Array.from(GF('a', 'b', 'yield a; yield b;')(1, 2)).join()"));
+            Assert.AreEqual("10,anonymous,1,true", Evaluate(@"
+                var GF = Object.getPrototypeOf(function* () { }).constructor;
+                var g = new GF('a', 'yield a * 2');
+                [Array.from(g(5)).join(), g.name, g.length, Object.getPrototypeOf(g) === GF.prototype].join()"));
+            Assert.AreEqual("function* anonymous(a) {\nyield a\n}", Evaluate("Object.getPrototypeOf(function* () { }).constructor('a', 'yield a').toString()"));
+            Assert.AreEqual(true, Evaluate("var GF = Object.getPrototypeOf(function* () { }).constructor; class MyGF extends GF { } Object.getPrototypeOf(new MyGF('yield 1')) === MyGF.prototype"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("Object.getPrototypeOf(function* () { }).constructor('yield', '')"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("new (Object.getPrototypeOf(function* () { }).constructor('yield 1'))()"));
+        }
+
+        [TestMethod]
         public void Closures()
         {
             Assert.AreEqual(6, Evaluate("function* g() { var total = 0; var add = function (x) { total += x; }; add(yield); add(yield); return total; } var it = g(); it.next(); it.next(2); it.next(4).value"));

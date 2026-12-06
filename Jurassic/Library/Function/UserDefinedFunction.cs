@@ -36,8 +36,11 @@ namespace Jurassic.Library
         /// <param name="name"> The name of the function. </param>
         /// <param name="argumentsText"> A comma-separated list of arguments. </param>
         /// <param name="bodyText"> The source code for the body of the function. </param>
-        /// <remarks> This is used by <c>new Function()</c>. </remarks>
-        internal UserDefinedFunction(ObjectInstance prototype, string name, string argumentsText, string bodyText)
+        /// <param name="isGenerator"> <c>true</c> to create a generator function. </param>
+        /// <param name="isAsync"> <c>true</c> to create an async function. </param>
+        /// <remarks> This is used by <c>new Function()</c> and the GeneratorFunction,
+        /// AsyncFunction and AsyncGeneratorFunction constructors. </remarks>
+        internal UserDefinedFunction(ObjectInstance prototype, string name, string argumentsText, string bodyText, bool isGenerator = false, bool isAsync = false)
             : base(prototype)
         {
             if (name == null)
@@ -57,6 +60,9 @@ namespace Jurassic.Library
                EnableILAnalysis = this.Engine.EnableILAnalysis,
                CompatibilityMode = this.Engine.CompatibilityMode
             });
+            if (isGenerator)
+                context.Kind = FunctionKind.Generator;
+            context.IsAsync = isAsync;
             try
             {
                 context.GenerateCode();
@@ -72,7 +78,12 @@ namespace Jurassic.Library
             this.generatedMethod = context.GeneratedMethod;
             this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
             this.StrictMode = context.StrictMode;
-            InitProperties(name, context.Arguments.Count);
+            this.isGenerator = isGenerator;
+            this.isAsync = isAsync;
+            if (isGenerator || isAsync)
+                InitializeProperties(GetGeneratorOrAsyncProperties(name, context.Arguments.Count));
+            else
+                InitProperties(name, context.Arguments.Count);
         }
 
         /// <summary>
@@ -179,17 +190,28 @@ namespace Jurassic.Library
             this.isGenerator = isGenerator;
             this.isAsync = isAsync;
 
+            InitializeProperties(GetGeneratorOrAsyncProperties(name, argumentNames.Count));
+        }
+
+        /// <summary>
+        /// Gets the properties of a generator, async or async generator function.
+        /// </summary>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="length"> The expected number of arguments. </param>
+        /// <returns> The properties to initialize. </returns>
+        private List<PropertyNameAndValue> GetGeneratorOrAsyncProperties(string name, int length)
+        {
             // The "prototype" property of a generator function is the prototype of the
             // generator objects it returns; it has no "constructor" property (likewise for async
             // generator functions).  An async function has no "prototype" property.
             var properties = new List<PropertyNameAndValue>()
             {
                 new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
-                new PropertyNameAndValue("length", argumentNames.Count, PropertyAttributes.Configurable),
+                new PropertyNameAndValue("length", length, PropertyAttributes.Configurable),
             };
-            if (isGenerator)
-                properties.Add(new PropertyNameAndValue("prototype", ObjectInstance.CreateRawObject(isAsync ? Engine.AsyncGeneratorPrototype : Engine.GeneratorPrototype), PropertyAttributes.Writable));
-            InitializeProperties(properties);
+            if (this.isGenerator)
+                properties.Add(new PropertyNameAndValue("prototype", ObjectInstance.CreateRawObject(this.isAsync ? Engine.AsyncGeneratorPrototype : Engine.GeneratorPrototype), PropertyAttributes.Writable));
+            return properties;
         }
 
         private void InitProperties(string name, int length)

@@ -147,6 +147,15 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void Constructor()
+        {
+            Assert.AreEqual("AsyncFunction,1,true", Evaluate("var AF = Object.getPrototypeOf(async function () { }).constructor; [AF.name, AF.length, AF.prototype.constructor === AF].join()"));
+            Assert.AreEqual(42, EvaluateResult("var AF = Object.getPrototypeOf(async function () { }).constructor; AF('x', 'return await x + 1;')(41).then(v => result = v)"));
+            Assert.AreEqual(false, Evaluate("Object.getPrototypeOf(async function () { }).constructor('').hasOwnProperty('prototype')"));
+            Assert.AreEqual("SyntaxError", EvaluateExceptionType("Object.getPrototypeOf(async function () { }).constructor('await', '')"));
+        }
+
+        [TestMethod]
         public void LexicalThisInAsyncArrow()
         {
             Assert.AreEqual(5, EvaluateResult(@"

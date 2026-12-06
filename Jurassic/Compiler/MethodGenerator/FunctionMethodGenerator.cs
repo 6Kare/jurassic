@@ -315,10 +315,13 @@ namespace Jurassic.Compiler
                     argumentsParser = new Parser(argumentsLexer, this.Options, Scope.CreateGlobalOrEvalScope(CodeContext.Function), CodeContext.Function);
                     this.Arguments = argumentsParser.ParseFunctionArguments(endToken: null);
                 }
+                bool isGenerator = this.Kind == FunctionKind.Generator;
+                Parser.CheckGeneratorOrAsyncParameters(this.Arguments, isGenerator, this.IsAsync, 1, this.Source.Path);
                 using (var lexer = new Lexer(this.Source))
                 {
                     this.BaseScope = Scope.CreateFunctionScope(GetMethodName(), Arguments.Select(a => a.Name));
                     var parser = new Parser(lexer, this.Options, this.BaseScope, CodeContext.Function, argumentsParser.MethodOptimizationHints);
+                    parser.SetFunctionKind(isGenerator, this.IsAsync);
                     this.AbstractSyntaxTree = parser.Parse();
                     this.StrictMode = parser.StrictMode;
                     this.MethodOptimizationHints = parser.MethodOptimizationHints;
