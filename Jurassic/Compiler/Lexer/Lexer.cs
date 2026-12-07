@@ -282,6 +282,12 @@ namespace Jurassic.Compiler
         public bool StrictMode { get; set; }
 
         /// <summary>
+        /// Gets or sets a value that indicates whether the source is module code, where
+        /// HTML-like comments are not allowed.
+        /// </summary>
+        public bool IsModule { get; set; }
+
+        /// <summary>
         /// Gets or sets a value that indicates what compatibility mode to use.
         /// </summary>
         public CompatibilityMode CompatibilityMode { get; set; }
@@ -392,7 +398,7 @@ namespace Jurassic.Compiler
             else
                 c1 = ReadNextChar();
 
-            if (c1 == '<' && PeekChar() == '!' && PeekAt(1) == '-' && PeekAt(2) == '-')
+            if (c1 == '<' && !this.IsModule && PeekChar() == '!' && PeekAt(1) == '-' && PeekAt(2) == '-')
             {
                 // "<!--" starts a single line comment (Annex B).
                 ReadNextChar();
@@ -400,7 +406,7 @@ namespace Jurassic.Compiler
                 ReadNextChar();
                 return ReadSingleLineComment();
             }
-            else if (c1 == '-' && this.atLineStart && PeekChar() == '-' && PeekAt(1) == '>')
+            else if (c1 == '-' && this.atLineStart && !this.IsModule && PeekChar() == '-' && PeekAt(1) == '>')
             {
                 // "-->" at the start of a line starts a single line comment (Annex B).
                 ReadNextChar();
@@ -571,10 +577,12 @@ namespace Jurassic.Compiler
                 }
             }
 
-            // "async", "await", "get", "set", "of", "target" (in new.target) and "let" (outside
-            // strict mode) cannot contain escape sequences when used as keywords.
+            // "async", "await", "get", "set", "of", "target" (in new.target), "meta" (in
+            // import.meta), "as", "from" and "let" (outside strict mode) cannot contain escape
+            // sequences when used as keywords.
             if (containsEscape && (name.ToString() == "async" || name.ToString() == "await" || (name.ToString() == "let" && !this.StrictMode) ||
-                name.ToString() == "get" || name.ToString() == "set" || name.ToString() == "of" || name.ToString() == "target"))
+                name.ToString() == "get" || name.ToString() == "set" || name.ToString() == "of" || name.ToString() == "target" ||
+                name.ToString() == "meta" || name.ToString() == "as" || name.ToString() == "from"))
                 return IdentifierToken.CreateEscaped(name.ToString());
 
             // Check if the identifier is actually a keyword, boolean literal, or null literal.

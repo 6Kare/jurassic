@@ -8,7 +8,7 @@ namespace Jurassic.Compiler
     /// <summary>
     /// Converts a series of tokens into an abstract syntax tree.
     /// </summary>
-    internal sealed class Parser
+    internal sealed partial class Parser
     {
         private Lexer lexer;
         private SourceCodePosition positionBeforeWhitespace, positionAfterWhitespace;
@@ -36,6 +36,19 @@ namespace Jurassic.Compiler
         private bool argumentsNotAllowed;
         private bool isStaticBlock;
         private PrivateNameScope privateNameScope;
+
+        // Module code: "await" is a reserved word everywhere, and import.meta is allowed.
+        private bool isModule;
+
+        // The top level of a module, where import and export declarations are allowed (and
+        // await expressions are top-level await).
+        private bool isModuleTopLevel;
+
+        // The import and export declarations of a module.
+        private ModuleInfo moduleInfo;
+
+        // The name bound by the last function or class declaration that was parsed.
+        private string lastDeclaredName;
 
         /// <summary>
         /// The private names declared in a class body, and those used in it, which must be
@@ -91,6 +104,17 @@ namespace Jurassic.Compiler
             this.options = options;
             this.context = context;
             this.StrictMode = options.ForceStrictMode;
+            if (context == CodeContext.Module)
+            {
+                // Module code is strict mode code, and an await expression can appear at the
+                // top level.
+                this.StrictMode = true;
+                this.isModule = true;
+                this.isModuleTopLevel = true;
+                this.isAsync = true;
+                this.moduleInfo = new ModuleInfo();
+                lexer.IsModule = true;
+            }
             this.Consume();
         }
 
@@ -115,6 +139,7 @@ namespace Jurassic.Compiler
             result.isAsync = false;
             result.argumentsNotAllowed = false;
             result.isStaticBlock = false;
+            result.isModuleTopLevel = false;
             return result;
         }
 
@@ -222,6 +247,14 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// For module code: the import and export declarations (Parse() must be called first).
+        /// </summary>
+        internal ModuleInfo ModuleInfo
+        {
+            get { return this.moduleInfo; }
+        }
+
+        /// <summary>
         /// The top-level scope.
         /// </summary>
         public Scope BaseScope
@@ -272,6 +305,10 @@ namespace Jurassic.Compiler
             // In an async function, "await" is a keyword.
             if (this.isAsync && name == "await")
                 throw new SyntaxErrorException("The variable name cannot be 'await' in an async function.", this.LineNumber, this.SourcePath);
+
+            // In module code, "await" is a reserved word.
+            if (this.isModule && name == "await")
+                throw new SyntaxErrorException("The variable name cannot be 'await' in module code.", this.LineNumber, this.SourcePath);
 
             // In a class static block, "await" is reserved.
             if (this.isStaticBlock && name == "await")
@@ -603,10 +640,25 @@ namespace Jurassic.Compiler
                 if (this.nextToken == this.endToken)
                     break;
 
+                // Import and export declarations can only appear at the top level of a module.
+                if (this.isModuleTopLevel && this.nextToken == KeywordToken.Import &&
+                    GetTokenAfterNextToken() != PunctuatorToken.LeftParenthesis && GetTokenAfterNextToken() != PunctuatorToken.Dot)
+                {
+                    result.Statements.Add(ParseImportDeclaration());
+                    continue;
+                }
+                if (this.isModuleTopLevel && this.nextToken == KeywordToken.Export)
+                {
+                    result.Statements.Add(ParseExportDeclaration());
+                    continue;
+                }
+
                 // Parse a single statement.
                 result.Statements.Add(ParseStatement(addingToExistingBlock: true));
             }
 
+            if (this.isModuleTopLevel)
+                FinishModule();
             return result;
         }
 
@@ -1179,6 +1231,8 @@ namespace Jurassic.Compiler
             {
                 this.Consume();
                 isAwait = true;
+                if (this.isModuleTopLevel)
+                    this.moduleInfo.HasTopLevelAwait = true;
             }
 
             // Read the left parenthesis.
@@ -1797,7 +1851,9 @@ namespace Jurassic.Compiler
         /// Parses a function declaration.
         /// </summary>
         /// <returns> A statement representing the function. </returns>
-        private Statement ParseFunctionDeclaration()
+        /// <param name="isDefaultExport"> <c>true</c> for "export default function": the name
+        /// is optional. </param>
+        private Statement ParseFunctionDeclaration(bool isDefaultExport = false)
         {
             // Record the start of the function.
             var startPosition = this.PositionAfterWhitespace;
@@ -1827,9 +1883,20 @@ namespace Jurassic.Compiler
                 isGenerator = true;
             }
 
-            // Read the function name.
-            var functionName = this.ExpectIdentifier();
-            ValidateVariableName(functionName);
+            // Read the function name.  An anonymous default export is named "default" and bound
+            // to "*default*".
+            string functionName, bindingName;
+            if (isDefaultExport && this.nextToken == PunctuatorToken.LeftParenthesis)
+            {
+                functionName = "default";
+                bindingName = ModuleInfo.DefaultBindingName;
+            }
+            else
+            {
+                functionName = bindingName = this.ExpectIdentifier();
+                ValidateVariableName(functionName);
+            }
+            this.lastDeclaredName = bindingName;
 
             // Parse the function declaration.
             var expression = ParseFunction(
@@ -1850,6 +1917,11 @@ namespace Jurassic.Compiler
             else if (this.currentScope.IsBlock)
                 CheckDeclaration(this.currentScope.TryDeclareLexicalName(functionName,
                     isGenerator || isAsync ? Scope.LexicalDeclarationKind.Other : Scope.LexicalDeclarationKind.PlainFunction, this.StrictMode), functionName);
+            else if (this.currentScope.IsModule)
+            {
+                // At the top level of a module, a function declaration is a lexical declaration.
+                CheckDeclaration(this.currentScope.TryDeclareLexicalName(bindingName, Scope.LexicalDeclarationKind.Other, this.StrictMode), bindingName);
+            }
             else
                 CheckDeclaration(this.currentScope.TryDeclareVarName(functionName), functionName);
 
@@ -1868,7 +1940,7 @@ namespace Jurassic.Compiler
             }
 
             // Add the function to the top-level scope.
-            this.currentScope.DeclareVariable(KeywordToken.Var, functionName, hoistedFunction: expression);
+            this.currentScope.DeclareVariable(KeywordToken.Var, bindingName, hoistedFunction: expression);
 
             // Function declarations do nothing at the point of declaration - everything happens
             // at the top of the function/global code.
@@ -2396,6 +2468,25 @@ namespace Jurassic.Compiler
                 bool isAwaitOperator = this.isAsync && this.expressionState == ParserExpressionState.Literal &&
                     this.nextToken == IdentifierToken.Await &&
                     (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess);
+                if (isAwaitOperator && this.isModuleTopLevel)
+                    this.moduleInfo.HasTopLevelAwait = true;
+
+                // "import(specifier)" (ImportCall) and "import.meta".
+                if (this.expressionState == ParserExpressionState.Literal && this.nextToken == KeywordToken.Import &&
+                    (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess))
+                {
+                    var importExpression = ParseImportExpression(unboundOperator);
+                    if (root == null)
+                        root = importExpression;
+                    else
+                    {
+                        Debug.Assert(unboundOperator != null && unboundOperator.AcceptingOperands == true);
+                        unboundOperator.Push(importExpression);
+                    }
+                    lastTerminal = null;
+                    this.expressionState = ParserExpressionState.Operator;
+                    continue;
+                }
 
                 // Arrow function with a parameter list, e.g. "(a, b) => a + b".
                 if (this.expressionState == ParserExpressionState.Literal &&
@@ -2508,9 +2599,10 @@ namespace Jurassic.Compiler
 
                         // In an async function, "await" (written with escape sequences) cannot
                         // be an identifier.
-                        if (this.isAsync && identifierName == "await" &&
+                        if ((this.isAsync || this.isModule) && identifierName == "await" &&
                             (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess))
-                            throw new SyntaxErrorException("'await' cannot be used as an identifier in an async function.", this.LineNumber, this.SourcePath);
+                            throw new SyntaxErrorException(this.isAsync ? "'await' cannot be used as an identifier in an async function." :
+                                "'await' cannot be used as an identifier in module code.", this.LineNumber, this.SourcePath);
 
                         // "arguments" cannot be used in a class field initializer or static
                         // block, nor "await" in a static block.
@@ -3768,7 +3860,9 @@ namespace Jurassic.Compiler
         /// Parses a class declaration.
         /// </summary>
         /// <returns> A statement representing the class. </returns>
-        private Statement ParseClassDeclaration()
+        /// <param name="isDefaultExport"> <c>true</c> for "export default class": the name is
+        /// optional. </param>
+        private Statement ParseClassDeclaration(bool isDefaultExport = false)
         {
             // Record the start of the function.
             var startPosition = this.PositionAfterWhitespace;
@@ -3781,21 +3875,31 @@ namespace Jurassic.Compiler
             // Consume the function keyword.
             this.Expect(KeywordToken.Class);
 
-            // Read the class name.
-            var className = this.ExpectIdentifier();
-            ValidateVariableName(className);
+            // Read the class name.  An anonymous default export is named "default" and bound to
+            // "*default*".
+            string className = null, bindingName;
+            if (isDefaultExport && !(this.nextToken is IdentifierToken))
+                bindingName = ModuleInfo.DefaultBindingName;
+            else
+            {
+                className = bindingName = this.ExpectIdentifier();
+                ValidateVariableName(className);
+            }
+            this.lastDeclaredName = bindingName;
 
             // Parse the heritage and the class body.
             var classExpression = ParseClassBody(className, startPosition, originalStrictMode);
+            if (className == null)
+                FunctionExpression.InferName(classExpression, "default");
 
             // Consume the end token.
             this.Consume();
 
             // For 'class A' construct an expression like 'A = class A'.
-            CheckDeclaration(this.currentScope.TryDeclareLexicalName(className, Scope.LexicalDeclarationKind.Other, this.StrictMode), className);
-            this.currentScope.DeclareVariable(KeywordToken.Let, className);
+            CheckDeclaration(this.currentScope.TryDeclareLexicalName(bindingName, Scope.LexicalDeclarationKind.Other, this.StrictMode), bindingName);
+            this.currentScope.DeclareVariable(KeywordToken.Let, bindingName);
             var result = new ExpressionStatement(this.labelsForCurrentStatement,
-                new AssignmentExpression(this.currentScope, className, classExpression, isInitialization: true));
+                new AssignmentExpression(this.currentScope, bindingName, classExpression, isInitialization: true));
             result.SourceSpan = new SourceCodeSpan(startPosition, this.PositionBeforeWhitespace);
 
             // A class declaration has an empty completion value.

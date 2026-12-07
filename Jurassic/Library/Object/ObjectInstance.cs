@@ -113,6 +113,17 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Creates an Object instance whose prototype can be <c>null</c>.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="prototype"> The next object in the prototype chain, or <c>null</c>. </param>
+        /// <returns> An Object instance. </returns>
+        internal static ObjectInstance CreateRawObject(ScriptEngine engine, ObjectInstance prototype)
+        {
+            return new ObjectInstance(engine, prototype);
+        }
+
+        /// <summary>
         /// Initializes the prototype properties.
         /// </summary>
         /// <param name="obj"> The object to set the properties on. </param>

@@ -304,6 +304,11 @@ namespace Jurassic.Compiler
         public SuspendableFrame Frame { get; internal set; }
 
         /// <summary>
+        /// For the body of a module: the module record.  <c>null</c> for every other context.
+        /// </summary>
+        internal ModuleRecord Module { get; set; }
+
+        /// <summary>
         /// Contains a reference to the object literal or class prototype the executing function
         /// was defined within. Used by the 'super' keyword.
         /// </summary>

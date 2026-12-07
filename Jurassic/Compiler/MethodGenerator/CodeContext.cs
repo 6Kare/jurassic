@@ -26,6 +26,11 @@ namespace Jurassic.Compiler
         /// The context inside the eval() function.
         /// </summary>
         Eval,
+
+        /// <summary>
+        /// Module code.
+        /// </summary>
+        Module,
     }
 
 }

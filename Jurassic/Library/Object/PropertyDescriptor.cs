@@ -133,6 +133,22 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Gets a value that indicates whether the descriptor has an enumerable field.
+        /// </summary>
+        internal bool HasEnumerable
+        {
+            get { return (this.absentFields & AbsentFields.Enumerable) == 0; }
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether the descriptor has a value field.
+        /// </summary>
+        internal bool HasValue
+        {
+            get { return (this.absentFields & AbsentFields.Value) == 0 && !this.IsAccessor; }
+        }
+
+        /// <summary>
         /// Creates the descriptor that SetIntegrityLevel passes to [[DefineOwnProperty]]:
         /// <c>{ configurable: false }</c>, or <c>{ configurable: false, writable: false }</c>.
         /// </summary>

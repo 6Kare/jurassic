@@ -189,6 +189,9 @@ namespace Jurassic.Compiler
         internal static MethodInfo ExecutionContext_GetExecutingFunction;
         internal static MethodInfo ExecutionContext_GetNewTargetObject;
         internal static MethodInfo ExecutionContext_ConvertThisToObject;
+        internal static MethodInfo ModuleLinker_InitializeEnvironment;
+        internal static MethodInfo ModuleLinker_ImportCall;
+        internal static MethodInfo ModuleLinker_GetImportMeta;
         internal static MethodInfo ExecutionContext_CallSuperClass;
         internal static MethodInfo ExecutionContext_CreateArgumentsInstance;
         internal static MethodInfo ExecutionContext_CreateUnmappedArgumentsInstance;
@@ -426,6 +429,9 @@ namespace Jurassic.Compiler
             ExecutionContext_GetExecutingFunction = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.ExecutingFunction));
             ExecutionContext_GetNewTargetObject = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.NewTargetObject));
             ExecutionContext_ConvertThisToObject = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.ConvertThisToObject));
+            ModuleLinker_InitializeEnvironment = GetStaticMethod(typeof(ModuleLinker), nameof(ModuleLinker.InitializeEnvironment), typeof(ExecutionContext), typeof(RuntimeScope));
+            ModuleLinker_ImportCall = GetStaticMethod(typeof(ModuleLinker), nameof(ModuleLinker.ImportCall), typeof(ExecutionContext), typeof(object), typeof(object), typeof(string));
+            ModuleLinker_GetImportMeta = GetStaticMethod(typeof(ModuleLinker), nameof(ModuleLinker.GetImportMeta), typeof(ExecutionContext));
             ExecutionContext_CallSuperClass = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CallSuperClass), typeof(object[]));
             ExecutionContext_CreateArgumentsInstance = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateArgumentsInstance), typeof(RuntimeScope), typeof(object[]));
             ExecutionContext_CreateUnmappedArgumentsInstance = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateUnmappedArgumentsInstance), typeof(RuntimeScope), typeof(object[]));

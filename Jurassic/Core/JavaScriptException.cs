@@ -29,7 +29,7 @@ namespace Jurassic
         /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
         /// <param name="functionName"> The name of the function.  Can be <c>null</c>. </param>
         public JavaScriptException(object errorObject, int lineNumber, string sourcePath, string functionName)
-            : base(TypeConverter.ToString(errorObject))
+            : base(errorObject is Symbol symbol ? symbol.ToString() : TypeConverter.ToString(errorObject))
         {
             this.ErrorObject = errorObject;
             this.LineNumber = lineNumber;

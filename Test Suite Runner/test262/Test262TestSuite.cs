@@ -27,8 +27,8 @@ namespace Jurassic.TestSuiteRunner
     /// <c>includes</c>) is concatenated in front of the test; tests run once in non-strict and once
     /// in strict mode unless <c>flags</c> says otherwise; <c>negative</c> tests pass when an error
     /// of the expected type is thrown (the phase is not checked); <c>async</c> tests pass when
-    /// <c>$DONE()</c> prints "Test262:AsyncTestComplete". Module tests fail without running,
-    /// because Jurassic has no module support.
+    /// <c>$DONE()</c> prints "Test262:AsyncTestComplete". Module tests run the harness as a
+    /// script, then the test as a module; imports are loaded from the test archive.
     /// </remarks>
     public class Test262TestSuite : TestSuite
     {
@@ -270,6 +270,17 @@ namespace Jurassic.TestSuiteRunner
             public string Script { get; set; }
             public bool IsAsync { get; set; }
             public string NegativeType { get; set; }
+
+            // The path of the test (relative to the test directory of the archive).
+            public string Path { get; set; }
+
+            // For a module test: the source of the test, which runs as a module after the
+            // script (the harness).
+            public string ModuleSource { get; set; }
+
+            // The archive and the prefix of the test directory in it, to load imported modules.
+            public string ZipPath { get; set; }
+            public string TestPrefix { get; set; }
         }
 
         /// <summary>
@@ -331,7 +342,7 @@ namespace Jurassic.TestSuiteRunner
                     var metadata = ParseMetadata(source);
                     if (Features.Count > 0 && !metadata.Features.Any(Features.Contains))
                         continue;
-                    var pathRuns = CreateRuns(path, source, metadata, harness);
+                    var pathRuns = CreateRuns(path, source, metadata, harness, zipPath, testPrefix);
                     if (!RunMemoryIntensive && MemoryIntensiveTests.Contains(path))
                         pathRuns = pathRuns.Select(r => new TestRun { Path = r.Path, Mode = r.Mode, Message = "Skipped: memory-intensive (run with --memory-intensive)." });
                     runs.AddRange(pathRuns);
@@ -443,13 +454,10 @@ namespace Jurassic.TestSuiteRunner
         /// <summary>
         /// Expands a test file into its runs (non-strict and/or strict).
         /// </summary>
-        private static IEnumerable<TestRun> CreateRuns(string path, string source, TestMetadata metadata, Dictionary<string, string> harness)
+        private static IEnumerable<TestRun> CreateRuns(string path, string source, TestMetadata metadata, Dictionary<string, string> harness,
+            string zipPath, string testPrefix)
         {
-            if (metadata.Flags.Contains("module"))
-            {
-                yield return new TestRun { Path = path, Mode = "module", Message = "Modules are not supported." };
-                yield break;
-            }
+            bool isModule = metadata.Flags.Contains("module");
 
             // Build the harness prelude.
             var prelude = new StringBuilder();
@@ -472,7 +480,9 @@ namespace Jurassic.TestSuiteRunner
             }
 
             var modes = new List<string>();
-            if (raw || metadata.Flags.Contains("noStrict"))
+            if (isModule)
+                modes.Add("module");
+            else if (raw || metadata.Flags.Contains("noStrict"))
                 modes.Add("non-strict");
             else if (metadata.Flags.Contains("onlyStrict"))
                 modes.Add("strict");
@@ -489,12 +499,21 @@ namespace Jurassic.TestSuiteRunner
                     yield return new TestRun { Path = path, Mode = mode, Message = $"Missing harness file '{missing}'." };
                     continue;
                 }
-                var script = (mode == "strict" ? "\"use strict\";\n" : "") + prelude + source;
+                var script = isModule ? prelude.ToString() : (mode == "strict" ? "\"use strict\";\n" : "") + prelude + source;
                 yield return new TestRun
                 {
                     Path = path,
                     Mode = mode,
-                    Request = new Test262Request { Script = script, IsAsync = isAsync, NegativeType = metadata.NegativeType },
+                    Request = new Test262Request
+                    {
+                        Script = script,
+                        IsAsync = isAsync,
+                        NegativeType = metadata.NegativeType,
+                        Path = path,
+                        ModuleSource = isModule ? source : null,
+                        ZipPath = Path.GetFullPath(zipPath),
+                        TestPrefix = testPrefix,
+                    },
                 };
             }
         }
@@ -558,12 +577,25 @@ namespace Jurassic.TestSuiteRunner
                     return Null.Value;
                 });
 
+            // Imported modules are loaded from the test archive.
+            engine.ModuleLoader = new Test262ModuleLoader(request.ZipPath, request.TestPrefix, request.Path);
+
             try
             {
-                engine.Execute(request.Script);
+                if (request.ModuleSource == null)
+                    engine.Execute(new StringScriptSource(request.Script, request.Path));
+                else
+                    engine.Execute(request.Script);
+                PromiseInstance modulePromise = null;
+                if (request.ModuleSource != null)
+                    modulePromise = engine.EvaluateModule(new StringScriptSource(request.ModuleSource, request.Path), request.Path);
                 for (int i = 0; i < MaxEventQueueActions && engine.ExecuteNextEventQueueAction(); i++)
                 {
                 }
+
+                // An error thrown by the module (or a SyntaxError of a module it imports)
+                // rejects the promise; CreateTask() throws it.
+                modulePromise?.CreateTask();
             }
             catch (JavaScriptException ex)
             {

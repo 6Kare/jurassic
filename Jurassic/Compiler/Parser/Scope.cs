@@ -149,6 +149,23 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Determines whether the name is declared in this scope by a var declaration (also in
+        /// a nested block) or a lexical declaration.  Only used by the parser.
+        /// </summary>
+        /// <param name="name"> The name to check. </param>
+        /// <returns> <c>true</c> if the name is declared. </returns>
+        internal bool HasVarOrLexicalDeclaration(string name)
+        {
+            return HasLexicalDeclaration(name) || (this.varDeclaredNames != null && this.varDeclaredNames.Contains(name));
+        }
+
+        /// <summary>
+        /// Indicates whether this is the scope of a module: top-level function declarations
+        /// are lexical declarations, and the names are bindings of the module environment.
+        /// </summary>
+        internal bool IsModule { get; private set; }
+
+        /// <summary>
         /// Gets a value that indicates whether this is a block scope (a block, a switch, a loop
         /// head or a catch clause), rather than function, global or eval code.
         /// </summary>
@@ -203,6 +220,16 @@ namespace Jurassic.Compiler
         /// </summary>
         /// <param name="parentScope"></param>
         /// <returns></returns>
+        /// <summary>
+        /// Creates the scope of a module (the module environment).  Its parent is the global
+        /// scope.
+        /// </summary>
+        /// <returns> A new scope. </returns>
+        internal static Scope CreateModuleScope()
+        {
+            return new Scope(null, 0) { Type = ScopeType.TopLevelFunction, IsModule = true };
+        }
+
         internal static Scope CreateBlockScope(Scope parentScope)
         {
             if (parentScope == null)
@@ -546,8 +573,9 @@ namespace Jurassic.Compiler
             }
 
             // We can optimize this away if there are zero variables declared in the scope,
-            // UNLESS it's a with scope (as then we need something to bind to).
-            if (this.variables.Count == 0 && Type != ScopeType.With)
+            // UNLESS it's a with scope (as then we need something to bind to) or the environment
+            // of a module.
+            if (this.variables.Count == 0 && Type != ScopeType.With && !IsModule)
                 return;
 
             // If there is no eval(), no arguments usage and no nested functions, then we can use

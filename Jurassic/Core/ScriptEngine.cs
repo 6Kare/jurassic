@@ -11,7 +11,7 @@ namespace Jurassic
     /// Represents the JavaScript script engine.  This is the first object that needs to be
     /// instantiated in order to execute javascript code.
     /// </summary>
-    public sealed class ScriptEngine
+    public sealed partial class ScriptEngine
     {
         // Compatibility mode.
         private CompatibilityMode compatibilityMode;
@@ -1562,7 +1562,7 @@ namespace Jurassic
 
             // Parse the eval string into an AST.
             var options = new CompilerOptions() { ForceStrictMode = strictMode };
-            var evalGen = new GlobalOrEvalMethodGenerator(new StringScriptSource(code, "eval"),
+            var evalGen = new GlobalOrEvalMethodGenerator(new StringScriptSource(code, EvalSourcePath),
                 options,
                 GlobalOrEvalMethodGenerator.GeneratorContext.Eval);
             evalGen.EvalCallerScope = scope;

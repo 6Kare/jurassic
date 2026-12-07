@@ -1,6 +1,7 @@
 # Design: ES modules, dynamic `import()` and top-level await (Wave E)
 
-Status: approved 2026-12-07 (decisions D-M1 to D-M3 below).
+Status: approved 2026-12-07 (decisions D-M1 to D-M3 below); implemented (see "Implementation
+notes" at the end).
 
 ## Goal
 
@@ -172,3 +173,31 @@ suite, Kangax, and the benchmark.
 - D-M2: blocking helpers (`ImportModuleAndWait`, `EvaluateModuleAndWait`) besides the
   promise-returning methods.
 - D-M3: only the abstract `ModuleLoader` is public; the tests use an internal loader.
+
+## Implementation notes
+
+Where the implementation differs from or adds to the design above:
+
+- Every module body is compiled as a suspendable method (like a generator), whether or not it
+  has a top-level `await`. The body runs to an initial suspend point when the module is
+  linked (InitializeEnvironment: the environment, the import bindings and the hoisted
+  function declarations), and is resumed when it is evaluated: synchronously, or by a driver
+  like the async function driver when it awaits. One code path for both cases; a module body
+  runs once, so the cost does not matter.
+- `EvaluateModule` returns a rejected promise for a syntax error in the source (it does not
+  throw), like the other errors of loading, linking and evaluation. A module id that is
+  already in the module map is not parsed or evaluated again.
+- An exception from the loader that is not a `JavaScriptException` fails the import with a
+  TypeError ("Cannot load module 'x': " and the exception's message; the exception is the
+  inner exception).
+- `import()` in eval code has no referrer (`Resolve` gets a null `referrerId`); in a script it
+  is the script's `ScriptSource.Path`.
+- Unsupported import attribute keys are a SyntaxError for a static import (an early error)
+  and a TypeError for `import()`; a `type` other than `"json"` is a TypeError.
+- `ModuleNamespaceObject` is in `Jurassic.Library` and has two members for hosts:
+  `ExportNames` (in code unit order) and `GetExport(name)` (the current value, normalized like
+  the result of `Evaluate`).
+- `AsyncModuleExecutionRejected` rejects the promise of a module before those of its parents,
+  as in the current spec text (test262 `top-level-await/rejection-order.js`).
+- Not supported (test262 runs still fail): `import defer`, source phase imports
+  (`import source`) and the `text`/`bytes` import types (stage 3 proposals).

@@ -69,6 +69,31 @@ namespace Jurassic.Compiler
             // A let, const or class binding (or a function declared in a block): a var
             // declaration of the same name in eval code is a SyntaxError.
             Lexical = 8,
+            // An import binding of a module (an indirect binding): the value is an
+            // ImportBinding that refers to the binding of the exporting module.
+            Import = 16,
+        }
+
+        /// <summary>
+        /// The target of an import binding: a binding in the environment of another module.
+        /// </summary>
+        private sealed class ImportBinding
+        {
+            public ModuleRecord Module;
+            public string BindingName;
+
+            /// <summary>
+            /// Gets the current value of the target binding (a ReferenceError if it is not
+            /// initialized yet).
+            /// </summary>
+            public object GetValue(string variableName, int lineNumber, string sourcePath)
+            {
+                var environment = this.Module.Environment;
+                if (environment != null && environment.values != null &&
+                    environment.values.TryGetValue(this.BindingName, out var target) && target.Value != null)
+                    return target.Value;
+                throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{variableName}' before initialization.", lineNumber, sourcePath);
+            }
         }
 
         private struct LocalValue
@@ -343,6 +368,74 @@ namespace Jurassic.Compiler
         public ObjectInstance ScopeObject { get; private set; }
 
         /// <summary>
+        /// For the environment of a module: the module record.  <c>null</c> for every other
+        /// scope.
+        /// </summary>
+        internal ModuleRecord Module { get; set; }
+
+        /// <summary>
+        /// Finds the module whose code created this scope or an enclosing one, or <c>null</c>
+        /// if the scope is not inside a module.
+        /// </summary>
+        internal ModuleRecord FindModule()
+        {
+            for (var scope = this; scope != null; scope = scope.Parent)
+                if (scope.Module != null)
+                    return scope.Module;
+            return null;
+        }
+
+        /// <summary>
+        /// Creates an import binding (CreateImportBinding): reading the name reads the binding
+        /// <paramref name="bindingName"/> of <paramref name="module"/>.  Assigning to it is a
+        /// TypeError.
+        /// </summary>
+        internal void CreateImportBinding(string name, ModuleRecord module, string bindingName)
+        {
+            if (this.values == null)
+                this.values = new Dictionary<string, LocalValue>();
+            this.values[name] = new LocalValue
+            {
+                Value = new ImportBinding { Module = module, BindingName = bindingName },
+                Flags = LocalFlags.Import | LocalFlags.ReadOnly | LocalFlags.Lexical,
+            };
+        }
+
+        /// <summary>
+        /// Creates an initialized immutable binding (e.g. the namespace object of
+        /// "import * as ns").
+        /// </summary>
+        internal void CreateImmutableBinding(string name, object value)
+        {
+            if (this.values == null)
+                this.values = new Dictionary<string, LocalValue>();
+            this.values[name] = new LocalValue { Value = value, Flags = LocalFlags.ReadOnly | LocalFlags.Lexical };
+        }
+
+        /// <summary>
+        /// Gets the value of a binding declared in this scope, following import bindings.
+        /// </summary>
+        /// <param name="name"> The name of the binding. </param>
+        /// <param name="value"> The value, or <c>null</c> if the binding is not initialized. </param>
+        /// <returns> <c>false</c> if the scope has no such binding. </returns>
+        internal bool TryGetLocalBindingValue(string name, out object value)
+        {
+            value = null;
+            if (this.values == null || !this.values.TryGetValue(name, out var localValue))
+                return false;
+            if ((localValue.Flags & LocalFlags.Import) != 0)
+            {
+                var binding = (ImportBinding)localValue.Value;
+                var environment = binding.Module.Environment;
+                if (environment != null)
+                    environment.TryGetLocalBindingValue(binding.BindingName, out value);
+                return true;
+            }
+            value = localValue.Value;
+            return true;
+        }
+
+        /// <summary>
         /// Determines the 'this' value passed to a function when the function call is of the form
         /// simple_func(). This is normally 'undefined' but can be some other value inside a with()
         /// statement.
@@ -472,6 +565,8 @@ namespace Jurassic.Compiler
             {
                 if (localValue.Value == null)
                     throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{variableName}' before initialization.", lineNumber, sourcePath);
+                if ((localValue.Flags & LocalFlags.Import) != 0)
+                    return ((ImportBinding)localValue.Value).GetValue(variableName, lineNumber, sourcePath);
                 return localValue.Value;
             }
             // The binding may have been deleted after the name was resolved.  The object of a
@@ -590,6 +685,8 @@ namespace Jurassic.Compiler
                 {
                     if (localValue.Value == null)
                         throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{variableName}' before initialization.", lineNumber, sourcePath);
+                    if ((localValue.Flags & LocalFlags.Import) != 0)
+                        return ((ImportBinding)localValue.Value).GetValue(variableName, lineNumber, sourcePath);
                     return localValue.Value;
                 }
                 if (scope.ScopeObject != null)
