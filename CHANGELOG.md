@@ -1,0 +1,135 @@
+# Changelog
+
+Changes of the AltiKare.Jurassic fork since the last upstream release, Jurassic 3.2.9.
+
+## 4.0.0 (unreleased)
+
+### Platform and package
+
+- Published as `AltiKare.Jurassic`; the assembly and namespaces are still `Jurassic`.
+- Targets `net10.0` only. netstandard2.0 support was dropped, which removes the
+  `System.Reflection.Emit.Lightweight` dependency; the package has no dependencies.
+- SourceLink comes from the .NET SDK; deterministic CI builds and package validation are on.
+
+### Language and library
+
+ECMAScript 5 through ECMAScript 2025 are complete (test262 in scope 100% for every edition but
+ES2021, which is at 99.7% because its remaining tests need cross-realm hooks; see the README).
+
+- ES2015: arrow functions, destructuring, rest and spread, default parameters, generators,
+  `for-of`, block-level functions, template literal details, full typed array and DataView
+  support, subclassing of built-ins, Proxy and Reflect per spec, RegExp `y` and `u` flags.
+- ES2016-ES2019: `**`, `Array.prototype.includes`, async functions, `Object.values`/`entries`,
+  `Object.getOwnPropertyDescriptors`, string padding, async iteration and async generators,
+  `for await`, object rest/spread, `Promise.prototype.finally`, RegExp `s` flag, lookbehind,
+  named groups and Unicode property escapes, `Array.prototype.flat`/`flatMap`,
+  `Object.fromEntries`, `trimStart`/`trimEnd`, `Symbol.prototype.description`, a stable
+  `Array.prototype.sort`.
+- ES2020-ES2022: BigInt (with `BigInt64Array`/`BigUint64Array`), optional chaining, nullish
+  coalescing, `globalThis`, `Promise.allSettled`, `String.prototype.matchAll`, logical
+  assignment, numeric separators, `Promise.any`, `AggregateError`, `replaceAll`, `WeakRef`,
+  `FinalizationRegistry`, class fields, private members and static blocks, `.at()`,
+  `Object.hasOwn`, Error `cause`, RegExp `d` flag.
+- ES2023-ES2025: `findLast`/`findLastIndex`, change-array-by-copy methods, hashbang comments,
+  symbols as weak keys, `Object.groupBy`/`Map.groupBy`, `Promise.withResolvers`, resizable
+  ArrayBuffers and `transfer`, `isWellFormed`/`toWellFormed`, RegExp `v` flag, Iterator helpers,
+  Set methods, `Promise.try`, `RegExp.escape`, RegExp modifiers, duplicate named groups,
+  `Float16Array` and `Math.f16round`.
+- Modules: `import`/`export` in all forms, top-level await, dynamic `import()`, `import.meta`,
+  import attributes and JSON modules, loaded through a host-provided `ModuleLoader`.
+- Newer additions: `Map`/`WeakMap` `getOrInsert`/`getOrInsertComputed`, `Math.sumPrecise`,
+  `Array.fromAsync`, `Uint8Array` base64 and hex methods, `JSON.parse` source text access and
+  `JSON.rawJSON`, `Error.isError`.
+- Annex B: HTML-like comments, legacy RegExp static properties, block-level function semantics
+  in non-strict code, `__proto__` and the other web compatibility features.
+- Identifiers and Unicode property escapes follow Unicode 17.0.
+- Many conformance fixes in ES5 behavior (Date on the spec's time value algorithms, binding
+  resolution through `with`, evaluation order of assignments, property enumeration order, eval
+  and global declaration checks).
+
+### New public API
+
+- Modules: the abstract `ModuleLoader` class (`Resolve`, `Load` returning
+  `ValueTask<ScriptSource>`, `InitializeImportMeta`), `ScriptEngine.ModuleLoader`,
+  `ImportModule`, `EvaluateModule` (both return a `PromiseInstance`), `ImportModuleAndWait`,
+  `EvaluateModuleAndWait`, and `Jurassic.Library.ModuleNamespaceObject` (`ExportNames`,
+  `GetExport`).
+- `ScriptEngine.AllowGlobalLexicalRedeclaration` (see "Behavior changes").
+- `BigIntValue` (the value of a BigInt), `BigIntConstructor`, `BigIntInstance`,
+  `ScriptEngine.BigInt`, `BigInt64Array`, `BigUint64Array` and two `TypedArrayType` values.
+- `ScriptEngine.WeakRef`, `FinalizationRegistry`, `Iterator`; `IteratorConstructor`.
+- `SetInstance.Union`, `Intersection`, `Difference`, `SymmetricDifference`, `IsSubsetOf`,
+  `IsSupersetOf`, `IsDisjointFrom`.
+- `RuntimeScope.GetValueStrict`, `ResolveBinding`, `GetBindingValue`, `SetBindingValue`,
+  `GetImplicitThis`.
+- `TypedArrayInstance.Type` is public; `TypedArrayInstance` and `ArrayBufferInstance` have the
+  members of the newer typed array and ArrayBuffer methods.
+- From upstream pull requests: CLR overload resolution across the inheritance tree with ranked
+  numeric parameter types (#154), methods of generic classes can be called (#153),
+  `TypeConverter.ToString` returns `ToString()` for unknown CLR types instead of throwing (#222).
+
+### Behavior changes
+
+These can affect existing hosts and scripts.
+
+- Top-level `let`, `const` and `class` declarations are shared by all the scripts an engine
+  runs (one global scope per engine, as in the spec); before, each script's declarations were
+  lost when it returned. A script that declares such a name again throws a SyntaxError unless
+  `ScriptEngine.AllowGlobalLexicalRedeclaration` is set, in which case the later declaration
+  replaces the earlier one.
+- `ExecuteNextEventQueueAction` runs pending promise jobs before it takes the next event (and
+  returns `true` if it ran any), so a host that calls a script function directly and then
+  pumps the queue sees promises and async functions settle.
+- `ScriptEngine.Evaluate` returns the spec's completion value: `if`, loops, `switch`, `try` and
+  `with` give `undefined` where they returned the value of an earlier statement.
+- A built-in function implemented in C# that returns `null` gives `undefined` to scripts.
+- Anonymous functions and classes take the name of the binding or property they are assigned
+  to (`f = function () {}` gives `f.name === "f"`).
+- `Function.prototype.toString` returns the source text.
+- `import(...)` in a script returns a promise (it was a SyntaxError); without a
+  `ModuleLoader` the promise is rejected with a TypeError.
+- RegExp: patterns are translated by a JavaScript-aware parser and invalid patterns are early
+  errors; the `source` of an empty pattern is `"(?:)"`; a global `replace` finds all matches
+  before calling the replacer; the legacy static properties (`RegExp.$1` etc.) are not
+  enumerable.
+- `Date.prototype.toString` throws a TypeError for a non-Date `this`; `DateInstance.Value`
+  returns local time, or `DateTime.MinValue` for an invalid date or one outside `DateTime`'s
+  range.
+- `unshift()` without arguments no longer copies inherited elements into the array; `-x ** y`
+  without parentheses is a SyntaxError; `Array.prototype` is an array.
+
+### Source and binary compatibility
+
+Most public methods of the built-in classes keep their signatures; where the JavaScript-facing
+function had to change, it moved to a new non-public method. The exceptions:
+
+- The array iteration methods (`Every`, `Some`, `ForEach`, `Map`, `Filter`, `Reduce`,
+  `ReduceRight`, `IndexOf`, `LastIndexOf`, `Find`, `FindIndex`, `Includes`) take the callback,
+  `thisArg` and `fromIndex` as `object` and return indices as `double`; `Reduce`/`ReduceRight`
+  take the initial value as `params object[]`. `ArrayInstance.Sort` takes the comparison
+  function as `object`. Source compatible for C# callers, binary breaking.
+- DataView getters and setters take and return `object` (the `int byteOffset`/`bool
+  littleEndian` overloads remain). `TypedArrayInstance.Subarray`, `Entries`, `Keys` and
+  `Values` changed signatures.
+- `Reflect.Apply`, `Construct` and `Set` take `object` (and `params object[]` for the optional
+  arguments); `NumberConstructor.Call`/`Construct` take `object` (the `double` overloads
+  remain).
+- The prototypes of `Number`, `Boolean` and `String` are `NumberInstance`, `BooleanInstance`
+  and `StringInstance`; `BoundFunction` has no `prototype` property.
+- `ArrayInstance.Length`'s setter throws a TypeError if `length` is read-only or an element
+  cannot be deleted.
+- `DateParser` is internal.
+- `ScriptEngine` is a partial class (no API change).
+
+### Fixes
+
+- Strict-mode `delete arguments[0]` threw a NullReferenceException (upstream #234).
+- `yield` and `await` inside `finally` blocks.
+- Many internal errors (NullReferenceException, InvalidProgramException) in edge cases found by
+  test262 are now proper JavaScript errors or correct results.
+
+### Not supported
+
+Intl (ECMA-402), Temporal, SharedArrayBuffer and Atomics, proper tail calls, ShadowRealm and
+cross-realm features, and stage 3 proposals such as `import defer`, source phase imports and
+explicit resource management.

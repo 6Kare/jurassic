@@ -2,34 +2,63 @@
 
 [![Build status](https://github.com/6Kare/jurassic/actions/workflows/build.yml/badge.svg)](https://github.com/6Kare/jurassic/actions/workflows/build.yml)
 
-## About this fork
+Jurassic is an implementation of the ECMAScript language and runtime for .NET. It compiles
+JavaScript into .NET bytecode (CIL) and runs it in your process. It is not an application for
+end users: it is a library for .NET programs that need to run JavaScript.
 
-This repository is a fork of [paulbartrum/jurassic](https://github.com/paulbartrum/jurassic),
-published on NuGet as [AltiKare.Jurassic](https://www.nuget.org/packages/AltiKare.Jurassic/). It aims
-at current ECMAScript support (async/await, generators, arrow functions and later editions),
-verified with test262.
+This repository is a fork of [paulbartrum/jurassic](https://github.com/paulbartrum/jurassic)
+(last upstream release 3.2.9), published on NuGet as
+[AltiKare.Jurassic](https://www.nuget.org/packages/AltiKare.Jurassic/). It brings the engine up
+to current ECMAScript, verified with [test262](https://github.com/tc39/test262).
 
 * The package id is `AltiKare.Jurassic`; the assembly and namespaces are still `Jurassic`, so it
   replaces the original `Jurassic` package and cannot be used side by side with it.
-* Version 4.x targets .NET 10 only.
-
-## What is Jurassic?
-
-Jurassic is an implementation of the ECMAScript language and runtime. It aims to provide
-the best performing and most standards-compliant implementation of JavaScript for .NET.
-Jurassic is not intended for end-users; instead it is intended to be integrated into .NET
-programs. If you are the author of a .NET program, you can use Jurassic to compile and
-execute JavaScript code.
+* Version 4.x targets .NET 10 only and has no package dependencies.
+* See [CHANGELOG.md](https://github.com/6Kare/jurassic/blob/master/CHANGELOG.md) for what changed
+  since 3.2.9, including behavior changes that can affect existing hosts.
 
 ## Features
-* Supports all ECMAScript 3 and ECMAScript 5 functionality, including ES5 strict mode
-* Well tested - passes over five thousand unit tests (with over thirty thousand asserts)
-* Simple yet powerful API
-* Compiles JavaScript into .NET bytecode (CIL); not an interpreter
-* Deployed as a single .NET assembly (no native code)
-* Basic support for integrated debugging within Visual Studio
-* Uses light-weight code generation, so generated code is fully garbage collected
-* Tested on .NET 3.5, .NET 4 and Silverlight
+
+* ECMAScript 5 through ECMAScript 2025: classes, arrow functions, destructuring, spread,
+  generators, async functions and async generators, BigInt, Proxy and Reflect, typed arrays,
+  Map/Set/WeakMap/WeakSet/WeakRef, Iterator helpers, modern RegExp (`d`, `s`, `u`, `v`, `y`
+  flags, named groups, lookbehind, property escapes), ES modules with top-level await,
+  dynamic `import()` and JSON modules, Annex B (web compatibility) features.
+* Some ECMAScript 2026 additions: `Map.prototype.getOrInsert`, `Math.sumPrecise`,
+  `Array.fromAsync`, `Uint8Array` base64/hex, `JSON.parse` source text access, `Error.isError`.
+* Compiles to CIL with light-weight code generation, so generated code is garbage collected.
+* A single .NET assembly, no native code.
+* Exposes .NET objects and methods to scripts, and script values to .NET code.
+
+## Standards conformance
+
+test262 (tc39/test262 at
+[b0f0d097](https://github.com/tc39/test262/tree/b0f0d0972a66d8d35665c16edba725889faef15b)), runs
+passed per edition. "In scope" leaves out tests that need features this engine does not
+implement (SharedArrayBuffer, Atomics, proper tail calls) or host hooks the test runner does not
+provide (cross-realm tests).
+
+| Edition | In scope: passed / total |
+|---|---:|
+| ES5 and earlier | 25,746 / 25,746 (100%) |
+| ES2015 | 21,848 / 21,848 (100%) |
+| ES2016 | 248 / 248 (100%) |
+| ES2017 | 1,081 / 1,081 (100%) |
+| ES2018 | 9,506 / 9,506 (100%) |
+| ES2019 | 259 / 259 (100%) |
+| ES2020 | 3,664 / 3,664 (100%) |
+| ES2021 | 1,176 / 1,180 (99.7%) |
+| ES2022 | 10,605 / 10,605 (100%) |
+| ES2023 | 531 / 531 (100%) |
+| ES2024 | 1,369 / 1,369 (100%) |
+| ES2025 | 1,995 / 1,995 (100%) |
+| ES2026 and later | 717 / 1,870 (38%) |
+| Annex B | 1,293 / 1,293 (100%) |
+
+Not supported: Intl (ECMA-402), Temporal, SharedArrayBuffer and Atomics, proper tail calls,
+ShadowRealm, and stage 3 proposals such as `import defer`, source phase imports and explicit
+resource management. The [Kangax ES6 table](https://compat-table.github.io/compat-table/es6/)
+passes 677 of 694 tests.
 
 ## How do I get it?
 
@@ -37,89 +66,93 @@ Install the [AltiKare.Jurassic NuGet package](https://www.nuget.org/packages/Alt
 
     dotnet add package AltiKare.Jurassic --prerelease
 
-The original package is [Jurassic](https://www.nuget.org/packages/Jurassic/).
-
 ## Usage
 
-See the [wiki](https://github.com/paulbartrum/jurassic/wiki) for full usage details.
+The [upstream wiki](https://github.com/paulbartrum/jurassic/wiki) describes the API in detail;
+it still applies. A few examples:
 
-## ECMAScript 6 status
+```csharp
+using Jurassic;
+using Jurassic.Library;
 
-Support for ECMAScript 6 is in progress. See http://kangax.github.io/compat-table/es6/
-for the definition of each feature. The table below is correct as of version 3.1.
+var engine = new ScriptEngine();
 
-Feature|Status
--------|------
-**Optimisation**|
-&nbsp;&nbsp;proper tail calls (tail call optimisation)|:x:
-**Syntax**|
-&nbsp;&nbsp;default function parameters|4/7
-&nbsp;&nbsp;rest parameters|:x:
-&nbsp;&nbsp;spread syntax for iterable objects|:x:
-&nbsp;&nbsp;object literal extensions|:white_check_mark: 6/6
-&nbsp;&nbsp;for..of loops|6/9
-&nbsp;&nbsp;octal and binary literals|:white_check_mark: 4/4
-&nbsp;&nbsp;template literals|6/7
-&nbsp;&nbsp;RegExp "y" and "u" flags|:x:
-&nbsp;&nbsp;destructuring, declarations|:x:
-&nbsp;&nbsp;destructuring, assignment|:x:
-&nbsp;&nbsp;destructuring, parameters|:x:
-&nbsp;&nbsp;Unicode code point escapes|:white_check_mark: 4/4
-&nbsp;&nbsp;new.target|:white_check_mark: 2/2
-**Bindings**|
-&nbsp;&nbsp;const|:white_check_mark: 18/18
-&nbsp;&nbsp;let|14/16
-&nbsp;&nbsp;block-level function declaration[18]|:x:
-**Functions**|
-&nbsp;&nbsp;arrow functions|:x:
-&nbsp;&nbsp;class|:white_check_mark: 24/24
-&nbsp;&nbsp;super|:white_check_mark: 8/8
-&nbsp;&nbsp;generators|:x:
-**Built-ins**|
-&nbsp;&nbsp;typed arrays|45/46
-&nbsp;&nbsp;Map|18/19
-&nbsp;&nbsp;Set|18/19
-&nbsp;&nbsp;WeakMap|11/12
-&nbsp;&nbsp;WeakSet|10/11
-&nbsp;&nbsp;Proxy  [25]|33/34
-&nbsp;&nbsp;Reflect  [26]|18/20
-&nbsp;&nbsp;Promise|4/8
-&nbsp;&nbsp;Symbol|:white_check_mark: 12/12
-&nbsp;&nbsp;well-known symbols[27]|23/26
-**Built-in extensions**|
-&nbsp;&nbsp;Object static methods|:white_check_mark: 4/4
-&nbsp;&nbsp;function "name" property|10/17
-&nbsp;&nbsp;String static methods|:white_check_mark: 2/2
-&nbsp;&nbsp;String.prototype methods|:white_check_mark: 10/10
-&nbsp;&nbsp;RegExp.prototype properties|:white_check_mark: 6/6
-&nbsp;&nbsp;Array static methods|8/11
-&nbsp;&nbsp;Array.prototype methods|:white_check_mark: 10/10
-&nbsp;&nbsp;Number properties|:white_check_mark: 9/9
-&nbsp;&nbsp;Math methods|:white_check_mark: 17/17
-&nbsp;&nbsp;Date.prototype[Symbol.toPrimitive]|:white_check_mark: 1/1
-**Subclassing**|
-&nbsp;&nbsp;Array is subclassable|9/11
-&nbsp;&nbsp;RegExp is subclassable|:white_check_mark: 4/4
-&nbsp;&nbsp;Function is subclassable|4/6
-&nbsp;&nbsp;Promise is subclassable|:x:
-&nbsp;&nbsp;miscellaneous subclassables|:x:
-**Misc**|
-&nbsp;&nbsp;prototype of bound functions|1/5
-&nbsp;&nbsp;Proxy, internal 'get' calls|19/36
-&nbsp;&nbsp;Proxy, internal 'set' calls|7/11
-&nbsp;&nbsp;Proxy, internal 'defineProperty' calls|:x:
-&nbsp;&nbsp;Proxy, internal 'deleteProperty' calls|:x:
-&nbsp;&nbsp;Proxy, internal 'getOwnPropertyDescriptor' calls|2/4
-&nbsp;&nbsp;Proxy, internal 'ownKeys' calls|:white_check_mark: 3/3
-&nbsp;&nbsp;Object static methods accept primitives|:white_check_mark: 10/10
-&nbsp;&nbsp;own property order|5/7
-&nbsp;&nbsp;Updated identifier syntax|1/3
-&nbsp;&nbsp;miscellaneous|8/9
-**Annex b**|
-&nbsp;&nbsp;non-strict function semantics[35]|2/3
-&nbsp;&nbsp;\_\_proto\_\_ in object literals  [36]|:x:
-&nbsp;&nbsp;Object.prototype.\_\_proto\_\_|1/6
-&nbsp;&nbsp;String.prototype HTML methods|:white_check_mark: 3/3
-&nbsp;&nbsp;RegExp.prototype.compile|1/2
-&nbsp;&nbsp;RegExp syntax extensions|4/8
-&nbsp;&nbsp;HTML-style comments|:x:
+// Run code and get a value.
+engine.Execute("function add(a, b) { return a + b; }");
+var sum = engine.Evaluate<int>("add(2, 3)");
+
+// Call .NET code from JavaScript.
+engine.SetGlobalFunction("log", new Action<string>(Console.WriteLine));
+engine.Execute("log(`sum is ${add(2, 3)}`)");
+```
+
+### Promises and async functions
+
+Promise jobs and the event queue run on the thread that uses the engine. `Execute` and
+`Evaluate` run pending promise jobs before they return; a host that calls a script function
+directly drives the queue itself with `ExecuteNextEventQueueAction`:
+
+```csharp
+engine.Execute("async function load(x) { await null; return x * 2; }");
+var load = (FunctionInstance)engine.GetGlobalValue("load");
+var task = ((PromiseInstance)load.Call(Undefined.Value, 21)).CreateTask();
+while (!task.IsCompleted && engine.ExecuteNextEventQueueAction())
+{
+}
+var value = task.Result; // 42
+```
+
+`engine.Promise.FromTask(task)` turns a .NET `Task` into a promise that scripts can `await`,
+and `PromiseInstance.CreateTask()` turns a promise into a `Task`.
+
+### Modules
+
+Modules are loaded through a `ModuleLoader` that the host implements: it resolves specifiers to
+module ids and returns the source text.
+
+```csharp
+class FileModuleLoader : ModuleLoader
+{
+    public override string Resolve(string specifier, string referrerId,
+        IReadOnlyDictionary<string, string> attributes)
+        => Path.GetFullPath(specifier, Path.GetDirectoryName(referrerId) ?? Environment.CurrentDirectory);
+
+    public override ValueTask<ScriptSource> Load(string moduleId,
+        IReadOnlyDictionary<string, string> attributes)
+        => new ValueTask<ScriptSource>(new FileScriptSource(moduleId));
+}
+
+engine.ModuleLoader = new FileModuleLoader();
+var ns = engine.ImportModuleAndWait("./main.js");
+var result = ns.GetExport("result");
+```
+
+`ImportModule` and `EvaluateModule` return a promise instead of waiting. `import()` works in
+scripts too, and `import x from "./data.json" with { type: "json" }` loads JSON modules.
+
+### Global declarations
+
+Top-level `let`, `const` and `class` declarations are shared by all the scripts an engine runs,
+as in the spec, so declaring the same name in two scripts is a SyntaxError. Set
+`ScriptEngine.AllowGlobalLexicalRedeclaration = true` to let a later script replace the
+binding instead, like a browser console.
+
+## Building and testing
+
+The SDK version is pinned by `global.json` (.NET 10).
+
+    dotnet build Jurassic.sln -c Release
+    dotnet test "Unit Tests/Unit Tests.csproj" -c Release
+
+The test suite runner runs test262 (each test in a worker process) and the Kangax ES6 table:
+
+    dotnet run --project "Test Suite Runner" -c Release -- test262 --current [path-prefix...]
+    dotnet run --project "Test Suite Runner" -c Release -- kangax
+
+`--current` downloads the pinned tc39/test262 commit once into
+`Test Suite Runner/test262/cache/`; without it the runner uses the bundled 2017 snapshot.
+`dotnet run --project Benchmarker -c Release` runs the SunSpider benchmark.
+
+## License
+
+MIT, like the original project; see [LICENSE](https://github.com/6Kare/jurassic/blob/master/LICENSE.txt).
