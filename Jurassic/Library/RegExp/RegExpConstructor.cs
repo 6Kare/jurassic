@@ -9,6 +9,13 @@ namespace Jurassic.Library
     public partial class RegExpConstructor : ClrStubFunction
     {
         private string lastInput;
+
+        // The value of RegExp.input, which can be set.
+        private string inputValue;
+
+        // Indicates whether the deprecated properties were invalidated by a match of a regular
+        // expression whose legacy features are disabled.
+        private bool legacyPropertiesInvalid;
         private System.Text.RegularExpressions.Match lastMatch;
         private int lastGroupCount;
 
@@ -74,25 +81,25 @@ namespace Jurassic.Library
         private void AddDeprecatedProperties(List<PropertyNameAndValue> properties)
         {
             // Set the deprecated properties to their default values.
-            this.AddDeprecatedProperty(properties, "$1", GetGroup1Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$2", GetGroup2Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$3", GetGroup3Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$4", GetGroup4Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$5", GetGroup5Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$6", GetGroup6Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$7", GetGroup7Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$8", GetGroup8Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$9", GetGroup9Adapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "input", GetInputAdapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$_", GetInputAdapter, PropertyAttributes.Sealed);
-            this.AddDeprecatedProperty(properties, "lastMatch", GetLastMatchAdapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$&", GetLastMatchAdapter, PropertyAttributes.Sealed);
-            this.AddDeprecatedProperty(properties, "lastParen", GetLastParenAdapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$+", GetLastParenAdapter, PropertyAttributes.Sealed);
-            this.AddDeprecatedProperty(properties, "leftContext", GetLeftContextAdapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$`", GetLeftContextAdapter, PropertyAttributes.Sealed);
-            this.AddDeprecatedProperty(properties, "rightContext", GetRightContextAdapter, PropertyAttributes.Enumerable);
-            this.AddDeprecatedProperty(properties, "$'", GetRightContextAdapter, PropertyAttributes.Sealed);
+            this.AddDeprecatedProperty(properties, "$1", GetGroup1Adapter);
+            this.AddDeprecatedProperty(properties, "$2", GetGroup2Adapter);
+            this.AddDeprecatedProperty(properties, "$3", GetGroup3Adapter);
+            this.AddDeprecatedProperty(properties, "$4", GetGroup4Adapter);
+            this.AddDeprecatedProperty(properties, "$5", GetGroup5Adapter);
+            this.AddDeprecatedProperty(properties, "$6", GetGroup6Adapter);
+            this.AddDeprecatedProperty(properties, "$7", GetGroup7Adapter);
+            this.AddDeprecatedProperty(properties, "$8", GetGroup8Adapter);
+            this.AddDeprecatedProperty(properties, "$9", GetGroup9Adapter);
+            this.AddDeprecatedProperty(properties, "input", GetInputAdapter, SetInputAdapter);
+            this.AddDeprecatedProperty(properties, "$_", GetInputAdapter, SetInputAdapter);
+            this.AddDeprecatedProperty(properties, "lastMatch", GetLastMatchAdapter);
+            this.AddDeprecatedProperty(properties, "$&", GetLastMatchAdapter);
+            this.AddDeprecatedProperty(properties, "lastParen", GetLastParenAdapter);
+            this.AddDeprecatedProperty(properties, "$+", GetLastParenAdapter);
+            this.AddDeprecatedProperty(properties, "leftContext", GetLeftContextAdapter);
+            this.AddDeprecatedProperty(properties, "$`", GetLeftContextAdapter);
+            this.AddDeprecatedProperty(properties, "rightContext", GetRightContextAdapter);
+            this.AddDeprecatedProperty(properties, "$'", GetRightContextAdapter);
         }
 
         /// <summary>
@@ -101,11 +108,31 @@ namespace Jurassic.Library
         /// <param name="properties"> The list to add to. </param>
         /// <param name="propertyName"> The name of the property. </param>
         /// <param name="getter"> The property getter. </param>
-        /// <param name="attributes"> The property attributes (determines whether the property is enumerable). </param>
-        private void AddDeprecatedProperty(List<PropertyNameAndValue> properties, string propertyName, Func<ScriptEngine, object, object[], object> getter, PropertyAttributes attributes)
+        /// <param name="setter"> The property setter, or <c>null</c>. </param>
+        private void AddDeprecatedProperty(List<PropertyNameAndValue> properties, string propertyName, Func<ScriptEngine, object, object[], object> getter,
+            Func<ScriptEngine, object, object[], object> setter = null)
         {
-            var getterFunction = new ClrStubFunction(this.Engine.Function.InstancePrototype, getter);
-            properties.Add(new PropertyNameAndValue(propertyName, new PropertyDescriptor(new PropertyAccessorValue(getterFunction, null), attributes)));
+            // GetLegacyRegExpStaticProperty: the receiver must be the RegExp constructor itself,
+            // and the values must not have been invalidated by a match of a subclass instance.
+            var getterFunction = new ClrStubFunction(this.Engine.Function.InstancePrototype, (engine, thisObj, args) =>
+            {
+                if (thisObj != this)
+                    throw new JavaScriptException(ErrorType.TypeError, $"RegExp.{propertyName} can only be read from the RegExp constructor.");
+                if (this.legacyPropertiesInvalid && (setter == null || this.inputValue == null))
+                    throw new JavaScriptException(ErrorType.TypeError, $"RegExp.{propertyName} is not available after a match of a RegExp subclass.");
+                return getter(engine, thisObj, args);
+            });
+            ClrStubFunction setterFunction = null;
+            if (setter != null)
+            {
+                setterFunction = new ClrStubFunction(this.Engine.Function.InstancePrototype, (engine, thisObj, args) =>
+                {
+                    if (thisObj != this)
+                        throw new JavaScriptException(ErrorType.TypeError, $"RegExp.{propertyName} can only be set on the RegExp constructor.");
+                    return setter(engine, thisObj, args);
+                });
+            }
+            properties.Add(new PropertyNameAndValue(propertyName, new PropertyDescriptor(new PropertyAccessorValue(getterFunction, setterFunction), PropertyAttributes.Configurable)));
         }
 
         /// <summary>
@@ -117,6 +144,8 @@ namespace Jurassic.Library
         /// (the .NET pattern can have more groups). </param>
         internal void SetDeprecatedProperties(string input, System.Text.RegularExpressions.Match match, int groupCount)
         {
+            this.legacyPropertiesInvalid = false;
+            this.inputValue = input;
             this.lastInput = input;
             this.lastMatch = match;
             this.lastGroupCount = groupCount;
@@ -139,9 +168,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.input and RegExp.$_. </returns>
         public string GetInput()
         {
-            if (this.lastMatch == null)
-                return string.Empty;
-            return this.lastInput;
+            return this.inputValue ?? string.Empty;
         }
 
         /// <summary>
@@ -154,6 +181,28 @@ namespace Jurassic.Library
         private object GetInputAdapter(ScriptEngine engine, object thisObj, object[] args)
         {
             return GetInput();
+        }
+
+        /// <summary>
+        /// Sets the value of RegExp.input and RegExp.$_.
+        /// </summary>
+        private object SetInputAdapter(ScriptEngine engine, object thisObj, object[] args)
+        {
+            this.inputValue = TypeConverter.ToString(args.Length > 0 ? args[0] : Undefined.Value);
+            return Undefined.Value;
+        }
+
+        /// <summary>
+        /// Invalidates the deprecated RegExp properties after a match of a regular expression
+        /// whose legacy features are disabled (InvalidateLegacyRegExpStaticProperties): reading
+        /// them throws a TypeError until the next match of a RegExp instance.
+        /// </summary>
+        internal void InvalidateDeprecatedProperties()
+        {
+            this.legacyPropertiesInvalid = true;
+            this.inputValue = null;
+            this.lastInput = null;
+            this.lastMatch = null;
         }
 
         /// <summary>
@@ -493,23 +542,30 @@ namespace Jurassic.Library
         {
             bool patternIsRegExp = IsRegExp(patternOrRegExp);
             var prototype = (newTarget["prototype"] as ObjectInstance) ?? this.InstancePrototype;
+            RegExpInstance result;
             if (patternOrRegExp is RegExpInstance regExp)
             {
                 // new RegExp(regExp) copies the matcher; new RegExp(regExp, flags) recompiles it.
                 if (flags == Undefined.Value)
-                    return new RegExpInstance(prototype, regExp);
-                return RegExpInstance.Create(prototype, regExp.OriginalSource, flags);
+                    result = new RegExpInstance(prototype, regExp);
+                else
+                    result = RegExpInstance.Create(prototype, regExp.OriginalSource, flags);
             }
-            if (patternIsRegExp)
+            else if (patternIsRegExp)
             {
                 // new RegExp(regExp-like, flags)
                 var regExpLike = (ObjectInstance)patternOrRegExp;
                 var pattern = regExpLike["source"];
                 if (flags == Undefined.Value)
                     flags = regExpLike["flags"];
-                return RegExpInstance.Create(prototype, pattern, flags);
+                result = RegExpInstance.Create(prototype, pattern, flags);
             }
-            return RegExpInstance.Create(prototype, patternOrRegExp, flags);
+            else
+                result = RegExpInstance.Create(prototype, patternOrRegExp, flags);
+
+            // The legacy features (RegExp.$1 etc. and compile) are disabled for subclasses.
+            result.LegacyFeaturesEnabled = newTarget == this;
+            return result;
         }
 
         /// <summary>

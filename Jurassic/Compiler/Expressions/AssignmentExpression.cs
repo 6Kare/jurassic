@@ -126,6 +126,13 @@ namespace Jurassic.Compiler
             var target = this.GetOperand(0) as IReferenceExpression;
             if (target == null)
             {
+                // A function call target ("f() = 1" in non-strict code) is called first.
+                if (this.GetOperand(0) is FunctionCallExpression call)
+                {
+                    call.GenerateCode(generator, optimizationInfo);
+                    generator.Pop();
+                }
+
                 // Emit an error message.
                 switch (this.OperatorType)
                 {
@@ -608,6 +615,13 @@ namespace Jurassic.Compiler
         /// <param name="context"> Indicates where the code is located e.g. inside a function, or a constructor, etc. </param>
         /// <param name="lineNumber"> The line number to use when throwing an exception. </param>
         /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
+        /// <summary>
+        /// Gets or sets a value that indicates whether a function call is allowed as the target
+        /// (in non-strict code), in which case the call is evaluated and then a ReferenceError
+        /// is thrown (Annex B, runtime errors for function call assignment targets).
+        /// </summary>
+        public bool AllowsCallTarget { get; set; }
+
         public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
         {
             // "a = function () {}" (or "a ||= function () {}") names the function "a".
@@ -624,7 +638,8 @@ namespace Jurassic.Compiler
             if (OperandCount > 0 && IsOptionalChain(GetOperandWithParentheses(0)))
                 throw new SyntaxErrorException("Invalid left-hand side in assignment: optional chain.", lineNumber, sourcePath);
 
-            if (OperandCount > 0 && !(GetOperand(0) is IReferenceExpression))
+            if (OperandCount > 0 && !(GetOperand(0) is IReferenceExpression) &&
+                !(AllowsCallTarget && !IsLogicalAssignment && GetOperand(0) is FunctionCallExpression callTarget && callTarget.IsWebCompatAssignmentTarget))
             {
                 if (Operator.HasLHSOperand && Operator.HasRHSOperand)
                     throw new SyntaxErrorException("Invalid left-hand side in assignment.", lineNumber, sourcePath);

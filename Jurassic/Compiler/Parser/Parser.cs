@@ -798,8 +798,11 @@ namespace Jurassic.Compiler
                     // Read past the equals token (=).
                     this.Expect(PunctuatorToken.Assignment);
 
-                    // Read the setter expression.
-                    declaration.InitExpression = ParseExpression(PunctuatorToken.Semicolon, PunctuatorToken.Comma);
+                    // Read the setter expression.  In the head of a for loop, "in" is not an
+                    // operator at the top level of the initializer.
+                    declaration.InitExpression = insideForLoop
+                        ? ParseExpression(PunctuatorToken.Semicolon, PunctuatorToken.Comma, KeywordToken.In)
+                        : ParseExpression(PunctuatorToken.Semicolon, PunctuatorToken.Comma);
                     if (declaration.VariableName != null)
                         FunctionExpression.InferName(declaration.InitExpression, declaration.VariableName);
                 }
@@ -1227,6 +1230,7 @@ namespace Jurassic.Compiler
 
                 // The for-in and for-of expressions need a variable to assign to.  Is null for a regular for statement.
                 IReferenceExpression forInOfReference = null;
+                Statement forInVariableInitializer = null;
                 if (this.nextToken == KeywordToken.In || this.nextToken == IdentifierToken.Of)
                 {
                     // This is a for-in statement or a for-of statement.
@@ -1245,6 +1249,13 @@ namespace Jurassic.Compiler
                         // A destructuring assignment pattern, e.g. "for ([a, b] of pairs)".
                         if (initExpressionStatement.Expression is ArrayLiteralExpression || initExpressionStatement.Expression is ObjectLiteralExpression)
                             initExpressionStatement.Expression = PatternExpression.FromLiteral(initExpressionStatement.Expression, this.LineNumber, this.SourcePath);
+                        // A function call in non-strict code is evaluated, then throws a
+                        // ReferenceError (Annex B).
+                        var callTarget = initExpressionStatement.Expression;
+                        while (callTarget is GroupingExpression callGrouping)
+                            callTarget = callGrouping.Operand;
+                        if (!this.StrictMode && callTarget is FunctionCallExpression webCompatCall && webCompatCall.IsWebCompatAssignmentTarget)
+                            initExpressionStatement.Expression = new CallAssignmentTargetExpression(callTarget);
                         if ((initExpressionStatement.Expression is IReferenceExpression) == false ||
                             OperatorExpression.IsOptionalChain(initExpressionStatement.Expression))
                             throw new SyntaxErrorException("Invalid left-hand side in for loop.", this.LineNumber, this.SourcePath);
@@ -1262,7 +1273,16 @@ namespace Jurassic.Compiler
                             forInOfReference = declaration.Pattern;
                         }
                         else
+                        {
+                            // "for (var x = init in obj)" is allowed in non-strict code (Annex B.3.5).
+                            if (declaration.InitExpression != null)
+                            {
+                                if (this.nextToken != KeywordToken.In || declaration.Keyword != KeywordToken.Var || this.StrictMode)
+                                    throw new SyntaxErrorException("A for-in or for-of loop variable cannot have an initializer.", this.LineNumber, this.SourcePath);
+                                forInVariableInitializer = initVarLetOrConstStatement;
+                            }
                             forInOfReference = new NameExpression(this.currentScope, declaration.VariableName) { IsInitialization = declaration.Keyword != KeywordToken.Var };
+                        }
                     }
                 }
                 else if (initStatement is VarLetOrConstStatement initDeclarations &&
@@ -1282,6 +1302,7 @@ namespace Jurassic.Compiler
                     result.Scope = this.currentScope;
                     result.Variable = forInOfReference;
                     result.VariableSourceSpan = initStatement.SourceSpan;
+                    result.VariableInitializer = forInVariableInitializer;
 
                     // Consume the "in".
                     this.Expect(KeywordToken.In);
@@ -2006,11 +2027,15 @@ namespace Jurassic.Compiler
         /// </summary>
         /// <param name="functionScope"> The scope of the parameters. </param>
         /// <param name="arguments"> The parameters. </param>
-        private static Scope GetFunctionBodyScope(Scope functionScope, List<FunctionArgument> arguments)
+        /// <param name="isArrowFunction"> <c>true</c> for an arrow function, which has no arguments
+        /// object. </param>
+        private static Scope GetFunctionBodyScope(Scope functionScope, List<FunctionArgument> arguments, bool isArrowFunction = false)
         {
-            if (arguments.Any(a => a.DefaultValue != null || a.Pattern != null))
-                return Scope.CreateFunctionBodyScope(functionScope, arguments.SelectMany(a => a.BoundNames));
-            return functionScope;
+            var bodyScope = arguments.Any(a => a.DefaultValue != null || a.Pattern != null)
+                ? Scope.CreateFunctionBodyScope(functionScope, arguments.SelectMany(a => a.BoundNames))
+                : functionScope;
+            bodyScope.SetAnnexBExcludedNames(arguments.SelectMany(a => a.BoundNames), excludeArguments: !isArrowFunction);
+            return bodyScope;
         }
 
         /// <summary>
@@ -2706,6 +2731,8 @@ namespace Jurassic.Compiler
                         // All the other situations involve the creation of a new operator.
                         var newExpression = OperatorExpression.FromOperator(newOperator, this.currentScope);
                         newExpression.IsOptional = isOptionalLink;
+                        if (newExpression is AssignmentExpression newAssignment)
+                            newAssignment.AllowsCallTarget = !this.StrictMode;
 
                         // 2. The new operator is a prefix operator.  The new operator becomes an operand
                         //    of the previous operator.
@@ -3615,7 +3642,7 @@ namespace Jurassic.Compiler
             {
                 // A function body: "=> { statements }".
                 this.Expect(PunctuatorToken.LeftBrace);
-                functionParser = CreateFunctionBodyParser(this, GetFunctionBodyScope(scope, arguments), methodOptimizationHints, codeContext);
+                functionParser = CreateFunctionBodyParser(this, GetFunctionBodyScope(scope, arguments, isArrowFunction: true), methodOptimizationHints, codeContext);
                 functionParser.newTargetNotAllowed = newTargetNotAllowed;
                 functionParser.argumentsNotAllowed = this.argumentsNotAllowed;
                 functionParser.hasNonSimpleParameters = arguments.Any(a => !a.IsSimple);

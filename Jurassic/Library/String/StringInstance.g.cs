@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(57)
+			return new List<PropertyNameAndValue>(55)
 			{
 				new PropertyNameAndValue("charAt", new ClrStubFunction(engine, "charAt", 1, __STUB__CharAt), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("charCodeAt", new ClrStubFunction(engine, "charCodeAt", 1, __STUB__CharCodeAt), PropertyAttributes.NonEnumerable),
@@ -39,8 +39,6 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("trim", new ClrStubFunction(engine, "trim", 0, __STUB__Trim), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("trimStart", new ClrStubFunction(engine, "trimStart", 0, __STUB__TrimStart), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("trimEnd", new ClrStubFunction(engine, "trimEnd", 0, __STUB__TrimEnd), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("trimLeft", new ClrStubFunction(engine, "trimLeft", 0, __STUB__TrimLeft), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("trimRight", new ClrStubFunction(engine, "trimRight", 0, __STUB__TrimRight), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("valueOf", new ClrStubFunction(engine, "valueOf", 0, __STUB__ValueOf), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("startsWith", new ClrStubFunction(engine, "startsWith", 1, __STUB__StartsWith), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("endsWith", new ClrStubFunction(engine, "endsWith", 1, __STUB__EndsWith), PropertyAttributes.NonEnumerable),
@@ -346,20 +344,6 @@ namespace Jurassic.Library
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			return TrimEnd(TypeConverter.ToString(thisObj));
-		}
-
-		private static object __STUB__TrimLeft(ScriptEngine engine, object thisObj, object[] args)
-		{
-			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
-				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
-			return TrimLeft(TypeConverter.ToString(thisObj));
-		}
-
-		private static object __STUB__TrimRight(ScriptEngine engine, object thisObj, object[] args)
-		{
-			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
-				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
-			return TrimRight(TypeConverter.ToString(thisObj));
 		}
 
 		private static object __STUB__ValueOf(ScriptEngine engine, object thisObj, object[] args)

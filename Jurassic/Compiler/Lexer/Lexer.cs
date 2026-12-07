@@ -39,7 +39,16 @@ namespace Jurassic.Compiler
     {
         private ScriptSource source;
         private TextReader reader;
+
+        // Characters that were read from the reader by PeekAt() but not yet consumed.
+        private readonly int[] peekBuffer = new int[3];
+        private int peekCount;
         private int lineNumber, columnNumber;
+
+        // Indicates whether only white space and comments were read since the start of the input
+        // or the last line terminator, so that "-->" starts a comment (Annex B).
+        private bool atLineStart = true;
+
 
         // Every character read from the input so far (the index of a character is its offset).
         private readonly StringBuilder sourceText = new StringBuilder();
@@ -50,6 +59,17 @@ namespace Jurassic.Compiler
         /// created by the Function constructor).
         /// </summary>
         internal bool AllowHashbang { get; set; } = true;
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the input starts at the start of a line,
+        /// so that "-->" there starts a comment (Annex B).  The parameters of a function created
+        /// by the Function constructor do not.
+        /// </summary>
+        internal bool StartsAtLineStart
+        {
+            get { return this.atLineStart; }
+            set { this.atLineStart = value; }
+        }
 
         /// <summary>
         /// Creates a Lexer instance with the given source of text.
@@ -273,6 +293,27 @@ namespace Jurassic.Compiler
         public StringBuilder InputCaptureStringBuilder { get; set; }
 
         /// <summary>
+        /// Returns the next character without reading it.
+        /// </summary>
+        /// <returns> The next character, or <c>-1</c> at the end of the input stream. </returns>
+        private int PeekChar()
+        {
+            return this.peekCount == 0 ? this.reader.Peek() : this.peekBuffer[0];
+        }
+
+        /// <summary>
+        /// Returns a character after the next one without reading it.
+        /// </summary>
+        /// <param name="offset"> The offset of the character: 0 for the next character. </param>
+        /// <returns> The character, or <c>-1</c> at the end of the input stream. </returns>
+        private int PeekAt(int offset)
+        {
+            while (this.peekCount <= offset)
+                this.peekBuffer[this.peekCount++] = this.reader.Read();
+            return this.peekBuffer[offset];
+        }
+
+        /// <summary>
         /// Reads the next character from the input stream.
         /// </summary>
         /// <returns> The character that was read, or <c>-1</c> if the end of the input stream has
@@ -280,7 +321,16 @@ namespace Jurassic.Compiler
         private int ReadNextChar()
         {
             this.columnNumber++;
-            int c = this.reader.Read();
+            int c;
+            if (this.peekCount == 0)
+                c = this.reader.Read();
+            else
+            {
+                c = this.peekBuffer[0];
+                this.peekCount--;
+                for (int i = 0; i < this.peekCount; i++)
+                    this.peekBuffer[i] = this.peekBuffer[i + 1];
+            }
             if (c >= 0)
             {
                 this.sourceText.Append((char)c);
@@ -316,6 +366,23 @@ namespace Jurassic.Compiler
         /// <returns> A token, or <c>null</c> if there are no more tokens. </returns>
         private Token ReadNextToken()
         {
+            var token = ReadNextTokenCore();
+            if (token is WhiteSpaceToken whiteSpace)
+            {
+                if (whiteSpace.LineTerminatorCount > 0)
+                    this.atLineStart = true;
+            }
+            else
+                this.atLineStart = false;
+            return token;
+        }
+
+        /// <summary>
+        /// Reads the next token from the reader.
+        /// </summary>
+        /// <returns> A token, or <c>null</c> if there are no more tokens. </returns>
+        private Token ReadNextTokenCore()
+        {
             int c1;
             if (this.pendingChar >= 0)
             {
@@ -325,7 +392,22 @@ namespace Jurassic.Compiler
             else
                 c1 = ReadNextChar();
 
-            if (IsPunctuatorStartChar(c1) == true)
+            if (c1 == '<' && PeekChar() == '!' && PeekAt(1) == '-' && PeekAt(2) == '-')
+            {
+                // "<!--" starts a single line comment (Annex B).
+                ReadNextChar();
+                ReadNextChar();
+                ReadNextChar();
+                return ReadSingleLineComment();
+            }
+            else if (c1 == '-' && this.atLineStart && PeekChar() == '-' && PeekAt(1) == '>')
+            {
+                // "-->" at the start of a line starts a single line comment (Annex B).
+                ReadNextChar();
+                ReadNextChar();
+                return ReadSingleLineComment();
+            }
+            else if (IsPunctuatorStartChar(c1) == true)
             {
                 // Punctuator (puntcuation + operators).
                 this.lastSignificantToken = ReadPunctuator(c1);
@@ -342,7 +424,7 @@ namespace Jurassic.Compiler
                 this.lastSignificantToken = ReadIdentifier(c1);
                 return this.lastSignificantToken;
             }
-            else if (char.IsHighSurrogate((char)c1) && char.IsLowSurrogate((char)this.reader.Peek()))
+            else if (char.IsHighSurrogate((char)c1) && char.IsLowSurrogate((char)PeekChar()))
             {
                 // An identifier starting with a supplementary character.
                 int codePoint = char.ConvertToUtf32((char)c1, (char)ReadNextChar());
@@ -369,7 +451,7 @@ namespace Jurassic.Compiler
                 this.lastSignificantToken = ReadLineTerminator(c1);
                 return this.lastSignificantToken;
             }
-            else if (c1 == '#' && this.AllowHashbang && this.sourceText.Length == 1 && this.reader.Peek() == '!')
+            else if (c1 == '#' && this.AllowHashbang && this.sourceText.Length == 1 && PeekChar() == '!')
             {
                 // A hashbang comment ("#!") at the very start of the source (ES2023).
                 ReadNextChar();
@@ -412,7 +494,7 @@ namespace Jurassic.Compiler
                 // Unicode escape sequence.
                 if (ReadNextChar() != 'u')
                     throw new SyntaxErrorException("Invalid escape sequence in identifier.", this.lineNumber, this.Source.Path);
-                firstChar = this.reader.Peek();
+                firstChar = PeekChar();
                 if (firstChar == '{')
                 {
                     // ECMAScript 6 extended unicode escape sequence.
@@ -437,12 +519,12 @@ namespace Jurassic.Compiler
             // Read characters until we hit the first non-identifier character.
             while (true)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (c != -1 && char.IsHighSurrogate((char)c))
                 {
                     // A supplementary character (which cannot be the start of any other token).
                     ReadNextChar();
-                    int low = this.reader.Peek();
+                    int low = PeekChar();
                     if (low == -1 || !char.IsLowSurrogate((char)low))
                         throw new SyntaxErrorException(string.Format("Unexpected character '{0}'.", (char)c), this.lineNumber, this.Source.Path);
                     ReadNextChar();
@@ -462,7 +544,7 @@ namespace Jurassic.Compiler
                     ReadNextChar();
                     if (ReadNextChar() != 'u')
                         throw new SyntaxErrorException("Invalid escape sequence in identifier.", this.lineNumber, this.Source.Path);
-                    c = this.reader.Peek();
+                    c = PeekChar();
                     if (c == '{')
                     {
                         // ECMAScript 6 extended unicode escape sequence.
@@ -511,7 +593,7 @@ namespace Jurassic.Compiler
         private Token ReadPrivateName()
         {
             int c = ReadNextChar();
-            if (c >= 0 && char.IsHighSurrogate((char)c) && char.IsLowSurrogate((char)this.reader.Peek()))
+            if (c >= 0 && char.IsHighSurrogate((char)c) && char.IsLowSurrogate((char)PeekChar()))
                 c = char.ConvertToUtf32((char)c, (char)ReadNextChar());
             if (IsIdentifierStartChar(c) == false)
                 throw new SyntaxErrorException("Invalid or unexpected token '#'.", this.lineNumber, this.Source.Path);
@@ -527,7 +609,7 @@ namespace Jurassic.Compiler
         {
             // The most likely case is the the punctuator is a single character and is followed by a space.
             var punctuator = PunctuatorToken.FromString(new string((char)firstChar, 1));
-            if (this.reader.Peek() == ' ')
+            if (PeekChar() == ' ')
                 return punctuator;
 
             // Otherwise, read characters until we find a string that is not a punctuator.
@@ -535,7 +617,7 @@ namespace Jurassic.Compiler
             punctuatorText.Append((char)firstChar);
             while (true)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (c == -1)
                     break;
 
@@ -552,7 +634,7 @@ namespace Jurassic.Compiler
                 // "?." followed by a digit is "?" and a number, e.g. "a ?.5 : b".
                 if (punctuator == PunctuatorToken.OptionalChaining)
                 {
-                    c = this.reader.Peek();
+                    c = PeekChar();
                     if (c >= '0' && c <= '9')
                     {
                         this.pendingChar = '.';
@@ -582,7 +664,7 @@ namespace Jurassic.Compiler
 
             public override int Peek()
             {
-                return this.lexer.reader.Peek();
+                return this.lexer.PeekChar();
             }
         }
 
@@ -596,7 +678,7 @@ namespace Jurassic.Compiler
             // Literals with numeric separators ("1_000", ".1_1") or a BigInt suffix ("10n") are
             // read here; a lone '.' or a legacy literal starting with '0' and a digit is read the
             // original way below.
-            int next = this.reader.Peek();
+            int next = PeekChar();
             if (firstChar == '.' ? next >= '0' && next <= '9' : !(firstChar == '0' && next >= '0' && next <= '9'))
                 return ReadModernNumericLiteral(firstChar);
 
@@ -612,10 +694,10 @@ namespace Jurassic.Compiler
                 case NumberParser.ParseCoreStatus.NoDigits:
                     // If the number consists solely of a period, return that as a token, unless
                     // it is followed by two more periods (spread or rest).
-                    if (this.reader.Peek() != '.')
+                    if (PeekChar() != '.')
                         return PunctuatorToken.Dot;
                     ReadNextChar();
-                    if (this.reader.Peek() != '.')
+                    if (PeekChar() != '.')
                         throw new SyntaxErrorException("Unexpected token '..'.", this.lineNumber, this.Source.Path);
                     ReadNextChar();
                     return PunctuatorToken.Ellipsis;
@@ -653,7 +735,7 @@ namespace Jurassic.Compiler
             text.Append((char)firstChar);
             int radix = 10;
             bool isInteger = true;
-            int prefix = this.reader.Peek();
+            int prefix = PeekChar();
             if (firstChar == '0' && (prefix == 'x' || prefix == 'X' || prefix == 'o' || prefix == 'O' || prefix == 'b' || prefix == 'B'))
             {
                 // Hexadecimal, octal or binary, e.g. "0xFF".
@@ -667,7 +749,7 @@ namespace Jurassic.Compiler
             {
                 // A decimal literal, e.g. "1_000.5e3" or ".5_1".  A separator cannot follow a
                 // leading zero.
-                if (firstChar == '0' && this.reader.Peek() == '_')
+                if (firstChar == '0' && PeekChar() == '_')
                     throw new SyntaxErrorException("Numeric separators are not allowed after a leading 0.", this.lineNumber, this.Source.Path);
                 if (firstChar == '.')
                 {
@@ -676,22 +758,22 @@ namespace Jurassic.Compiler
                 }
                 else
                     ReadDigitsWithSeparators(text, 10, initialDigits: 1);
-                if (firstChar != '.' && this.reader.Peek() == '.')
+                if (firstChar != '.' && PeekChar() == '.')
                 {
                     ReadNextChar();
                     text.Append('.');
                     isInteger = false;
-                    if (this.reader.Peek() == '_')
+                    if (PeekChar() == '_')
                         throw new SyntaxErrorException("Invalid numeric separator.", this.lineNumber, this.Source.Path);
                     ReadDigitsWithSeparators(text, 10, initialDigits: 0);
                 }
-                int e = this.reader.Peek();
+                int e = PeekChar();
                 if (e == 'e' || e == 'E')
                 {
                     ReadNextChar();
                     text.Append((char)e);
                     isInteger = false;
-                    int sign = this.reader.Peek();
+                    int sign = PeekChar();
                     if (sign == '+' || sign == '-')
                     {
                         ReadNextChar();
@@ -703,7 +785,7 @@ namespace Jurassic.Compiler
             }
 
             // A BigInt literal, e.g. "10n".
-            if (this.reader.Peek() == 'n')
+            if (PeekChar() == 'n')
             {
                 if (!isInteger)
                     throw new SyntaxErrorException("Invalid BigInt literal.", this.lineNumber, this.Source.Path);
@@ -731,7 +813,7 @@ namespace Jurassic.Compiler
         /// </summary>
         private void CheckNumericLiteralEnd()
         {
-            int c = this.reader.Peek();
+            int c = PeekChar();
             if (c != -1 && (IsIdentifierStartChar(c) || (c >= '0' && c <= '9')))
                 throw new SyntaxErrorException("Invalid or unexpected token after numeric literal.", this.lineNumber, this.Source.Path);
         }
@@ -750,7 +832,7 @@ namespace Jurassic.Compiler
             bool afterSeparator = false;
             while (true)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 bool isDigit = radix == 16 ? (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') :
                     c >= '0' && c < '0' + radix;
                 if (isDigit)
@@ -782,7 +864,7 @@ namespace Jurassic.Compiler
 
             while (true)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (c < '0' || c > '9')
                     break;
                 ReadNextChar();
@@ -901,7 +983,7 @@ namespace Jurassic.Compiler
                                 break;
                             case 'u':
                                 // Unicode escape.
-                                c = this.reader.Peek();
+                                c = PeekChar();
                                 if (isTemplate)
                                 {
                                     var unicode = c == '{' ? TryReadTemplateExtendedUnicodeSequence() : TryReadTemplateHexEscapeSequence(4);
@@ -919,7 +1001,7 @@ namespace Jurassic.Compiler
                             case '0':
                                 // Null character or octal escape sequence ("\0" followed by a
                                 // digit is a legacy octal escape sequence).
-                                c = this.reader.Peek();
+                                c = PeekChar();
                                 if (c >= '0' && c <= '9')
                                 {
                                     if (isTemplate)
@@ -973,7 +1055,7 @@ namespace Jurassic.Compiler
                 else if (c == '$' && firstChar == '`')
                 {
                     // This is a template literal substitution if the next character is '{'
-                    if (this.reader.Peek() == '{')
+                    if (PeekChar() == '{')
                     {
                         // Yes, this is a substitution!
                         ReadNextChar();
@@ -1042,7 +1124,7 @@ namespace Jurassic.Compiler
             int numericValue = firstDigit;
             for (int i = 0; i < 2; i++)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (c < '0' || c > '7')
                     break;
                 numericValue = numericValue * 8 + (c - '0');
@@ -1065,7 +1147,7 @@ namespace Jurassic.Compiler
             int value = 0;
             for (int i = 0; i < digitCount; i++)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (!IsHexDigit(c))
                     return null;
                 ReadNextChar();
@@ -1084,7 +1166,7 @@ namespace Jurassic.Compiler
             int value = 0, digitCount = 0;
             while (true)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (c == '}' && digitCount > 0)
                 {
                     ReadNextChar();
@@ -1156,7 +1238,7 @@ namespace Jurassic.Compiler
             // The newline is a seperate token.
             while (true)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (IsLineTerminator(c) || c == -1)
                     break;
                 ReadNextChar();
@@ -1222,7 +1304,7 @@ namespace Jurassic.Compiler
             // Read all the characters up to the next non-whitespace character.
             while (true)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (IsWhiteSpace(c) == false || c == -1)
                     break;
 
@@ -1240,7 +1322,7 @@ namespace Jurassic.Compiler
         private Token ReadLineTerminator(int firstChar)
         {
             // Check for a CRLF sequence, if so that counts as one line terminator and not two.
-            int c = this.reader.Peek();
+            int c = PeekChar();
             if (firstChar == 0x0D && c == 0x0A)   // CRLF
                 ReadNextChar();
 
@@ -1260,7 +1342,7 @@ namespace Jurassic.Compiler
         private Token ReadDivideCommentOrRegularExpression()
         {
             // Comment or divide or regular expression.
-            int c2 = this.reader.Peek();
+            int c2 = PeekChar();
             if (c2 == '*')
             {
                 // Multi-line comment.
@@ -1375,7 +1457,7 @@ namespace Jurassic.Compiler
             var flags = new StringBuilder(3);
             while (true)
             {
-                int c = this.reader.Peek();
+                int c = PeekChar();
                 if (IsIdentifierChar(c) == false || c == -1)
                     break;
 

@@ -1,4 +1,5 @@
 ﻿using System;
+using ExactInteger = System.Numerics.BigInteger;
 
 namespace Jurassic.Library
 {
@@ -643,6 +644,86 @@ namespace Jurassic.Library
                 return number;  // Handles zero and negative zero.
             var absResult = Math.Pow(Math.Abs(number), 1.0 / 3.0);
             return number < 0 ? -absResult : absResult;
+        }
+
+        /// <summary>
+        /// Returns the exact sum of the numbers produced by an iterable, rounded once to the
+        /// nearest double.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="items"> An iterable that produces numbers. </param>
+        /// <returns> The precise sum of the numbers. </returns>
+        [JSInternalFunction(Name = "sumPrecise", Flags = JSFunctionFlags.HasEngineParameter)]
+        public static double SumPrecise(ScriptEngine engine, object items)
+        {
+            if (items == null || items == Undefined.Value || items == Null.Value)
+                throw new JavaScriptException(ErrorType.TypeError, "Math.sumPrecise requires an iterable.");
+            var iterator = IteratorRecord.ForOf(engine, items);
+
+            // Every finite double is an integer multiple of 2^-1074, so the sum is accumulated
+            // exactly as a scaled integer.
+            ExactInteger sum = ExactInteger.Zero;
+            bool allMinusZero = true, positiveInfinity = false, negativeInfinity = false, isNaN = false;
+            while (iterator.MoveNext())
+            {
+                var value = iterator.Current;
+                if (!TypeUtilities.IsNumeric(value))
+                {
+                    iterator.CloseOnThrow();
+                    throw new JavaScriptException(ErrorType.TypeError, "Math.sumPrecise requires numbers.");
+                }
+                double number = TypeConverter.ToNumber(value);
+                if (double.IsNaN(number))
+                    isNaN = true;
+                else if (double.IsPositiveInfinity(number))
+                    positiveInfinity = true;
+                else if (double.IsNegativeInfinity(number))
+                    negativeInfinity = true;
+                else if (number == 0)
+                {
+                    if (!TypeUtilities.IsNegativeZero(number))
+                        allMinusZero = false;
+                }
+                else if (!isNaN && !positiveInfinity && !negativeInfinity)
+                {
+                    allMinusZero = false;
+                    long bits = BitConverter.DoubleToInt64Bits(number);
+                    int exponent = (int)((bits >> 52) & 0x7FF);
+                    long mantissa = bits & 0xFFFFFFFFFFFFFL;
+                    if (exponent != 0)
+                        mantissa |= 1L << 52;
+                    else
+                        exponent = 1;
+                    var scaled = new ExactInteger(mantissa) << (exponent - 1);
+                    sum += bits < 0 ? -scaled : scaled;
+                }
+            }
+
+            if (isNaN || (positiveInfinity && negativeInfinity))
+                return double.NaN;
+            if (positiveInfinity)
+                return double.PositiveInfinity;
+            if (negativeInfinity)
+                return double.NegativeInfinity;
+            if (sum.IsZero)
+                return allMinusZero ? -0.0 : 0.0;
+
+            // Round the exact sum (sum * 2^-1074) to the nearest double, ties to even.
+            bool negative = sum.Sign < 0;
+            var magnitude = ExactInteger.Abs(sum);
+            long bitLength = (long)magnitude.GetBitLength();
+            int shift = bitLength > 53 ? (int)(bitLength - 53) : 0;
+            if (shift > 0)
+            {
+                var quotient = magnitude >> shift;
+                var remainder = magnitude - (quotient << shift);
+                int comparison = remainder.CompareTo(ExactInteger.One << (shift - 1));
+                if (comparison > 0 || (comparison == 0 && !quotient.IsEven))
+                    quotient += 1;
+                magnitude = quotient;
+            }
+            double result = Math.ScaleB((double)(long)magnitude, shift - 1074);
+            return negative ? -result : result;
         }
     }
 }

@@ -55,17 +55,22 @@ namespace Jurassic.Library
 
             // The prototype inherits from %TypedArray%.prototype.
             var instancePrototype = CreateRawObject(typedArray.InstancePrototype);
-            instancePrototype.InitializeProperties(new List<PropertyNameAndValue>(2)
+            var prototypeProperties = new List<PropertyNameAndValue>(6)
             {
                 new PropertyNameAndValue("constructor", this, PropertyAttributes.NonEnumerable),
                 new PropertyNameAndValue("BYTES_PER_ELEMENT", BytesPerElement, PropertyAttributes.Sealed),
-            });
+            };
+            if (type == TypedArrayType.Uint8Array)
+                Uint8ArrayBase64.AddPrototypeProperties(Engine, prototypeProperties);
+            instancePrototype.InitializeProperties(prototypeProperties);
 
             // Initialize the constructor properties.  The other functions (from, of and
             // @@species) are inherited from %TypedArray%.
             var properties = new List<PropertyNameAndValue>(4);
             InitializeConstructorProperties(properties, type.ToString(), 3, instancePrototype);
             properties.Add(new PropertyNameAndValue("BYTES_PER_ELEMENT", BytesPerElement, PropertyAttributes.Sealed));
+            if (type == TypedArrayType.Uint8Array)
+                Uint8ArrayBase64.AddConstructorProperties(Engine, properties);
             InitializeProperties(properties);
         }
 

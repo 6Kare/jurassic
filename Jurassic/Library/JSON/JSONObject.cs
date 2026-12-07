@@ -39,9 +39,44 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "parse", Flags = JSFunctionFlags.HasEngineParameter)]
         public static object Parse(ScriptEngine engine, string text, object reviver = null)
         {
-            var parser = new JSONParser(engine, new JSONLexer(engine, new System.IO.StringReader(text)));
+            var parser = new JSONParser(engine, new JSONLexer(engine, new JSONSourceReader(text)));
             parser.ReviverFunction = reviver as FunctionInstance;
             return parser.Parse();
+        }
+
+        /// <summary>
+        /// Creates an object that JSON.stringify() serializes as the given JSON text of a
+        /// primitive value.
+        /// </summary>
+        /// <param name="engine"> The current script environment. </param>
+        /// <param name="text"> The JSON text of a primitive value. </param>
+        /// <returns> A frozen object with a "rawJSON" property. </returns>
+        [JSInternalFunction(Name = "rawJSON", Flags = JSFunctionFlags.HasEngineParameter)]
+        public static ObjectInstance RawJSON(ScriptEngine engine, object text)
+        {
+            var jsonString = TypeConverter.ToString(text);
+            if (jsonString.Length == 0 || IsJSONWhiteSpace(jsonString[0]) || IsJSONWhiteSpace(jsonString[jsonString.Length - 1]))
+                throw new JavaScriptException(ErrorType.SyntaxError, "Invalid raw JSON text.");
+            var value = new JSONParser(engine, new JSONLexer(engine, new System.IO.StringReader(jsonString))).Parse();
+            if (value is ObjectInstance)
+                throw new JavaScriptException(ErrorType.SyntaxError, "Raw JSON text cannot be an object or an array.");
+            return new RawJSONObject(engine, jsonString);
+        }
+
+        private static bool IsJSONWhiteSpace(char c)
+        {
+            return c == '\t' || c == '\n' || c == '\r' || c == ' ';
+        }
+
+        /// <summary>
+        /// Determines whether a value was created by JSON.rawJSON().
+        /// </summary>
+        /// <param name="value"> The value to test. </param>
+        /// <returns> <c>true</c> if the value is a raw JSON object. </returns>
+        [JSInternalFunction(Name = "isRawJSON")]
+        public static bool IsRawJSON(object value)
+        {
+            return value is RawJSONObject;
         }
 
         /// <summary>

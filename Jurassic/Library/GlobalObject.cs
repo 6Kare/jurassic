@@ -251,9 +251,12 @@ namespace Jurassic.Library
                 char c = input[i];
                 if (c == '%')
                 {
-                    // Make sure the string is long enough.
+                    // A trailing '%' is kept as is.
                     if (i == input.Length - 1)
-                        break;
+                    {
+                        result.Append('%');
+                        continue;
+                    }
 
                     if (input[i + 1] == 'u')
                     {

@@ -52,6 +52,13 @@ namespace Jurassic.Library
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
             properties.Add(new PropertyNameAndValue("length", 0, PropertyAttributes.Sealed));
+
+            // String.prototype.trimLeft and trimRight are the same functions as trimStart and
+            // trimEnd (Annex B).
+            var trimStart = properties.Find(p => "trimStart".Equals(p.Key));
+            var trimEnd = properties.Find(p => "trimEnd".Equals(p.Key));
+            properties.Add(new PropertyNameAndValue("trimLeft", trimStart.Value, PropertyAttributes.NonEnumerable));
+            properties.Add(new PropertyNameAndValue("trimRight", trimEnd.Value, PropertyAttributes.NonEnumerable));
             result.InitializeProperties(properties);
             return result;
         }
@@ -1109,7 +1116,6 @@ namespace Jurassic.Library
         /// Trims whitespace from the beginning of the string.
         /// </summary>
         /// <returns></returns>
-        [JSInternalFunction(Name = "trimLeft", Flags = JSFunctionFlags.HasThisObject, NonStandard = true)]
         public static string TrimLeft(string thisObject)
         {
             return thisObject.TrimStart(trimCharacters);
@@ -1119,7 +1125,6 @@ namespace Jurassic.Library
         /// Trims whitespace from the beginning of the string.
         /// </summary>
         /// <returns></returns>
-        [JSInternalFunction(Name = "trimRight", Flags = JSFunctionFlags.HasThisObject, NonStandard = true)]
         public static string TrimRight(string thisObject)
         {
             return thisObject.TrimEnd(trimCharacters);

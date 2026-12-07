@@ -292,10 +292,27 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Creates a new array from an async iterable, an iterable or an array-like object,
+        /// awaiting each value.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="thisObject"> The constructor to use, if it is one. </param>
+        /// <param name="asyncItems"> The values. </param>
+        /// <param name="mapFunction"> A function to call on each value, whose (awaited) result
+        /// is stored instead. </param>
+        /// <param name="thisArg"> The this value for the map function. </param>
+        /// <returns> A promise for the new array. </returns>
+        [JSInternalFunction(Name = "fromAsync", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject, Length = 1)]
+        public static PromiseInstance FromAsync(ScriptEngine engine, object thisObject, object asyncItems, object mapFunction, object thisArg)
+        {
+            return ArrayFromAsyncOperation.Start(engine, thisObject, asyncItems, mapFunction, thisArg);
+        }
+
+        /// <summary>
         /// Creates the result of Array.from() or Array.of(): calls the this value if it is a
         /// constructor, with the length if it is known, or else creates an array.
         /// </summary>
-        private static ObjectInstance Create(ScriptEngine engine, object constructor, double? length)
+        internal static ObjectInstance Create(ScriptEngine engine, object constructor, double? length)
         {
             if (constructor is FunctionInstance function && function.IsConstructor && function != engine.Array)
                 return length.HasValue ? function.ConstructLateBound(function, length.Value) : function.ConstructLateBound(function);

@@ -12,9 +12,11 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(6)
+			return new List<PropertyNameAndValue>(8)
 			{
 				new PropertyNameAndValue("parse", new ClrStubFunction(engine, "parse", 2, __STUB__Parse), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("rawJSON", new ClrStubFunction(engine, "rawJSON", 1, __STUB__RawJSON), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("isRawJSON", new ClrStubFunction(engine, "isRawJSON", 1, __STUB__IsRawJSON), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("stringify", new ClrStubFunction(engine, "stringify", 3, __STUB__Stringify), PropertyAttributes.NonEnumerable),
 			};
 		}
@@ -29,6 +31,28 @@ namespace Jurassic.Library
 					return Parse(engine, TypeConverter.ToString(args[0]), null);
 				default:
 					return Parse(engine, TypeConverter.ToString(args[0]), TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
+			}
+		}
+
+		private static object __STUB__RawJSON(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					return RawJSON(engine, Undefined.Value);
+				default:
+					return RawJSON(engine, args[0]);
+			}
+		}
+
+		private static object __STUB__IsRawJSON(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					return IsRawJSON(Undefined.Value);
+				default:
+					return IsRawJSON(args[0]);
 			}
 		}
 

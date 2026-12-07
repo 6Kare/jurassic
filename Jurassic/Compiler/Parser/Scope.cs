@@ -83,6 +83,10 @@ namespace Jurassic.Compiler
         // names bound by the parameters.  Null for every other scope.
         private HashSet<string> bodyParameterNames;
 
+        // For the var scope of a function body: the names that a function declared in a block
+        // does not bind in the var scope (Annex B.3.3): the parameter names and "arguments".
+        private HashSet<string> annexBExcludedNames;
+
         // The names whose body var binding is initialized with the value of the parameter (or
         // arguments object) of the same name, when the body scope is entered.
         private List<string> parameterCopies;
@@ -204,6 +208,20 @@ namespace Jurassic.Compiler
             if (parentScope == null)
                 throw new ArgumentException("Block scopes must have a parent scope.");
             return new Scope(parentScope, 0) { Type = ScopeType.Block };
+        }
+
+        /// <summary>
+        /// Records the names that a function declared in a block of this function body scope does
+        /// not bind in the var scope (Annex B.3.3): the parameter names and, if the function has
+        /// an arguments object, "arguments" (FunctionDeclarationInstantiation step 22.f).
+        /// </summary>
+        /// <param name="parameterNames"> The names bound by the parameters. </param>
+        /// <param name="excludeArguments"> <c>true</c> to exclude "arguments". </param>
+        internal void SetAnnexBExcludedNames(IEnumerable<string> parameterNames, bool excludeArguments)
+        {
+            this.annexBExcludedNames = new HashSet<string>(parameterNames);
+            if (excludeArguments)
+                this.annexBExcludedNames.Add("arguments");
         }
 
         /// <summary>
@@ -438,6 +456,8 @@ namespace Jurassic.Compiler
         internal void DeclareAnnexBFunctionVar(string name)
         {
             var varScope = GetVarScope();
+            if (varScope.annexBExcludedNames != null && varScope.annexBExcludedNames.Contains(name))
+                return;
             if (!varScope.variables.ContainsKey(name))
             {
                 varScope.variables.Add(name, new DeclaredVariable()
@@ -479,7 +499,8 @@ namespace Jurassic.Compiler
         internal void GenerateAnnexBFunctionBinding(string name, ILGenerator generator, OptimizationInfo optimizationInfo)
         {
             var varScope = GetVarScope();
-            if (varScope.HoistingConflicts(name, this.ParentScope))
+            if ((varScope.annexBExcludedNames != null && varScope.annexBExcludedNames.Contains(name)) ||
+                varScope.HoistingConflicts(name, this.ParentScope))
                 return;
             var blockBinding = new NameExpression(this, name);
             blockBinding.GenerateCode(generator, optimizationInfo);

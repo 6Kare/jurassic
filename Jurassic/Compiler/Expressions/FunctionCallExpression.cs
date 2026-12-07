@@ -373,6 +373,16 @@ namespace Jurassic.Compiler
         internal string[] EnclosingParameterNames { get; set; }
 
         /// <summary>
+        /// Gets a value that indicates whether the call can be the target of an assignment in
+        /// non-strict code ("f() = 1"), which throws a ReferenceError after the call (Annex B).
+        /// Tagged templates, super calls and optional chains cannot.
+        /// </summary>
+        internal bool IsWebCompatAssignmentTarget
+        {
+            get { return !IsTaggedTemplate && !(this.Target is SuperExpression) && !IsOptionalChain(this); }
+        }
+
+        /// <summary>
         /// Gets a value that indicates whether this is a tagged template, e.g. "tag`x`" (which
         /// is a member expression, so "new tag`x`" constructs the result of the tag function).
         /// </summary>

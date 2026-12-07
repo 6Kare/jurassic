@@ -379,7 +379,7 @@ namespace Jurassic.Compiler
                 // destructuring patterns refer to it.
                 this.BaseScope = Scope.CreateFunctionScope(GetMethodName(), null);
                 Parser argumentsParser;
-                using (var argumentsLexer = new Lexer(new StringScriptSource(this.ArgumentsText)) { AllowHashbang = false })
+                using (var argumentsLexer = new Lexer(new StringScriptSource(this.ArgumentsText)) { AllowHashbang = false, StartsAtLineStart = false })
                 {
                     argumentsParser = new Parser(argumentsLexer, this.Options, this.BaseScope, CodeContext.Function);
                     this.Arguments = argumentsParser.ParseFunctionArguments(endToken: null);

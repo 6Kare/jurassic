@@ -84,6 +84,49 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Returns the value associated with the specified key; if the key is not present, adds
+        /// it with the given value and returns that value.
+        /// </summary>
+        /// <param name="key"> The key to look up. </param>
+        /// <param name="value"> The value to insert if the key is not present. </param>
+        /// <returns> The existing or inserted value. </returns>
+        [JSInternalFunction(Name = "getOrInsert")]
+        public object GetOrInsert(object key, object value)
+        {
+            if (!TypeUtilities.CanBeHeldWeakly(key))
+                throw new JavaScriptException(ErrorType.TypeError, "Invalid value used as weak map key");
+            object existingValue;
+            if (this.store.TryGetValue(key, out existingValue))
+                return existingValue;
+            this.store.Add(key, value);
+            return value;
+        }
+
+        /// <summary>
+        /// Returns the value associated with the specified key; if the key is not present, calls
+        /// the callback with the key, stores the result and returns it.
+        /// </summary>
+        /// <param name="key"> The key to look up. </param>
+        /// <param name="callbackfn"> The function that computes the value to insert. </param>
+        /// <returns> The existing or computed value. </returns>
+        [JSInternalFunction(Name = "getOrInsertComputed")]
+        public object GetOrInsertComputed(object key, object callbackfn)
+        {
+            if (!TypeUtilities.CanBeHeldWeakly(key))
+                throw new JavaScriptException(ErrorType.TypeError, "Invalid value used as weak map key");
+            if (!(callbackfn is FunctionInstance callback))
+                throw new JavaScriptException(ErrorType.TypeError, "The callback must be a function.");
+            object existingValue;
+            if (this.store.TryGetValue(key, out existingValue))
+                return existingValue;
+            var value = callback.Call(Undefined.Value, key);
+
+            // The callback may have added the key in the meantime.
+            this.store.AddOrUpdate(key, value);
+            return value;
+        }
+
+        /// <summary>
         /// Returns a boolean indicating whether an element with the specified key exists or not.
         /// </summary>
         /// <param name="key"> The key of the element to test for presence in the Map object. </param>

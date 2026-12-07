@@ -12,11 +12,12 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(7)
+			return new List<PropertyNameAndValue>(8)
 			{
 				new PropertyNameAndValue("isArray", new ClrStubFunction(engine, "isArray", 1, __STUB__IsArray), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("of", new ClrStubFunction(engine, "of", 0, __STUB__Of), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("from", new ClrStubFunction(engine, "from", 1, __STUB__From), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("fromAsync", new ClrStubFunction(engine, "fromAsync", 1, __STUB__FromAsync), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -79,6 +80,21 @@ namespace Jurassic.Library
 					return From(engine, thisObj, args[0], args[1], Undefined.Value);
 				default:
 					return From(engine, thisObj, args[0], args[1], args[2]);
+			}
+		}
+
+		private static object __STUB__FromAsync(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					return FromAsync(engine, thisObj, Undefined.Value, Undefined.Value, Undefined.Value);
+				case 1:
+					return FromAsync(engine, thisObj, args[0], Undefined.Value, Undefined.Value);
+				case 2:
+					return FromAsync(engine, thisObj, args[0], args[1], Undefined.Value);
+				default:
+					return FromAsync(engine, thisObj, args[0], args[1], args[2]);
 			}
 		}
 	}

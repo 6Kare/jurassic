@@ -19,8 +19,8 @@ namespace UnitTests
             // length
             Assert.AreEqual(2, Evaluate("RegExp.length"));
 
-            // for-in
-            Assert.AreEqual("$1,$2,$3,$4,$5,$6,$7,$8,$9,input,lastMatch,lastParen,leftContext,rightContext", Evaluate("y = []; for (var x in RegExp) { y.push(x) } y.sort().toString()"));
+            // for-in (the legacy static properties are not enumerable, Annex B)
+            Assert.AreEqual("", Evaluate("y = []; for (var x in RegExp) { y.push(x) } y.sort().toString()"));
             Assert.AreEqual("", Evaluate("y = []; for (var x in new RegExp('abc', 'g')) { y.push(x) } y.sort().toString()"));
 
             // species

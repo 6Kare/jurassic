@@ -50,6 +50,12 @@ namespace Jurassic.Compiler
         public Statement Body { get; set; }
 
         /// <summary>
+        /// Gets or sets the declaration that initializes the loop variable before the loop, in
+        /// "for (var x = init in obj)" (Annex B.3.5), or <c>null</c> if there is none.
+        /// </summary>
+        public Statement VariableInitializer { get; set; }
+
+        /// <summary>
         /// Generates CIL for the statement.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>
@@ -77,6 +83,7 @@ namespace Jurassic.Compiler
             // The expression is evaluated in a scope in which the loop variables are not
             // initialized yet (TDZ).
             this.Scope.GenerateScopeCreation(generator, optimizationInfo);
+            this.VariableInitializer?.GenerateCode(generator, optimizationInfo);
             optimizationInfo.MarkSequencePoint(generator, this.TargetObjectSourceSpan);
             EmitHelpers.LoadScriptEngine(generator);
             this.TargetObject.GenerateCode(generator, optimizationInfo);
@@ -127,6 +134,8 @@ namespace Jurassic.Compiler
         {
             get
             {
+                if (this.VariableInitializer != null)
+                    yield return this.VariableInitializer;
                 yield return this.TargetObject;
 
                 // Fake a string assignment to the target variable so it gets the correct type.

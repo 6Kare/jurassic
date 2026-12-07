@@ -12,10 +12,12 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(8)
+			return new List<PropertyNameAndValue>(10)
 			{
 				new PropertyNameAndValue("delete", new ClrStubFunction(engine, "delete", 1, __STUB__Delete), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("get", new ClrStubFunction(engine, "get", 1, __STUB__Get), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("getOrInsert", new ClrStubFunction(engine, "getOrInsert", 2, __STUB__GetOrInsert), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("getOrInsertComputed", new ClrStubFunction(engine, "getOrInsertComputed", 2, __STUB__GetOrInsertComputed), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("has", new ClrStubFunction(engine, "has", 1, __STUB__Has), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("set", new ClrStubFunction(engine, "set", 2, __STUB__Set), PropertyAttributes.NonEnumerable),
 			};
@@ -46,6 +48,38 @@ namespace Jurassic.Library
 					return ((WeakMapInstance)thisObj).Get(Undefined.Value);
 				default:
 					return ((WeakMapInstance)thisObj).Get(args[0]);
+			}
+		}
+
+		private static object __STUB__GetOrInsert(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is WeakMapInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'getOrInsert' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((WeakMapInstance)thisObj).GetOrInsert(Undefined.Value, Undefined.Value);
+				case 1:
+					return ((WeakMapInstance)thisObj).GetOrInsert(args[0], Undefined.Value);
+				default:
+					return ((WeakMapInstance)thisObj).GetOrInsert(args[0], args[1]);
+			}
+		}
+
+		private static object __STUB__GetOrInsertComputed(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is WeakMapInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'getOrInsertComputed' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((WeakMapInstance)thisObj).GetOrInsertComputed(Undefined.Value, Undefined.Value);
+				case 1:
+					return ((WeakMapInstance)thisObj).GetOrInsertComputed(args[0], Undefined.Value);
+				default:
+					return ((WeakMapInstance)thisObj).GetOrInsertComputed(args[0], args[1]);
 			}
 		}
 

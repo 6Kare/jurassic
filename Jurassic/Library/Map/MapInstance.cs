@@ -181,6 +181,56 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Returns the value associated with the specified key; if the key is not present, adds
+        /// it with the given value and returns that value.
+        /// </summary>
+        /// <param name="key"> The key to look up. </param>
+        /// <param name="value"> The value to insert if the key is not present. </param>
+        /// <returns> The existing or inserted value. </returns>
+        [JSInternalFunction(Name = "getOrInsert")]
+        public object GetOrInsert(object key, object value)
+        {
+            if (key is double && TypeUtilities.IsNegativeZero((double)key))
+                key = 0;
+            LinkedListNode<KeyValuePair<object, object>> node;
+            if (this.store.TryGetValue(key, out node))
+                return node.Value.Value;
+            node = this.list.AddLast(new KeyValuePair<object, object>(key, value));
+            this.store.Add(key, node);
+            return value;
+        }
+
+        /// <summary>
+        /// Returns the value associated with the specified key; if the key is not present, calls
+        /// the callback with the key, stores the result and returns it.
+        /// </summary>
+        /// <param name="key"> The key to look up. </param>
+        /// <param name="callbackfn"> The function that computes the value to insert. </param>
+        /// <returns> The existing or computed value. </returns>
+        [JSInternalFunction(Name = "getOrInsertComputed")]
+        public object GetOrInsertComputed(object key, object callbackfn)
+        {
+            if (!(callbackfn is FunctionInstance callback))
+                throw new JavaScriptException(ErrorType.TypeError, "The callback must be a function.");
+            if (key is double && TypeUtilities.IsNegativeZero((double)key))
+                key = 0;
+            LinkedListNode<KeyValuePair<object, object>> node;
+            if (this.store.TryGetValue(key, out node))
+                return node.Value.Value;
+            var value = callback.Call(Undefined.Value, key);
+
+            // The callback may have added (or deleted) the key in the meantime.
+            if (this.store.TryGetValue(key, out node))
+            {
+                node.Value = new KeyValuePair<object, object>(node.Value.Key, value);
+                return value;
+            }
+            node = this.list.AddLast(new KeyValuePair<object, object>(key, value));
+            this.store.Add(key, node);
+            return value;
+        }
+
+        /// <summary>
         /// Returns a boolean indicating whether an element with the specified key exists or not.
         /// </summary>
         /// <param name="key"> The key of the element to test for presence in the Map object. </param>

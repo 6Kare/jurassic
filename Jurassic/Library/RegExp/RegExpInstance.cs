@@ -219,6 +219,13 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
+        /// Indicates whether the legacy features (the RegExp.$1 etc. properties and compile) are
+        /// enabled for this regular expression ([[LegacyFeaturesEnabled]]); they are disabled for
+        /// instances of subclasses of RegExp.
+        /// </summary>
+        internal bool LegacyFeaturesEnabled { get; set; } = true;
+
+        /// <summary>
         /// Gets the .NET regular expression that the pattern was translated to.
         /// </summary>
         public Regex Value
@@ -349,6 +356,8 @@ namespace Jurassic.Library
         [JSInternalFunction(Deprecated = true, Name = "compile")]
         public ObjectInstance Compile(object pattern, object flags)
         {
+            if (!LegacyFeaturesEnabled)
+                throw new JavaScriptException(ErrorType.TypeError, "RegExp.prototype.compile cannot be used on an instance of a RegExp subclass.");
             if (pattern is RegExpInstance other)
             {
                 if (flags != Undefined.Value)
@@ -436,7 +445,10 @@ namespace Jurassic.Library
                 SetPropertyValue("lastIndex", match.Index + match.Length, this, throwOnError: true);
 
             // Set the deprecated RegExp properties.
-            this.Engine.RegExp.SetDeprecatedProperties(input, match, this.groupCount);
+            if (LegacyFeaturesEnabled)
+                this.Engine.RegExp.SetDeprecatedProperties(input, match, this.groupCount);
+            else
+                this.Engine.RegExp.InvalidateDeprecatedProperties();
             return match;
         }
 
@@ -1008,7 +1020,10 @@ namespace Jurassic.Library
                         q = (int)AdvanceStringIndex(inputString, q, unicodeMatching);
                         continue;
                     }
-                    engine.RegExp.SetDeprecatedProperties(inputString, match, splitterInstance.groupCount);
+                    if (splitterInstance.LegacyFeaturesEnabled)
+                        engine.RegExp.SetDeprecatedProperties(inputString, match, splitterInstance.groupCount);
+                    else
+                        engine.RegExp.InvalidateDeprecatedProperties();
                     e = Math.Min(match.Index + match.Length, size);
                     captures = e == p ? null : splitterInstance.GetCaptures(match);
                 }

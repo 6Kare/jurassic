@@ -168,6 +168,13 @@ namespace Jurassic.Library
         /// value to. </param>
         private void SerializePropertyValue(object value, StringBuilder result)
         {
+            // An object created by JSON.rawJSON() is serialized as its JSON text.
+            if (value is RawJSONObject rawJSON)
+            {
+                result.Append(TypeConverter.ToString(rawJSON["rawJSON"]));
+                return;
+            }
+
             // Transform boolean, numeric and string objects into their primitive equivalents
             // (numbers and strings with ToNumber and ToString, which are observable).
             if (value is NumberInstance)

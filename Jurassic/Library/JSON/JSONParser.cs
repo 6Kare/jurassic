@@ -6,6 +6,42 @@ namespace Jurassic.Library
 {
 
     /// <summary>
+    /// Reads JSON text and keeps track of the position, so that the parser can get the source
+    /// text of each value.
+    /// </summary>
+    internal sealed class JSONSourceReader : System.IO.StringReader
+    {
+        /// <summary>
+        /// Creates a reader for JSON source text that keeps track of its position.
+        /// </summary>
+        /// <param name="source"> The JSON text. </param>
+        public JSONSourceReader(string source)
+            : base(source)
+        {
+            this.Source = source;
+        }
+
+        /// <summary>
+        /// The JSON text.
+        /// </summary>
+        public string Source { get; }
+
+        /// <summary>
+        /// The number of characters read so far.
+        /// </summary>
+        public int Position { get; private set; }
+
+        /// <inheritdoc/>
+        public override int Read()
+        {
+            int c = base.Read();
+            if (c >= 0)
+                this.Position++;
+            return c;
+        }
+    }
+
+    /// <summary>
     /// Converts a series of JSON tokens into a JSON object.
     /// </summary>
     internal sealed class JSONParser
@@ -13,6 +49,27 @@ namespace Jurassic.Library
         private ScriptEngine engine;
         private JSONLexer lexer;
         private Token nextToken;
+
+        // The source text and the position of the next token in it, if the lexer reads from a
+        // JSONSourceReader.
+        private JSONSourceReader sourceReader;
+        private int nextTokenStart;
+        private int nextTokenEnd;
+
+        // The parse record of the last value parsed, if the reviver function needs them.
+        private ParseRecord lastRecord;
+
+        /// <summary>
+        /// Records a parsed value with its source text (for a primitive) or the records of its
+        /// elements or entries (JSON Parse Record).
+        /// </summary>
+        private sealed class ParseRecord
+        {
+            public object Value;
+            public string Source;
+            public List<ParseRecord> Elements;
+            public Dictionary<string, ParseRecord> Entries;
+        }
 
 
         //     INITIALIZATION
@@ -31,6 +88,7 @@ namespace Jurassic.Library
                 throw new ArgumentNullException(nameof(lexer));
             this.engine = engine;
             this.lexer = lexer;
+            this.sourceReader = lexer.Reader as JSONSourceReader;
             this.Consume();
         }
 
@@ -60,8 +118,12 @@ namespace Jurassic.Library
         {
             do
             {
+                if (this.sourceReader != null)
+                    this.nextTokenStart = this.sourceReader.Position;
                 this.nextToken = this.lexer.NextToken();
             } while ((this.nextToken is WhiteSpaceToken) == true);
+            if (this.sourceReader != null)
+                this.nextTokenEnd = this.sourceReader.Position;
         }
 
         /// <summary>
@@ -100,7 +162,7 @@ namespace Jurassic.Library
             {
                 var tempObject = this.engine.Object.Construct();
                 tempObject.FastSetProperty(string.Empty, root, PropertyAttributes.FullAccess);
-                return Internalize(tempObject, string.Empty);
+                return Internalize(tempObject, string.Empty, this.lastRecord);
             }
 
             return root;
@@ -112,17 +174,33 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="holder"> The object that has the property. </param>
         /// <param name="name"> The name of the property. </param>
+        /// <param name="record"> The parse record of the property value, or <c>null</c>. </param>
         /// <returns> The value returned by the reviver function. </returns>
-        private object Internalize(ObjectInstance holder, string name)
+        private object Internalize(ObjectInstance holder, string name, ParseRecord record)
         {
             object value = holder[name];
+
+            // The context argument has the source text of a primitive value that is unchanged
+            // since it was parsed.
+            var context = this.engine.Object.Construct();
+            List<ParseRecord> elementRecords = null;
+            Dictionary<string, ParseRecord> entryRecords = null;
+            if (record != null && TypeComparer.SameValue(record.Value, value))
+            {
+                if (!(value is ObjectInstance))
+                    context.FastSetProperty("source", record.Source, PropertyAttributes.FullAccess);
+                elementRecords = record.Elements;
+                entryRecords = record.Entries;
+            }
+
             if (value is ObjectInstance obj)
             {
                 if (ArrayConstructor.IsArray(obj))
                 {
                     double length = ArrayInstance.GetLengthOfArrayLike(obj);
                     for (double i = 0; i < length; i++)
-                        InternalizeElement(obj, TypeConverter.ToString(i));
+                        InternalizeElement(obj, TypeConverter.ToString(i),
+                            elementRecords != null && i < elementRecords.Count ? elementRecords[(int)i] : null);
                 }
                 else
                 {
@@ -137,19 +215,23 @@ namespace Jurassic.Library
                         }
                     }
                     foreach (var key in keys)
-                        InternalizeElement(obj, key);
+                    {
+                        ParseRecord entryRecord = null;
+                        entryRecords?.TryGetValue(key, out entryRecord);
+                        InternalizeElement(obj, key, entryRecord);
+                    }
                 }
             }
-            return this.ReviverFunction.CallFromNative("parse", holder, name, value);
+            return this.ReviverFunction.CallFromNative("parse", holder, name, value, context);
         }
 
         /// <summary>
         /// Replaces a property of an object with the value returned by the reviver function, or
         /// deletes it if the reviver function returns undefined.
         /// </summary>
-        private void InternalizeElement(ObjectInstance obj, string key)
+        private void InternalizeElement(ObjectInstance obj, string key, ParseRecord record)
         {
-            var newValue = Internalize(obj, key);
+            var newValue = Internalize(obj, key, record);
             if (newValue == null || newValue == Undefined.Value)
                 obj.Delete(key, throwOnError: false);
             else
@@ -166,6 +248,8 @@ namespace Jurassic.Library
             if (this.nextToken is LiteralToken)
             {
                 result = ((LiteralToken)this.nextToken).Value;
+                if (this.ReviverFunction != null && this.sourceReader != null)
+                    this.lastRecord = new ParseRecord { Value = result, Source = this.sourceReader.Source.Substring(this.nextTokenStart, this.nextTokenEnd - this.nextTokenStart) };
                 this.Consume();
             }
             else if (this.nextToken == PunctuatorToken.LeftBrace)
@@ -194,6 +278,7 @@ namespace Jurassic.Library
 
             // Loop until the next token is ']'.
             var result = this.engine.Array.New();
+            var records = this.ReviverFunction != null ? new List<ParseRecord>() : null;
             uint arrayIndex = 0;
             while (this.nextToken != PunctuatorToken.RightBracket)
             {
@@ -207,12 +292,15 @@ namespace Jurassic.Library
                 // Set the array element.
                 if (elementValue != null)
                     result[arrayIndex] = elementValue;
+                records?.Add(this.lastRecord);
 
                 arrayIndex++;
             }
 
             // Read the end token ']'.
             this.Expect(PunctuatorToken.RightBracket);
+            if (records != null)
+                this.lastRecord = new ParseRecord { Value = result, Elements = records };
 
             // Return the array.
             return result;
@@ -229,6 +317,7 @@ namespace Jurassic.Library
 
             // If the next token is '}', then the object literal is complete.
             var result = this.engine.Object.Construct();
+            var records = this.ReviverFunction != null ? new Dictionary<string, ParseRecord>() : null;
             bool expectComma = false;
             while (this.nextToken != PunctuatorToken.RightBrace)
             {
@@ -259,11 +348,15 @@ namespace Jurassic.Library
 
                 // Set the property value.
                 result.FastSetProperty(propertyName, propertyValue, PropertyAttributes.FullAccess);
+                if (records != null)
+                    records[propertyName] = this.lastRecord;
 
             }
 
             // Read the end token '}'.
             this.Expect(PunctuatorToken.RightBrace);
+            if (records != null)
+                this.lastRecord = new ParseRecord { Value = result, Entries = records };
 
             // Return the object.
             return result;

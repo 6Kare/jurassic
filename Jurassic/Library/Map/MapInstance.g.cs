@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(13)
+			return new List<PropertyNameAndValue>(15)
 			{
 				new PropertyNameAndValue("size", new PropertyDescriptor(new ClrStubFunction(engine, "get size", 0, __GETTER__Size), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("clear", new ClrStubFunction(engine, "clear", 0, __STUB__Clear), PropertyAttributes.NonEnumerable),
@@ -20,6 +20,8 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("entries", new ClrStubFunction(engine, "entries", 0, __STUB__Entries), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("forEach", new ClrStubFunction(engine, "forEach", 1, __STUB__ForEach), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("get", new ClrStubFunction(engine, "get", 1, __STUB__Get), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("getOrInsert", new ClrStubFunction(engine, "getOrInsert", 2, __STUB__GetOrInsert), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("getOrInsertComputed", new ClrStubFunction(engine, "getOrInsertComputed", 2, __STUB__GetOrInsertComputed), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("has", new ClrStubFunction(engine, "has", 1, __STUB__Has), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("keys", new ClrStubFunction(engine, "keys", 0, __STUB__Keys), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("set", new ClrStubFunction(engine, "set", 2, __STUB__Set), PropertyAttributes.NonEnumerable),
@@ -92,6 +94,38 @@ namespace Jurassic.Library
 					return ((MapInstance)thisObj).Get(Undefined.Value);
 				default:
 					return ((MapInstance)thisObj).Get(args[0]);
+			}
+		}
+
+		private static object __STUB__GetOrInsert(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is MapInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'getOrInsert' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((MapInstance)thisObj).GetOrInsert(Undefined.Value, Undefined.Value);
+				case 1:
+					return ((MapInstance)thisObj).GetOrInsert(args[0], Undefined.Value);
+				default:
+					return ((MapInstance)thisObj).GetOrInsert(args[0], args[1]);
+			}
+		}
+
+		private static object __STUB__GetOrInsertComputed(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is MapInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'getOrInsertComputed' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((MapInstance)thisObj).GetOrInsertComputed(Undefined.Value, Undefined.Value);
+				case 1:
+					return ((MapInstance)thisObj).GetOrInsertComputed(args[0], Undefined.Value);
+				default:
+					return ((MapInstance)thisObj).GetOrInsertComputed(args[0], args[1]);
 			}
 		}
 
