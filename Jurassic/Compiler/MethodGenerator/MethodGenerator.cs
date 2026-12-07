@@ -111,6 +111,20 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// The parameter types of the generated method: the constants array (see
+        /// <see cref="OptimizationInfo.Constants"/>, bound when the delegate is created), then
+        /// the parameters of the delegate.
+        /// </summary>
+        private Type[] GetParameterTypesWithConstants()
+        {
+            var types = GetParameterTypes();
+            var result = new Type[types.Length + 1];
+            result[0] = typeof(object[]);
+            Array.Copy(types, 0, result, 1, types.Length);
+            return result;
+        }
+
+        /// <summary>
         /// Gets an array of names - one for each parameter accepted by the method being generated.
         /// </summary>
         /// <returns> An array of parameter names. </returns>
@@ -172,7 +186,7 @@ namespace Jurassic.Compiler
             System.Reflection.Emit.DynamicMethod dynamicMethod = new System.Reflection.Emit.DynamicMethod(
                 GetMethodName(),                                        // Name of the generated method.
                 typeof(object),                                         // Return type of the generated method.
-                GetParameterTypes(),                                    // Parameter types of the generated method.
+                GetParameterTypesWithConstants(),                       // Parameter types of the generated method.
                 typeof(MethodGenerator),                                // Owner type.
                 true);                                                  // Skip visibility checks.
 #if USE_DYNAMIC_IL_INFO
@@ -204,8 +218,10 @@ namespace Jurassic.Compiler
             GenerateCode(generator, optimizationInfo);
             generator.Complete();
 
-            // Create a delegate from the method.
-            this.GeneratedMethod = new GeneratedMethod(dynamicMethod.CreateDelegate(GetDelegate()), optimizationInfo.NestedFunctions);
+            // Create a delegate from the method, with the constants array bound to its first
+            // parameter.
+            var constants = optimizationInfo.Constants.Count == 0 ? Array.Empty<object>() : optimizationInfo.Constants.ToArray();
+            this.GeneratedMethod = new GeneratedMethod(dynamicMethod.CreateDelegate(GetDelegate(), constants), optimizationInfo.NestedFunctions);
             
             if (loggingILGenerator != null)
             {

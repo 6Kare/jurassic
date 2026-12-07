@@ -2613,7 +2613,14 @@ namespace Jurassic.Compiler
 
                         // Record each occurance of a variable name.
                         if (unboundOperator == null || unboundOperator.OperatorType != OperatorType.MemberAccess)
+                        {
                             this.methodOptimizationHints.EncounteredVariable(identifierName);
+
+                            // A direct eval call can add var bindings to any enclosing function
+                            // scope at runtime.
+                            if (identifierName == "eval")
+                                this.initialScope.GetRootScope().MayHaveDirectEval = true;
+                        }
                     }
                     else if (this.nextToken is PrivateNameToken privateNameToken)
                     {

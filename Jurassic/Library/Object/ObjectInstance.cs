@@ -558,42 +558,240 @@ namespace Jurassic.Library
         /// this object. </remarks>
         public virtual object GetPropertyValue(PropertyReference propertyReference)
         {
-            // Check if anything has changed.
-            if (propertyReference.CachedSchema == this.schema)
-            {
-                // Fast path: nothing has changed.
-                return this.propertyValues[propertyReference.CachedIndex];
-            }
+            if (TryGetCachedPropertyValue(propertyReference, out object value))
+                return value;
+            return GetPropertyValueSlow(propertyReference) ?? Undefined.Value;
+        }
 
+        /// <summary>
+        /// The schema of this object (it changes whenever a property is added or deleted or the
+        /// attributes of a property change).
+        /// </summary>
+        internal HiddenClassSchema Schema
+        {
+            get { return this.schema; }
+        }
+
+        /// <summary>
+        /// Gets the value of a property from where the given reference found it for objects of
+        /// the same schema, if it is still there (the prototypes are compared by identity).
+        /// </summary>
+        /// <param name="propertyReference"> The property reference. </param>
+        /// <param name="value"> The value of the property (a getter is called). </param>
+        /// <returns> <c>false</c> if the cache of the reference does not apply to this object. </returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal bool TryGetCachedPropertyValue(PropertyReference propertyReference, out object value)
+        {
+            var entries = propertyReference.Entries;
+            if (entries != null)
+            {
+                var schema = this.schema;
+                foreach (var entry in entries)
+                {
+                    if (entry.Schema != schema || entry.NewSchema != null)
+                        continue;
+                    var holder = GetCachedHolder(entry);
+                    if (holder == null)
+                        break;
+                    value = holder.propertyValues[entry.Index];
+                    if (entry.IsAccessor)
+                        value = ((PropertyAccessorValue)value).GetValue(this);
+                    return true;
+                }
+            }
+            value = null;
+            return false;
+        }
+
+        /// <summary>
+        /// Indicates whether the given reference knows where the property is for this object
+        /// (without reading it).
+        /// </summary>
+        /// <param name="propertyReference"> The property reference. </param>
+        internal bool HasCachedProperty(PropertyReference propertyReference)
+        {
+            var entries = propertyReference.Entries;
+            if (entries != null)
+            {
+                foreach (var entry in entries)
+                    if (entry.Schema == this.schema && entry.NewSchema == null)
+                        return GetCachedHolder(entry) != null;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Returns the object that holds the property described by a cache entry for an object
+        /// of this schema (this object or one of its next two prototypes), or <c>null</c> if the
+        /// prototypes are not the same any more.
+        /// </summary>
+        /// <param name="entry"> A cache entry for the schema of this object. </param>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private ObjectInstance GetCachedHolder(PropertyReference.CacheEntry entry)
+        {
+            if (entry.Depth == 0)
+                return this;
+            var holder = this.prototype;
+            if (holder != entry.Prototype1 || holder.schema != entry.Prototype1Schema)
+                return null;
+            if (entry.Depth > 1)
+            {
+                holder = holder.prototype;
+                if (holder != entry.Prototype2 || holder.schema != entry.Prototype2Schema)
+                    return null;
+            }
+            return holder;
+        }
+
+        /// <summary>
+        /// Sets the value of a property using the cache of the given reference: a writable data
+        /// property of this object, or the creation of a property (if the prototypes are the
+        /// same as when it was cached).
+        /// </summary>
+        /// <param name="propertyReference"> The property reference. </param>
+        /// <param name="value"> The new value. </param>
+        /// <returns> <c>false</c> if the cache of the reference does not apply to this object. </returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal bool TrySetCachedPropertyValue(PropertyReference propertyReference, object value)
+        {
+            var entries = propertyReference.Entries;
+            if (entries != null)
+            {
+                var schema = this.schema;
+                foreach (var entry in entries)
+                {
+                    if (entry.Schema != schema)
+                        continue;
+                    if (entry.IsWritableOwnData)
+                    {
+                        this.propertyValues[entry.Index] = value ?? Undefined.Value;
+                        return true;
+                    }
+                    if (entry.NewSchema != null)
+                        return TryAddCachedProperty(entry, value);
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Creates a property as described by a cache entry, if the object is extensible and its
+        /// prototype chain is the one the entry was created for.
+        /// </summary>
+        private bool TryAddCachedProperty(PropertyReference.CacheEntry entry, object value)
+        {
+            if ((this.flags & ObjectFlags.Extensible) == 0)
+                return false;
+            var prototype1 = this.prototype;
+            if (prototype1 != entry.Prototype1)
+                return false;
+            if (prototype1 != null)
+            {
+                if (prototype1.schema != entry.Prototype1Schema)
+                    return false;
+                var prototype2 = prototype1.prototype;
+                if (prototype2 != entry.Prototype2)
+                    return false;
+                if (prototype2 != null && (prototype2.schema != entry.Prototype2Schema || prototype2.prototype != null))
+                    return false;
+            }
+            this.schema = entry.NewSchema;
+            if (entry.Index >= this.propertyValues.Length)
+                Array.Resize(ref this.propertyValues, Math.Max(this.propertyValues.Length * 2, entry.Index + 1));
+            this.propertyValues[entry.Index] = value ?? Undefined.Value;
+            return true;
+        }
+
+        /// <summary>
+        /// Caches the location of a property of this object in the given reference, if it is
+        /// a writable data property.
+        /// </summary>
+        /// <param name="propertyReference"> The property reference. </param>
+        internal void CacheWritableOwnProperty(PropertyReference propertyReference)
+        {
+            var propertyInfo = this.schema.GetPropertyIndexAndAttributes(propertyReference.Name);
+            if (propertyInfo.Exists &&
+                (propertyInfo.Attributes & (PropertyAttributes.Writable | PropertyAttributes.IsAccessorProperty | PropertyAttributes.IsLengthProperty)) == PropertyAttributes.Writable)
+                propertyReference.CacheOwnProperty(this.schema, propertyInfo.Index, isAccessor: false, isWritable: true);
+        }
+
+        /// <summary>
+        /// Gets the value of a property by name, and caches where it was found.
+        /// </summary>
+        /// <param name="propertyReference"> The property reference. </param>
+        /// <returns> The value of the property, or <c>null</c> if it does not exist. </returns>
+        internal object GetPropertyValueSlow(PropertyReference propertyReference)
+        {
             var propertyInfo = this.schema.GetPropertyIndexAndAttributes(propertyReference.Name);
             if (propertyInfo.Exists == true)
             {
-                // The property exists; it can be cached as long as it is not an accessor property.
-                if ((propertyInfo.Attributes & (PropertyAttributes.IsAccessorProperty | PropertyAttributes.IsLengthProperty)) != 0)
-                {
-                    // Getters and the length property cannot be cached.
-                    propertyReference.ClearCache();
-
-                    // Call the getter if there is one.
-                    if (propertyInfo.IsAccessor == true)
-                        return ((PropertyAccessorValue)this.propertyValues[propertyInfo.Index]).GetValue(this);
-
-                    // Otherwise, the property is the "magic" length property.
+                // The "magic" length property of an array cannot be cached.
+                if ((propertyInfo.Attributes & PropertyAttributes.IsLengthProperty) != 0)
                     return ((ArrayInstance)this).Length;
-                }
 
-                // The property can be cached for next time.
-                propertyReference.CachePropertyDetails(this.schema, propertyInfo.Index);
-                return this.propertyValues[propertyReference.CachedIndex];
+                // The property (a value or a getter) can be cached for next time.
+                propertyReference.CacheOwnProperty(this.schema, propertyInfo.Index, propertyInfo.IsAccessor,
+                    (propertyInfo.Attributes & PropertyAttributes.Writable) != 0);
+                object value = this.propertyValues[propertyInfo.Index];
+                return propertyInfo.IsAccessor ? ((PropertyAccessorValue)value).GetValue(this) : value;
             }
-            else
+
+            // The property is in the prototype chain or does not exist.  A property of one of the
+            // next two (ordinary) prototypes is cached too.
+            var prototype1 = this.prototype;
+            if (prototype1 == null)
+                return null;
+            if (HasOrdinaryNamedProperties(prototype1))
             {
-                // The property is in the prototype or is non-existent.
-                propertyReference.ClearCache();
-                if (this.Prototype == null)
-                    return Undefined.Value;
-                return this.Prototype.GetNamedPropertyValue(propertyReference.Name, this) ?? Undefined.Value;
+                var info1 = prototype1.schema.GetPropertyIndexAndAttributes(propertyReference.Name);
+                if (info1.Exists)
+                {
+                    if ((info1.Attributes & PropertyAttributes.IsLengthProperty) == 0)
+                    {
+                        propertyReference.AddEntry(PropertyReference.CacheEntry.Inherited(this.schema, info1.Index, info1.IsAccessor, prototype1, null));
+                        object value = prototype1.propertyValues[info1.Index];
+                        return info1.IsAccessor ? ((PropertyAccessorValue)value).GetValue(this) : value;
+                    }
+                }
+                else
+                {
+                    var prototype2 = prototype1.prototype;
+                    if (prototype2 != null && HasOrdinaryNamedProperties(prototype2))
+                    {
+                        var info2 = prototype2.schema.GetPropertyIndexAndAttributes(propertyReference.Name);
+                        if (info2.Exists && (info2.Attributes & PropertyAttributes.IsLengthProperty) == 0)
+                        {
+                            propertyReference.AddEntry(PropertyReference.CacheEntry.Inherited(this.schema, info2.Index, info2.IsAccessor, prototype1, prototype2));
+                            object value = prototype2.propertyValues[info2.Index];
+                            return info2.IsAccessor ? ((PropertyAccessorValue)value).GetValue(this) : value;
+                        }
+                    }
+                }
             }
+            return prototype1.GetNamedPropertyValue(propertyReference.Name, this);
+        }
+
+        /// <summary>
+        /// Indicates whether an assignment to a property of an object that inherits from the
+        /// given prototype creates a property without calling a setter: the prototype does not
+        /// have the property, or has it as a writable data property.
+        /// </summary>
+        private static bool IsWritableOrMissing(ObjectInstance prototype, string name)
+        {
+            var info = prototype.schema.GetPropertyIndexAndAttributes(name);
+            return !info.Exists ||
+                (info.Attributes & (PropertyAttributes.Writable | PropertyAttributes.IsAccessorProperty | PropertyAttributes.IsLengthProperty)) == PropertyAttributes.Writable;
+        }
+
+        /// <summary>
+        /// Indicates whether the named properties of an object are only in its schema (it is not
+        /// a proxy or another object with its own way of looking up named properties), so that
+        /// their location can be cached.
+        /// </summary>
+        private static bool HasOrdinaryNamedProperties(ObjectInstance obj)
+        {
+            return !(obj is ProxyObject || obj is ProxyFunction || obj is TypedArrayInstance || obj is ModuleNamespaceObject);
         }
 
         /// <summary>
@@ -820,37 +1018,42 @@ namespace Jurassic.Library
             if ((thisValue != null && thisValue != this) || (this.flags & ObjectFlags.ImplicitWrapper) != 0)
                 return SetPropertyValueWithReceiver(propertyReference.Name, value, UnwrapReceiver(thisValue ?? this), throwOnError);
 
-            // Check if anything has changed.
-            if (propertyReference.CachedSchema == this.schema)
-            {
-                // Fast path: nothing has changed.
-                this.propertyValues[propertyReference.CachedIndex] = value ?? Undefined.Value;
+            // Fast path: a writable data property of this object, or the creation of a property,
+            // as it was the last time for an object of this schema.
+            if (TrySetCachedPropertyValue(propertyReference, value))
                 return true;
-            }
 
             var propertyInfo = this.schema.GetPropertyIndexAndAttributes(propertyReference.Name);
             if (propertyInfo.Exists == true)
             {
                 // The property exists; it can be cached as long as it is not read-only or an accessor property.
                 if ((propertyInfo.Attributes & (PropertyAttributes.Writable | PropertyAttributes.IsAccessorProperty | PropertyAttributes.IsLengthProperty)) != PropertyAttributes.Writable)
-                {
-                    propertyReference.ClearCache();
                     return this.SetPropertyValue(propertyReference.Name, value, thisValue, throwOnError);
-                }
-                else
-                {
-                    // The property can be cached.
-                    propertyReference.CachePropertyDetails(this.schema, propertyInfo.Index);
-                    this.propertyValues[propertyReference.CachedIndex] = value ?? Undefined.Value;
-                    return true;
-                }
+
+                // The property can be cached.
+                propertyReference.CacheOwnProperty(this.schema, propertyInfo.Index, isAccessor: false, isWritable: true);
+                this.propertyValues[propertyInfo.Index] = value ?? Undefined.Value;
+                return true;
             }
-            else
+
+            // The property is in the prototype chain or does not exist.  If the assignment creates
+            // a property of this object, the change of schema is cached, as long as the prototype
+            // chain has at most two (ordinary) objects.
+            var oldSchema = this.schema;
+            var prototype1 = this.prototype;
+            var prototype2 = prototype1?.prototype;
+            bool result = this.SetPropertyValue(propertyReference.Name, value, thisValue, throwOnError);
+            if (this.schema != oldSchema && this.prototype == prototype1 &&
+                (prototype1 == null || (HasOrdinaryNamedProperties(prototype1) && prototype1.prototype == prototype2 &&
+                    IsWritableOrMissing(prototype1, propertyReference.Name) &&
+                    (prototype2 == null || (HasOrdinaryNamedProperties(prototype2) && prototype2.prototype == null &&
+                        IsWritableOrMissing(prototype2, propertyReference.Name))))))
             {
-                // The property is in the prototype or is non-existent.
-                propertyReference.ClearCache();
-                return this.SetPropertyValue(propertyReference.Name, value, thisValue, throwOnError);
+                var addedInfo = this.schema.GetPropertyIndexAndAttributes(propertyReference.Name);
+                if (addedInfo.Exists && addedInfo.Attributes == PropertyAttributes.FullAccess && addedInfo.Index == this.schema.NextValueIndex - 1)
+                    propertyReference.AddEntry(PropertyReference.CacheEntry.Add(oldSchema, this.schema, addedInfo.Index, prototype1, prototype2));
             }
+            return result;
         }
 
         /// <summary>

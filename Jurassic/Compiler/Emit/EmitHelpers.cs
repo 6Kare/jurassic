@@ -166,7 +166,7 @@ namespace Jurassic.Compiler
         /// <param name="generator"> The IL generator. </param>
         public static void LoadExecutionContext(ILGenerator generator)
         {
-            generator.LoadArgument(0);
+            generator.LoadArgument(1);
         }
 
         /// <summary>
@@ -175,7 +175,7 @@ namespace Jurassic.Compiler
         /// <param name="generator"> The IL generator. </param>
         public static void LoadScriptEngine(ILGenerator generator)
         {
-            generator.LoadArgument(0);
+            generator.LoadArgument(1);
             generator.Call(ReflectionHelpers.ExecutionContext_GetEngine);
         }
 
@@ -185,7 +185,7 @@ namespace Jurassic.Compiler
         /// <param name="generator"> The IL generator. </param>
         public static void LoadThis(ILGenerator generator)
         {
-            generator.LoadArgument(0);
+            generator.LoadArgument(1);
             generator.Call(ReflectionHelpers.ExecutionContext_GetThisValue);
         }
 
@@ -195,7 +195,7 @@ namespace Jurassic.Compiler
         /// <param name="generator"> The IL generator. </param>
         public static void LoadFunction(ILGenerator generator)
         {
-            generator.LoadArgument(0);
+            generator.LoadArgument(1);
             generator.Call(ReflectionHelpers.ExecutionContext_GetExecutingFunction);
         }
 
@@ -205,7 +205,7 @@ namespace Jurassic.Compiler
         /// <param name="generator"> The IL generator. </param>
         public static void LoadNewTarget(ILGenerator generator)
         {
-            generator.LoadArgument(0);
+            generator.LoadArgument(1);
             generator.Call(ReflectionHelpers.ExecutionContext_GetNewTargetObject);
         }
 
@@ -216,7 +216,26 @@ namespace Jurassic.Compiler
         /// <param name="generator"> The IL generator. </param>
         public static void LoadArgumentsArray(ILGenerator generator)
         {
-            generator.LoadArgument(1);
+            generator.LoadArgument(2);
+        }
+
+        /// <summary>
+        /// Pushes an object created at compile time onto the stack: it is stored in the
+        /// constants array of the generated method (its first parameter).
+        /// </summary>
+        /// <param name="generator"> The IL generator. </param>
+        /// <param name="optimizationInfo"> Information about the method being generated. </param>
+        /// <param name="value"> The object. </param>
+        /// <param name="type"> The type of the value pushed (the object is cast to it). </param>
+        public static void LoadConstant(ILGenerator generator, OptimizationInfo optimizationInfo, object value, Type type)
+        {
+            if (value == null)
+                throw new ArgumentNullException(nameof(value));
+            generator.LoadArgument(0);
+            generator.LoadInt32(optimizationInfo.AddConstant(value));
+            generator.LoadArrayElement(typeof(object));
+            if (type != typeof(object))
+                generator.CastClass(type);
         }
     }
 

@@ -428,35 +428,10 @@ namespace Jurassic.Compiler
                 // Named property access (e.g. x = y.property)
                 // -------------------------------------------
 
-                // Use a PropertyReference to speed up access if we are inside a loop.
-                if (optimizationInfo.InsideLoop)
-                {
-                    // C#
-                    // if (propertyReference != null)
-                    //     propertyReference = new PropertyReference("property");
-                    // value = object.GetPropertyValue(propertyReference)
-
-                    ILLocalVariable propertyReference = optimizationInfo.GetPropertyReferenceVariable(generator, propertyName);
-                    generator.LoadVariable(propertyReference);
-                    generator.Duplicate();
-                    var afterIf = generator.CreateLabel();
-                    generator.BranchIfNotNull(afterIf);
-                    generator.Pop();
-                    generator.LoadString(propertyName);
-                    generator.NewObject(ReflectionHelpers.PropertyName_Constructor);
-                    generator.Duplicate();
-                    generator.StoreVariable(propertyReference);
-                    generator.DefineLabelPosition(afterIf);
-                    generator.Call(ReflectionHelpers.ObjectInstance_GetPropertyValue_PropertyReference);
-                }
-                else
-                {
-                    // C#
-                    // value = object.GetPropertyValue("property")
-
-                    generator.LoadString(propertyName);
-                    generator.Call(ReflectionHelpers.ObjectInstance_Indexer_Object);
-                }
+                // value = object.GetPropertyValue(propertyReference), where propertyReference is
+                // the cache of this site (it keeps where the property was found the last time).
+                LoadPropertyReference(generator, optimizationInfo, propertyName);
+                generator.Call(ReflectionHelpers.ObjectInstance_GetPropertyValue_PropertyReference);
             }
             else if (memberAccessType == TypeOfMemberAccess.Private)
             {
@@ -527,32 +502,14 @@ namespace Jurassic.Compiler
                     generator.Call(ReflectionHelpers.ObjectInstance_SetPropertyValue_Object_This);
                     generator.Pop();
                 }
-                // Use a PropertyReference to speed up access if we are inside a loop.
-                else if (optimizationInfo.InsideLoop)
+                else
                 {
-                    ILLocalVariable propertyReference = optimizationInfo.GetPropertyReferenceVariable(generator, propertyName);
-                    generator.LoadVariable(propertyReference);
-                    generator.Duplicate();
-                    var afterIf = generator.CreateLabel();
-                    generator.BranchIfNotNull(afterIf);
-                    generator.Pop();
-                    generator.LoadString(propertyName);
-                    generator.NewObject(ReflectionHelpers.PropertyName_Constructor);
-                    generator.Duplicate();
-                    generator.StoreVariable(propertyReference);
-                    generator.DefineLabelPosition(afterIf);
-
+                    // object.SetPropertyValue(propertyReference, value, strictMode), where
+                    // propertyReference is the cache of this site.
+                    LoadPropertyReference(generator, optimizationInfo, propertyName);
                     generator.LoadVariable(value);
                     generator.LoadBoolean(optimizationInfo.StrictMode);
                     generator.Call(ReflectionHelpers.ObjectInstance_SetPropertyValue_PropertyReference);
-                    generator.Pop();
-                }
-                else
-                {
-                    generator.LoadString(propertyName);
-                    generator.LoadVariable(value);
-                    generator.LoadBoolean(optimizationInfo.StrictMode);
-                    generator.Call(ReflectionHelpers.ObjectInstance_SetPropertyValue_Object);
                     generator.Pop();
                 }
 
@@ -588,6 +545,15 @@ namespace Jurassic.Compiler
                 }
                 generator.Pop();
             }
+        }
+
+        /// <summary>
+        /// Pushes the property reference of an access site: a <see cref="PropertyReference"/>
+        /// created when the code is generated, so its cache lasts across calls.
+        /// </summary>
+        private static void LoadPropertyReference(ILGenerator generator, OptimizationInfo optimizationInfo, string propertyName)
+        {
+            EmitHelpers.LoadConstant(generator, optimizationInfo, new PropertyReference(propertyName), typeof(PropertyReference));
         }
 
         /// <summary>

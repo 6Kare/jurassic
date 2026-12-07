@@ -635,6 +635,121 @@ namespace Jurassic.Compiler
             binding.ScopeObject.SetPropertyValue(variableName, value, throwOnError: strictMode);
         }
 
+        //     GLOBAL VARIABLE SITES
+        //_________________________________________________________________________________________
+
+        // The code generated for a name that always refers to the global environment (see
+        // Scope.IsGlobalName) calls these methods with the cache of its site.  The fast paths
+        // apply when the name is not a global let, const or class binding (checked with the
+        // number of those bindings) and the property of the global object is where it was the
+        // last time; otherwise the general methods are used, and the cache is updated.
+
+        /// <summary>
+        /// Gets the number of let, const and class bindings of a global scope.
+        /// </summary>
+        private int LexicalCount
+        {
+            get { return this.values == null ? 0 : this.values.Count; }
+        }
+
+        /// <summary>
+        /// Returns the value of a global variable (GetValue of an unresolved reference).
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="site"> The cache of the site. </param>
+        /// <param name="throwIfUnresolvable"> <c>true</c> to throw a ReferenceError if the name
+        /// is unresolvable, <c>false</c> to return undefined. </param>
+        /// <param name="lineNumber"> The line number in the source file. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        /// <returns> The value of the variable. </returns>
+        // Not inlined: generated code is often run once, and inlining the fast path into every
+        // generated method makes compiling it much slower.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static object GetGlobalValue(ScriptEngine engine, GlobalVariableReference site, bool throwIfUnresolvable, int lineNumber, string sourcePath)
+        {
+            var global = engine.GlobalScope;
+            if (global != null && site.IsNotLexical(global, global.LexicalCount) &&
+                global.ScopeObject.TryGetCachedPropertyValue(site.Property, out object value))
+                return value;
+            return GetGlobalValueSlow(engine, site, throwIfUnresolvable, lineNumber, sourcePath);
+        }
+
+        private static object GetGlobalValueSlow(ScriptEngine engine, GlobalVariableReference site, bool throwIfUnresolvable, int lineNumber, string sourcePath)
+        {
+            var global = CreateGlobalScope(engine);
+            if (global.values == null || !global.values.ContainsKey(site.Name))
+            {
+                site.SetNotLexical(global, global.LexicalCount);
+                object value = global.ScopeObject.GetPropertyValueSlow(site.Property);
+                if (value != null)
+                    return value;
+            }
+            return throwIfUnresolvable ? global.GetValue(site.Name, lineNumber, sourcePath) : global.GetValueNoThrow(site.Name, lineNumber, sourcePath);
+        }
+
+        /// <summary>
+        /// Finds the scope that holds the binding of a global variable (see
+        /// <see cref="ResolveBinding"/>): the global scope, or <c>null</c> if the name is
+        /// unresolvable.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="site"> The cache of the site. </param>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static RuntimeScope ResolveGlobalBinding(ScriptEngine engine, GlobalVariableReference site)
+        {
+            var global = engine.GlobalScope;
+            if (global != null && site.IsNotLexical(global, global.LexicalCount) &&
+                global.ScopeObject.HasCachedProperty(site.Property))
+                return global;
+            return CreateGlobalScope(engine).ResolveBinding(site.Name);
+        }
+
+        /// <summary>
+        /// Returns the value of a global variable resolved by <see cref="ResolveGlobalBinding"/>
+        /// (see <see cref="GetBindingValue"/>).
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static object GetGlobalBindingValue(RuntimeScope binding, ScriptEngine engine, GlobalVariableReference site, bool strictMode, int lineNumber, string sourcePath)
+        {
+            var global = engine.GlobalScope;
+            if (binding != null && binding == global)
+            {
+                int lexicalCount = global.LexicalCount;
+                if (site.IsNotLexical(global, lexicalCount) && global.ScopeObject.TryGetCachedPropertyValue(site.Property, out object value))
+                    return value;
+                if (global.values == null || !global.values.ContainsKey(site.Name))
+                {
+                    site.SetNotLexical(global, lexicalCount);
+                    value = global.ScopeObject.GetPropertyValueSlow(site.Property);
+                    if (value != null)
+                        return value;
+                }
+            }
+            return GetBindingValue(binding, site.Name, strictMode, lineNumber, sourcePath);
+        }
+
+        /// <summary>
+        /// Sets the value of a global variable resolved by <see cref="ResolveGlobalBinding"/>
+        /// (see <see cref="SetBindingValue"/>).
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static void SetGlobalBindingValue(RuntimeScope binding, ScriptEngine engine, GlobalVariableReference site, object value, bool strictMode, int lineNumber, string sourcePath)
+        {
+            var global = engine.GlobalScope;
+            if (binding != null && binding == global && site.IsNotLexical(global, global.LexicalCount) &&
+                global.ScopeObject.TrySetCachedPropertyValue(site.Property, value))
+                return;
+            global = CreateGlobalScope(engine);
+            SetBindingValue(binding, global, site.Name, value, strictMode, lineNumber, sourcePath);
+
+            // Cache where the property is, for the next time.
+            if (global.values == null || !global.values.ContainsKey(site.Name))
+            {
+                site.SetNotLexical(global, global.LexicalCount);
+                global.ScopeObject.CacheWritableOwnProperty(site.Property);
+            }
+        }
+
         /// <summary>
         /// Returns the 'this' value of a call of the form simple_func(), given the scope that
         /// holds the binding of the function name: the object of a with() statement, otherwise

@@ -131,12 +131,42 @@ namespace Jurassic.Compiler
             // (ResolveBinding), before the right-hand side of an assignment is evaluated.
             if (!IsDynamic)
                 return;
-            Scope.GenerateReference(generator, optimizationInfo);
-            generator.LoadString(Name);
-            generator.Call(ReflectionHelpers.RuntimeScope_ResolveBinding);
+            var site = GetGlobalSite();
+            if (site != null)
+            {
+                EmitHelpers.LoadScriptEngine(generator);
+                EmitHelpers.LoadConstant(generator, optimizationInfo, site, typeof(GlobalVariableReference));
+                generator.Call(ReflectionHelpers.RuntimeScope_ResolveGlobalBinding);
+            }
+            else
+            {
+                Scope.GenerateReference(generator, optimizationInfo);
+                generator.LoadString(Name);
+                generator.Call(ReflectionHelpers.RuntimeScope_ResolveBinding);
+            }
             this.resolvedBinding = generator.CreateTemporaryVariable(typeof(RuntimeScope));
             this.resolvedBindingGenerator = generator;
             generator.StoreVariable(this.resolvedBinding);
+        }
+
+        // The cache of the accesses to a global variable, or null (see GetGlobalSite).
+        private GlobalVariableReference globalSite;
+        private bool globalSiteChecked;
+
+        /// <summary>
+        /// Returns the cache shared by the accesses of this expression, if the name always refers
+        /// to the global environment (see <see cref="Scope.IsGlobalName"/>); <c>null</c>
+        /// otherwise.
+        /// </summary>
+        private GlobalVariableReference GetGlobalSite()
+        {
+            if (!this.globalSiteChecked)
+            {
+                if (Scope.IsGlobalName(Name))
+                    this.globalSite = new GlobalVariableReference(Name);
+                this.globalSiteChecked = true;
+            }
+            return this.globalSite;
         }
 
         /// <summary>
@@ -198,12 +228,19 @@ namespace Jurassic.Compiler
             // A name resolved by GenerateReference: read the value from that binding.
             if (useResolvedBinding && this.resolvedBinding != null && this.resolvedBindingGenerator == generator)
             {
+                var resolvedSite = GetGlobalSite();
                 generator.LoadVariable(this.resolvedBinding);
-                generator.LoadString(Name);
+                if (resolvedSite != null)
+                {
+                    EmitHelpers.LoadScriptEngine(generator);
+                    EmitHelpers.LoadConstant(generator, optimizationInfo, resolvedSite, typeof(GlobalVariableReference));
+                }
+                else
+                    generator.LoadString(Name);
                 generator.LoadBoolean(optimizationInfo.StrictMode);
                 generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
                 generator.LoadStringOrNull(optimizationInfo.Source.Path);
-                generator.Call(ReflectionHelpers.RuntimeScope_GetBindingValue);
+                generator.Call(resolvedSite != null ? ReflectionHelpers.RuntimeScope_GetGlobalBindingValue : ReflectionHelpers.RuntimeScope_GetBindingValue);
                 return;
             }
 
@@ -233,6 +270,19 @@ namespace Jurassic.Compiler
                     generator.DefineLabelPosition(afterIf);
 
                 }
+                return;
+            }
+
+            // A global variable: RuntimeScope.GetGlobalValue() with the cache of this site.
+            var site = GetGlobalSite();
+            if (site != null)
+            {
+                EmitHelpers.LoadScriptEngine(generator);
+                EmitHelpers.LoadConstant(generator, optimizationInfo, site, typeof(GlobalVariableReference));
+                generator.LoadBoolean(throwIfUnresolvable);
+                generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
+                generator.LoadStringOrNull(optimizationInfo.Source.Path);
+                generator.Call(ReflectionHelpers.RuntimeScope_GetGlobalValue);
                 return;
             }
 
@@ -329,14 +379,23 @@ namespace Jurassic.Compiler
                 var value = generator.CreateTemporaryVariable(valueType);
                 generator.StoreVariable(value);
                 generator.LoadVariable(this.resolvedBinding);
-                Scope.GenerateReference(generator, optimizationInfo);
-                generator.LoadString(Name);
+                var site = GetGlobalSite();
+                if (site != null)
+                {
+                    EmitHelpers.LoadScriptEngine(generator);
+                    EmitHelpers.LoadConstant(generator, optimizationInfo, site, typeof(GlobalVariableReference));
+                }
+                else
+                {
+                    Scope.GenerateReference(generator, optimizationInfo);
+                    generator.LoadString(Name);
+                }
                 generator.LoadVariable(value);
                 EmitConversion.ToAny(generator, valueType);
                 generator.LoadBoolean(optimizationInfo.StrictMode);
                 generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
                 generator.LoadStringOrNull(optimizationInfo.Source.Path);
-                generator.Call(ReflectionHelpers.RuntimeScope_SetBindingValue);
+                generator.Call(site != null ? ReflectionHelpers.RuntimeScope_SetGlobalBindingValue : ReflectionHelpers.RuntimeScope_SetBindingValue);
                 generator.ReleaseTemporaryVariable(value);
                 ReleaseResolvedBinding(generator);
                 return;

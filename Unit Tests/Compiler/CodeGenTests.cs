@@ -20,23 +20,29 @@ namespace UnitTests
             Assert.AreEqual(NormalizeText(@"
                 .local [0] Jurassic.Compiler.RuntimeScope
                 .local [1] System.Int32
+                      ldarg      1
+                      callvirt   Jurassic.ScriptEngine get_Engine()/Jurassic.Compiler.ExecutionContext
                       ldarg      0
-                      callvirt   Jurassic.Compiler.RuntimeScope get_ParentScope()/Jurassic.Compiler.ExecutionContext
-                      ldstr      ""x""
-                      callvirt   Jurassic.Compiler.RuntimeScope ResolveBinding(System.String)/Jurassic.Compiler.RuntimeScope
+                      ldc.i4     0
+                      ldelem     System.Object
+                      castclass  Jurassic.Compiler.GlobalVariableReference
+                      call       Jurassic.Compiler.RuntimeScope ResolveGlobalBinding(Jurassic.ScriptEngine, Jurassic.Compiler.GlobalVariableReference)/Jurassic.Compiler.RuntimeScope
                       stloc      V0
                       ldc.i4     6
                       stloc      V1
                       ldloc      V0
+                      ldarg      1
+                      callvirt   Jurassic.ScriptEngine get_Engine()/Jurassic.Compiler.ExecutionContext
                       ldarg      0
-                      callvirt   Jurassic.Compiler.RuntimeScope get_ParentScope()/Jurassic.Compiler.ExecutionContext
-                      ldstr      ""x""
+                      ldc.i4     0
+                      ldelem     System.Object
+                      castclass  Jurassic.Compiler.GlobalVariableReference
                       ldloc      V1
                       box        System.Int32
                       ldc.i4     0
                       ldc.i4     1
                       ldnull
-                      call       Void SetBindingValue(Jurassic.Compiler.RuntimeScope, Jurassic.Compiler.RuntimeScope, System.String, System.Object, Boolean, Int32, System.String)/Jurassic.Compiler.RuntimeScope
+                      call       Void SetGlobalBindingValue(Jurassic.Compiler.RuntimeScope, Jurassic.ScriptEngine, Jurassic.Compiler.GlobalVariableReference, System.Object, Boolean, Int32, System.String)/Jurassic.Compiler.RuntimeScope
                       ldnull
                       ret"), GetGlobalIL(@"x = 6"));
         }

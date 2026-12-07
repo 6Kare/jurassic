@@ -28,6 +28,33 @@ namespace Jurassic.Compiler
         /// </summary>
         public bool StrictMode { get; set; }
 
+        /// <summary>
+        /// The objects the generated method can load with
+        /// <see cref="EmitHelpers.LoadConstant"/>: the method receives them as an array in its
+        /// first parameter (bound when its delegate is created).
+        /// </summary>
+        public List<object> Constants { get; } = new List<object>();
+
+        // The index of each object in Constants.
+        private Dictionary<object, int> constantIndices;
+
+        /// <summary>
+        /// Adds an object to the constants of the generated method, unless it is there already.
+        /// </summary>
+        /// <param name="value"> The object. </param>
+        /// <returns> The index of the object in the constants array. </returns>
+        public int AddConstant(object value)
+        {
+            this.constantIndices ??= new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
+            if (!this.constantIndices.TryGetValue(value, out int index))
+            {
+                index = this.Constants.Count;
+                this.Constants.Add(value);
+                this.constantIndices.Add(value, index);
+            }
+            return index;
+        }
+
 
 
         //     DEBUGGING

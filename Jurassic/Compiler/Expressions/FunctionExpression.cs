@@ -108,9 +108,6 @@ namespace Jurassic.Compiler
                     optimizationInfo.NestedFunctions.Add(nestedFunctionExpression);
             }
 
-            // Store the generated method in the cache.
-            long generatedMethodID = GeneratedMethod.Save(this.context.GeneratedMethod);
-
             // Create a UserDefinedFunction.
 
             // prototype
@@ -156,8 +153,7 @@ namespace Jurassic.Compiler
             generator.LoadString(this.BodyText);
 
             // body
-            generator.LoadInt64(generatedMethodID);
-            generator.Call(ReflectionHelpers.GeneratedMethod_Load);
+            EmitHelpers.LoadConstant(generator, optimizationInfo, this.context.GeneratedMethod, typeof(GeneratedMethod));
 
             // strictMode
             generator.LoadBoolean(this.context.StrictMode);

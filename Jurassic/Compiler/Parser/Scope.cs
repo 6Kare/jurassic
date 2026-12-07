@@ -160,6 +160,45 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Set on the root scope of a compilation if its code may contain a direct eval call
+        /// (the identifier "eval" is used): the names of the code may then be declared at
+        /// runtime in any of its function scopes.
+        /// </summary>
+        internal bool MayHaveDirectEval { get; set; }
+
+        /// <summary>
+        /// Returns the outermost scope (the scope with no parent).
+        /// </summary>
+        internal Scope GetRootScope()
+        {
+            var scope = this;
+            while (scope.ParentScope != null)
+                scope = scope.ParentScope;
+            return scope;
+        }
+
+        /// <summary>
+        /// Determines whether a name used in this scope always refers to a property of the global
+        /// object or a global lexical binding declared by another script: no enclosing scope
+        /// declares it (except as a var or function of the global code itself), none is a with()
+        /// scope, the code is global code (not eval or module code) and has no direct eval call.
+        /// </summary>
+        /// <param name="name"> The name. </param>
+        internal bool IsGlobalName(string name)
+        {
+            var scope = this;
+            while (scope.ParentScope != null)
+            {
+                if (scope.Type == ScopeType.With || scope.HasDeclaredVariable(name))
+                    return false;
+                scope = scope.ParentScope;
+            }
+            if (scope.Type != ScopeType.Global || scope.IsModule || scope.MayHaveDirectEval)
+                return false;
+            return !scope.variables.TryGetValue(name, out var variable) || variable.Keyword == KeywordToken.Var;
+        }
+
+        /// <summary>
         /// Indicates whether this is the scope of a module: top-level function declarations
         /// are lexical declarations, and the names are bindings of the module environment.
         /// </summary>
@@ -631,81 +670,34 @@ namespace Jurassic.Compiler
             varList.Sort((a, b) => a.Index - b.Index);
             letList.Sort((a, b) => a.Index - b.Index);
             constList.Sort((a, b) => a.Index - b.Index);
-            int i;
 
             // scopeType (a separate function body scope is the variable environment of the
             // function, like the function scope).
             generator.LoadEnumValue(this.bodyParameterNames != null ? ScopeType.TopLevelFunction : Type);
 
             // varNames
-            if (varList.Count == 0)
-                generator.LoadNull();
-            else
-            {
-                generator.LoadInt32(varList.Count);
-                generator.NewArray(typeof(string));
-                i = 0;
-                foreach (var variable in varList)
-                {
-                    generator.Duplicate();
-                    generator.LoadInt32(i++);
-                    generator.LoadString(variable.Name);
-                    generator.StoreArrayElement(typeof(string));
-                }
-            }
+            LoadNames(generator, optimizationInfo, varList);
 
             // letNames
-            if (letList.Count == 0)
-                generator.LoadNull();
-            else
-            {
-                generator.LoadInt32(letList.Count);
-                generator.NewArray(typeof(string));
-                i = 0;
-                foreach (var variable in letList)
-                {
-                    generator.Duplicate();
-                    generator.LoadInt32(i++);
-                    generator.LoadString(variable.Name);
-                    generator.StoreArrayElement(typeof(string));
-                }
-            }
+            LoadNames(generator, optimizationInfo, letList);
 
             // constNames
-            if (constList.Count == 0)
-                generator.LoadNull();
-            else
-            {
-                generator.LoadInt32(constList.Count);
-                generator.NewArray(typeof(string));
-                i = 0;
-                foreach (var variable in constList)
-                {
-                    generator.Duplicate();
-                    generator.LoadInt32(i++);
-                    generator.LoadString(variable.Name);
-                    generator.StoreArrayElement(typeof(string));
-                }
-            }
+            LoadNames(generator, optimizationInfo, constList);
 
             // functionNames: the var names of global and eval code that are declared by function
             // declarations (which are checked and defined differently).
             var functionNames = (Type == ScopeType.Global || Type == ScopeType.Eval) && this.hoistedFunctions != null ?
                 varList.Where(v => this.hoistedFunctions.ContainsKey(v.Name)).ToList() : null;
-            if (functionNames == null || functionNames.Count == 0)
-                generator.LoadNull();
-            else
+            LoadNames(generator, optimizationInfo, functionNames);
+
+            // The name arrays are created once, when the code is generated (RuntimeScope does not
+            // modify them).
+            static void LoadNames(ILGenerator generator, OptimizationInfo optimizationInfo, List<DeclaredVariable> variables)
             {
-                generator.LoadInt32(functionNames.Count);
-                generator.NewArray(typeof(string));
-                i = 0;
-                foreach (var variable in functionNames)
-                {
-                    generator.Duplicate();
-                    generator.LoadInt32(i++);
-                    generator.LoadString(variable.Name);
-                    generator.StoreArrayElement(typeof(string));
-                }
+                if (variables == null || variables.Count == 0)
+                    generator.LoadNull();
+                else
+                    EmitHelpers.LoadConstant(generator, optimizationInfo, variables.Select(v => v.Name).ToArray(), typeof(string[]));
             }
 
             // executionContext.CreateRuntimeScope(parentScope, scopeType, varNames, letNames, constNames, functionNames)

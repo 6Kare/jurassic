@@ -102,7 +102,6 @@ namespace Jurassic.Compiler
         internal static MethodInfo Delegate_CreateDelegate;
         internal static MethodInfo Type_GetTypeFromHandle;
         internal static MethodInfo MethodBase_GetMethodFromHandle;
-        internal static MethodInfo GeneratedMethod_Load;
         internal static MethodInfo ClrInstanceWrapper_GetWrappedInstance;
         internal static MethodInfo ClrInstanceWrapper_Create;
         internal static MethodInfo Decimal_ToDouble;
@@ -214,6 +213,10 @@ namespace Jurassic.Compiler
         internal static MethodInfo RuntimeScope_GetValueStrict;
         internal static MethodInfo RuntimeScope_ResolveBinding;
         internal static MethodInfo RuntimeScope_GetBindingValue;
+        internal static MethodInfo RuntimeScope_GetGlobalValue;
+        internal static MethodInfo RuntimeScope_ResolveGlobalBinding;
+        internal static MethodInfo RuntimeScope_GetGlobalBindingValue;
+        internal static MethodInfo RuntimeScope_SetGlobalBindingValue;
         internal static MethodInfo RuntimeScope_SetBindingValue;
         internal static MethodInfo RuntimeScope_GetImplicitThis;
         internal static MethodInfo RuntimeScope_SetValue;
@@ -341,7 +344,6 @@ namespace Jurassic.Compiler
             Decimal_Constructor_Double = GetConstructor(typeof(decimal), typeof(double));
             PropertyName_Constructor = GetConstructor(typeof(PropertyReference), typeof(string));
 
-            GeneratedMethod_Load = GetStaticMethod(typeof(GeneratedMethod), "Load", typeof(long));
             ClrInstanceWrapper_GetWrappedInstance = GetInstanceMethod(typeof(ClrInstanceWrapper), "get_WrappedInstance");
             ClrInstanceWrapper_Create = GetStaticMethod(typeof(ClrInstanceWrapper), "Create", new Type[] { typeof(ScriptEngine), typeof(object) });
             Decimal_ToDouble = GetStaticMethod(typeof(decimal), "ToDouble", typeof(decimal));
@@ -457,6 +459,10 @@ namespace Jurassic.Compiler
             RuntimeScope_GetValueStrict = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetValueStrict), typeof(string), typeof(int), typeof(string));
             RuntimeScope_ResolveBinding = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.ResolveBinding), typeof(string));
             RuntimeScope_GetBindingValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetBindingValue), typeof(RuntimeScope), typeof(string), typeof(bool), typeof(int), typeof(string));
+            RuntimeScope_GetGlobalValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetGlobalValue), typeof(ScriptEngine), typeof(GlobalVariableReference), typeof(bool), typeof(int), typeof(string));
+            RuntimeScope_ResolveGlobalBinding = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.ResolveGlobalBinding), typeof(ScriptEngine), typeof(GlobalVariableReference));
+            RuntimeScope_GetGlobalBindingValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetGlobalBindingValue), typeof(RuntimeScope), typeof(ScriptEngine), typeof(GlobalVariableReference), typeof(bool), typeof(int), typeof(string));
+            RuntimeScope_SetGlobalBindingValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetGlobalBindingValue), typeof(RuntimeScope), typeof(ScriptEngine), typeof(GlobalVariableReference), typeof(object), typeof(bool), typeof(int), typeof(string));
             RuntimeScope_SetBindingValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetBindingValue), typeof(RuntimeScope), typeof(RuntimeScope), typeof(string), typeof(object), typeof(bool), typeof(int), typeof(string));
             RuntimeScope_GetImplicitThis = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetImplicitThis), typeof(RuntimeScope));
             RuntimeScope_SetValue = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetValue), typeof(string), typeof(object), typeof(int), typeof(string));
