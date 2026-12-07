@@ -7,7 +7,7 @@ namespace Jurassic.Library
 {
     /// <summary>
     /// The Unicode property data used by RegExp property escapes (\p{...} and \P{...}): general
-    /// categories, scripts, script extensions and binary properties.  The data is generated from
+    /// categories, scripts, script extensions, binary properties and properties of strings.  The data is generated from
     /// the Unicode Character Database by UnicodeData/generate.py and embedded in the assembly.
     /// </summary>
     internal static class UnicodePropertyData
@@ -22,7 +22,10 @@ namespace Jurassic.Library
             Binary = 3,
             ScriptAlias = 4,
             BinaryAlias = 5,
+            StringProperty = 6,
         }
+
+        private const byte FormatVersion = 2;
 
         private sealed class Data
         {
@@ -33,6 +36,7 @@ namespace Jurassic.Library
             public readonly Dictionary<string, int[]> BinaryProperties = new Dictionary<string, int[]>(StringComparer.Ordinal);
             public readonly Dictionary<string, string> ScriptAliases = new Dictionary<string, string>(StringComparer.Ordinal);
             public readonly Dictionary<string, string> BinaryAliases = new Dictionary<string, string>(StringComparer.Ordinal);
+            public readonly Dictionary<string, int[][]> StringProperties = new Dictionary<string, int[][]>(StringComparer.Ordinal);
         }
 
         private static readonly Lazy<Data> data = new Lazy<Data>(Load);
@@ -84,6 +88,27 @@ namespace Jurassic.Library
             if (d.BinaryAliases.TryGetValue(name, out var canonicalName))
                 name = canonicalName;
             return d.BinaryProperties.TryGetValue(name, out var ranges) ? ranges : null;
+        }
+
+        /// <summary>
+        /// Gets the strings of a property of strings (e.g. "RGI_Emoji"), as code point
+        /// sequences.
+        /// </summary>
+        /// <param name="name"> The property name. </param>
+        /// <returns> The code point sequences, or <c>null</c> if the name is not a property of
+        /// strings. </returns>
+        public static int[][] GetStringProperty(string name)
+        {
+            var d = data.Value;
+            if (name == "RGI_Emoji")
+            {
+                // RGI_Emoji is the union of the other properties of strings.
+                var result = new List<int[]>();
+                foreach (var sequences in d.StringProperties.Values)
+                    result.AddRange(sequences);
+                return result.ToArray();
+            }
+            return d.StringProperties.TryGetValue(name, out var value) ? value : null;
         }
 
         private static int[] idStart, idContinue;
@@ -142,7 +167,7 @@ namespace Jurassic.Library
                 using (var reader = new BinaryReader(zlib))
                 {
                     if (reader.ReadByte() != 'J' || reader.ReadByte() != 'S' || reader.ReadByte() != 'U' || reader.ReadByte() != 'D' ||
-                        reader.ReadByte() != 1)
+                        reader.ReadByte() != FormatVersion)
                         throw new InvalidOperationException($"The resource '{ResourceName}' has an unknown format.");
                     var result = new Data();
                     result.UnicodeVersion = reader.ReadString();
@@ -171,6 +196,9 @@ namespace Jurassic.Library
                             case RecordKind.BinaryAlias:
                                 result.BinaryAliases.Add(name, reader.ReadString());
                                 break;
+                            case RecordKind.StringProperty:
+                                result.StringProperties.Add(name, ReadSequences(reader));
+                                break;
                             default:
                                 throw new InvalidOperationException($"The resource '{ResourceName}' has an unknown format.");
                         }
@@ -178,6 +206,19 @@ namespace Jurassic.Library
                     return result;
                 }
             }
+        }
+
+        private static int[][] ReadSequences(BinaryReader reader)
+        {
+            var result = new int[reader.Read7BitEncodedInt()][];
+            for (int i = 0; i < result.Length; i++)
+            {
+                var sequence = new int[reader.Read7BitEncodedInt()];
+                for (int j = 0; j < sequence.Length; j++)
+                    sequence[j] = reader.Read7BitEncodedInt();
+                result[i] = sequence;
+            }
+            return result;
         }
 
         private static int[] ReadRanges(BinaryReader reader)

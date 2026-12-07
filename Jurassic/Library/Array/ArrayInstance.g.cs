@@ -22,7 +22,7 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("unshift", new ClrStubFunction(engine, "unshift", 1, __STUB__UnshiftJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("flat", new ClrStubFunction(engine, "flat", 0, __STUB__FlatJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("flatMap", new ClrStubFunction(engine, "flatMap", 1, __STUB__FlatMapJS), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("join", new ClrStubFunction(engine, "join", 1, __STUB__Join), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("join", new ClrStubFunction(engine, "join", 1, __STUB__JoinJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("reverse", new ClrStubFunction(engine, "reverse", 0, __STUB__Reverse), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("slice", new ClrStubFunction(engine, "slice", 2, __STUB__SliceJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("sort", new ClrStubFunction(engine, "sort", 1, __STUB__Sort), PropertyAttributes.NonEnumerable),
@@ -145,16 +145,16 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__Join(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__JoinJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return Join(TypeConverter.ToObject(engine, thisObj), ",");
+					return JoinJS(TypeConverter.ToObject(engine, thisObj), Undefined.Value);
 				default:
-					return Join(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? "," : TypeConverter.ToString(args[0]));
+					return JoinJS(TypeConverter.ToObject(engine, thisObj), args[0]);
 			}
 		}
 

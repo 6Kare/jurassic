@@ -62,8 +62,6 @@ namespace Jurassic.Library
             }
             if (result.Unicode && result.UnicodeSets)
                 throw new RegExpSyntaxException($"Invalid regular expression flags '{flags}'");
-            if (result.UnicodeSets)
-                throw new RegExpSyntaxException("The regular expression flag 'v' is not supported");
             return result;
         }
 
@@ -123,7 +121,8 @@ namespace Jurassic.Library
         private const string LineTerminators = @"\n\r\u2028\u2029";
 
         private readonly string pattern;
-        private readonly bool unicode;
+        private readonly bool unicode;          // u or v flag
+        private readonly bool unicodeSets;      // v flag
         private readonly StringBuilder output = new StringBuilder();
         private int pos;
 
@@ -143,7 +142,8 @@ namespace Jurassic.Library
         private RegExpTranslator(string pattern, RegExpFlags flags)
         {
             this.pattern = pattern;
-            this.unicode = flags.Unicode;
+            this.unicode = flags.Unicode || flags.UnicodeSets;
+            this.unicodeSets = flags.UnicodeSets;
             this.ignoreCase = flags.IgnoreCase;
             this.multiline = flags.Multiline;
             this.dotAll = flags.DotAll;
@@ -164,7 +164,7 @@ namespace Jurassic.Library
                 translator.output.Append(@"\G(?:");
 
             // In Unicode mode, a match does not start between the two halves of a surrogate pair.
-            if (flags.Unicode)
+            if (translator.unicode)
                 translator.output.Append(@"(?<![\uD800-\uDBFF](?=[\uDC00-\uDFFF]))");
             translator.namesInAlternative.Add(new HashSet<string>());
             translator.ParseDisjunction();
@@ -742,10 +742,23 @@ namespace Jurassic.Library
             }
 
             // Character class escapes.
-            var set = TryParseCharacterClassEscape(out bool negated);
+            var set = TryParseCharacterClassEscape(out bool negated, out int[][] strings);
+            if (strings != null)
+            {
+                // A property of strings (v flag only).
+                if (negated)
+                    throw Error("Invalid property name");
+                AppendClassSet(ClassSet.FromSequences(strings, this), negated: false);
+                return;
+            }
             if (set != null)
             {
-                AppendSet(set, negated);
+                // With the i flag, \P{...}, \W, \D and \S are the complement of the set, matched
+                // case-insensitively (in v mode, the complement of the case-closed set).
+                if (negated && unicode && ignoreCase)
+                    AppendSet((unicodeSets ? CaseFolding.Close(set, unicode: true) : set).Complement(MaxCodePoint), negated: false);
+                else
+                    AppendSet(set, negated);
                 return;
             }
 
@@ -783,7 +796,21 @@ namespace Jurassic.Library
         /// </summary>
         private CodePointSet TryParseCharacterClassEscape(out bool negated)
         {
+            var result = TryParseCharacterClassEscape(out negated, out var strings);
+            if (strings != null)
+                throw Error("Invalid property name");
+            return result;
+        }
+
+        /// <summary>
+        /// Parses \d, \D, \s, \S, \w, \W, \p{...} and \P{...} (the backslash has been read).
+        /// Returns <c>null</c> (without moving) if the escape is not one of them.  In v mode, a
+        /// property of strings returns its code point sequences in <paramref name="strings"/>.
+        /// </summary>
+        private CodePointSet TryParseCharacterClassEscape(out bool negated, out int[][] strings)
+        {
             negated = false;
+            strings = null;
             char c = Peek();
             CodePointSet result;
             switch (c)
@@ -797,7 +824,7 @@ namespace Jurassic.Library
                         return null;
                     pos++;
                     negated = c == 'P';
-                    return ParseUnicodeProperty();
+                    return ParseUnicodeProperty(out strings);
                 default:
                     return null;
             }
@@ -999,6 +1026,11 @@ namespace Jurassic.Library
         /// </summary>
         private void ParseCharacterClass()
         {
+            if (unicodeSets)
+            {
+                ParseClassSetCharacterClass();
+                return;
+            }
             pos++;
             bool negated = false;
             if (Peek() == '^' && !AtEnd)
@@ -1158,6 +1190,434 @@ namespace Jurassic.Library
 
 
 
+        //     CHARACTER CLASSES (v FLAG)
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// The value of a character class in v mode: a set of code points and a set of strings
+        /// (of zero or more than one code point).  With the i flag, the code points are closed
+        /// under case folding and the strings are case-folded, so that the set operations can
+        /// be done on them directly.
+        /// </summary>
+        private sealed class ClassSet
+        {
+            public CodePointSet Chars = new CodePointSet();
+            public HashSet<string> Strings = new HashSet<string>(StringComparer.Ordinal);
+
+            /// <summary> The MayContainStrings static semantics of the class (a negated class
+            /// cannot contain strings). </summary>
+            public bool MayContainStrings;
+
+            public static ClassSet FromChars(CodePointSet chars, RegExpTranslator translator)
+            {
+                return new ClassSet { Chars = translator.ignoreCase ? CaseFolding.Close(chars, unicode: true) : new CodePointSet().Add(chars) };
+            }
+
+            public static ClassSet FromSequences(int[][] sequences, RegExpTranslator translator)
+            {
+                var result = new ClassSet { MayContainStrings = true };
+                var chars = new CodePointSet();
+                foreach (var sequence in sequences)
+                {
+                    if (sequence.Length == 1)
+                        chars.Add(sequence[0]);
+                    else
+                        result.Strings.Add(translator.MakeString(sequence));
+                }
+                result.Chars = translator.ignoreCase ? CaseFolding.Close(chars, unicode: true) : chars;
+                return result;
+            }
+
+            public static ClassSet Union(ClassSet a, ClassSet b)
+            {
+                var result = new ClassSet
+                {
+                    Chars = new CodePointSet().Add(a.Chars).Add(b.Chars),
+                    MayContainStrings = a.MayContainStrings || b.MayContainStrings,
+                };
+                result.Strings.UnionWith(a.Strings);
+                result.Strings.UnionWith(b.Strings);
+                return result;
+            }
+
+            public static ClassSet Intersection(ClassSet a, ClassSet b)
+            {
+                var result = new ClassSet
+                {
+                    Chars = a.Chars.Intersect(b.Chars),
+                    MayContainStrings = a.MayContainStrings && b.MayContainStrings,
+                };
+                result.Strings.UnionWith(a.Strings);
+                result.Strings.IntersectWith(b.Strings);
+                return result;
+            }
+
+            public static ClassSet Subtraction(ClassSet a, ClassSet b)
+            {
+                var result = new ClassSet
+                {
+                    Chars = a.Chars.Subtract(b.Chars),
+                    MayContainStrings = a.MayContainStrings,
+                };
+                result.Strings.UnionWith(a.Strings);
+                result.Strings.ExceptWith(b.Strings);
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// Converts a sequence of code points to a string (case-folded with the i flag).
+        /// </summary>
+        private string MakeString(IEnumerable<int> codePoints)
+        {
+            var result = new StringBuilder();
+            foreach (int codePoint in codePoints)
+            {
+                int c = codePoint;
+                if (ignoreCase)
+                {
+                    var equivalents = CaseFolding.GetEquivalents(c, unicode: true);
+                    if (equivalents != null)
+                    {
+                        foreach (int equivalent in equivalents)
+                            c = Math.Min(c, equivalent);
+                    }
+                }
+                if (c > 0xFFFF)
+                    result.Append(char.ConvertFromUtf32(c));
+                else
+                    result.Append((char)c);
+            }
+            return result.ToString();
+        }
+
+        /// <summary>
+        /// Returns the code points of a string; a lone surrogate is a code point of its own.
+        /// </summary>
+        private static List<int> ToCodePoints(string s)
+        {
+            var result = new List<int>(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+                {
+                    result.Add(char.ConvertToUtf32(s[i], s[i + 1]));
+                    i++;
+                }
+                else
+                    result.Add(s[i]);
+            }
+            return result;
+        }
+
+        private bool IsAt(string text) => pos + text.Length <= pattern.Length && string.CompareOrdinal(pattern, pos, text, 0, text.Length) == 0;
+
+        /// <summary>
+        /// CharacterClass in v mode :: '[' '^'? ClassSetExpression ']'
+        /// </summary>
+        private void ParseClassSetCharacterClass()
+        {
+            pos++;
+            bool negated = false;
+            if (Peek() == '^' && !AtEnd)
+            {
+                negated = true;
+                pos++;
+            }
+            var set = ParseClassSetContents();
+            if (negated && set.MayContainStrings)
+                throw Error("Negated character class may contain strings");
+            AppendClassSet(set, negated);
+        }
+
+        /// <summary>
+        /// ClassSetExpression :: ClassUnion | ClassIntersection | ClassSubtraction, followed by
+        /// ']' (which is consumed).
+        /// </summary>
+        private ClassSet ParseClassSetContents()
+        {
+            if (Peek() == ']' && !AtEnd)
+            {
+                pos++;
+                return new ClassSet();
+            }
+            var result = ParseClassSetOperand(out int firstChar, out bool firstIsChar);
+            bool firstIsRange = false;
+            if (firstIsChar && IsClassSetRangeDash())
+            {
+                result = ParseClassSetRange(firstChar);
+                firstIsRange = true;
+            }
+            if (!firstIsRange && (IsAt("&&") || IsAt("--")))
+            {
+                // ClassIntersection or ClassSubtraction: all the operators are the same.
+                string op = IsAt("&&") ? "&&" : "--";
+                while (IsAt(op))
+                {
+                    pos += 2;
+                    if (op == "&&" && Peek() == '&' && !AtEnd)
+                        throw Error("Invalid set operation in character class");
+                    var operand = ParseClassSetOperand(out _, out _);
+                    result = op == "&&" ? ClassSet.Intersection(result, operand) : ClassSet.Subtraction(result, operand);
+                }
+                if (AtEnd)
+                    throw Error("Unterminated character class");
+                if (Peek() != ']')
+                    throw Error("Invalid set operation in character class");
+                pos++;
+                return result;
+            }
+
+            // ClassUnion.
+            while (true)
+            {
+                if (AtEnd)
+                    throw Error("Unterminated character class");
+                if (Peek() == ']')
+                {
+                    pos++;
+                    return result;
+                }
+                if (IsAt("&&") || IsAt("--"))
+                    throw Error("Invalid set operation in character class");
+                var operand = ParseClassSetOperand(out int c, out bool isChar);
+                if (isChar && IsClassSetRangeDash())
+                    operand = ParseClassSetRange(c);
+                result = ClassSet.Union(result, operand);
+            }
+        }
+
+        /// <summary>
+        /// Determines whether the next character is the '-' of a ClassSetRange.
+        /// </summary>
+        private bool IsClassSetRangeDash() => Peek() == '-' && !AtEnd && !IsAt("--");
+
+        /// <summary>
+        /// ClassSetRange :: ClassSetCharacter '-' ClassSetCharacter (the first character and
+        /// the '-' have been read up to the '-').
+        /// </summary>
+        private ClassSet ParseClassSetRange(int start)
+        {
+            pos++;
+            if (AtEnd)
+                throw Error("Unterminated character class");
+            if (Peek() == '[' || (Peek() == '\\' && (Peek(1) == 'q' || "dDsSwWpP".IndexOf(Peek(1)) >= 0)))
+                throw Error("Invalid character class");
+            int end = ParseClassSetCharacter();
+            if (start > end)
+                throw Error("Range out of order in character class");
+            return ClassSet.FromChars(new CodePointSet().Add(start, end), this);
+        }
+
+        /// <summary>
+        /// ClassSetOperand :: NestedClass | ClassStringDisjunction | ClassSetCharacter.
+        /// </summary>
+        /// <param name="codePoint"> The character, for a ClassSetCharacter. </param>
+        /// <param name="isChar"> <c>true</c> if the operand is a ClassSetCharacter. </param>
+        private ClassSet ParseClassSetOperand(out int codePoint, out bool isChar)
+        {
+            codePoint = 0;
+            isChar = false;
+            if (AtEnd)
+                throw Error("Unterminated character class");
+            char c = Peek();
+            if (c == '[')
+            {
+                // NestedClass.
+                pos++;
+                bool negated = false;
+                if (Peek() == '^' && !AtEnd)
+                {
+                    negated = true;
+                    pos++;
+                }
+                var inner = ParseClassSetContents();
+                if (!negated)
+                    return inner;
+                if (inner.MayContainStrings)
+                    throw Error("Negated character class may contain strings");
+                return new ClassSet { Chars = inner.Chars.Complement(MaxCodePoint) };
+            }
+            if (c == '\\')
+            {
+                char escape = Peek(1);
+                if (escape == 'q')
+                {
+                    pos += 2;
+                    if (Peek() != '{' || AtEnd)
+                        throw Error("Invalid escape");
+                    pos++;
+                    return ParseClassStringDisjunction();
+                }
+                if ("dDsSwWpP".IndexOf(escape) >= 0 && pos + 1 < pattern.Length)
+                {
+                    pos++;
+                    var set = TryParseCharacterClassEscape(out bool negated, out int[][] strings);
+                    if (strings != null)
+                    {
+                        if (negated)
+                            throw Error("Invalid property name");
+                        return ClassSet.FromSequences(strings, this);
+                    }
+                    var result = ClassSet.FromChars(set, this);
+                    if (negated)
+                        result.Chars = result.Chars.Complement(MaxCodePoint);
+                    return result;
+                }
+            }
+            codePoint = ParseClassSetCharacter();
+            isChar = true;
+            return ClassSet.FromChars(new CodePointSet().Add(codePoint), this);
+        }
+
+        /// <summary>
+        /// ClassStringDisjunction :: '\q{' ClassString ('|' ClassString)* '}' (the '\q{' has been
+        /// read).
+        /// </summary>
+        private ClassSet ParseClassStringDisjunction()
+        {
+            var chars = new CodePointSet();
+            var result = new ClassSet();
+            var current = new List<int>();
+            while (true)
+            {
+                if (AtEnd)
+                    throw Error("Unterminated character class");
+                char c = Peek();
+                if (c == '}' || c == '|')
+                {
+                    pos++;
+                    if (current.Count == 1)
+                        chars.Add(current[0]);
+                    else
+                    {
+                        result.Strings.Add(MakeString(current));
+                        result.MayContainStrings = true;
+                    }
+                    current.Clear();
+                    if (c == '}')
+                        break;
+                    continue;
+                }
+                current.Add(ParseClassSetCharacter());
+            }
+            result.Chars = ignoreCase ? CaseFolding.Close(chars, unicode: true) : chars;
+            return result;
+        }
+
+        /// <summary>
+        /// ClassSetCharacter: a character other than a ClassSetSyntaxCharacter and the first of
+        /// a ClassSetReservedDoublePunctuator, or an escape.
+        /// </summary>
+        private int ParseClassSetCharacter()
+        {
+            if (AtEnd)
+                throw Error("Unterminated character class");
+            char c = Peek();
+            if (c == '\\')
+            {
+                pos++;
+                if (AtEnd)
+                    throw Error("\\ at end of pattern");
+                char escape = Peek();
+                if (escape == 'b')
+                {
+                    pos++;
+                    return '\b';
+                }
+                if ("&-!#%,:;<=>@`~".IndexOf(escape) >= 0)
+                {
+                    pos++;
+                    return escape;
+                }
+                return ParseCharacterEscape(inClass: true);
+            }
+            if ("()[]{}/-|".IndexOf(c) >= 0)
+                throw Error("Invalid character in character class");
+            if ("&!#$%*+,.:;<=>?@^`~".IndexOf(c) >= 0 && Peek(1) == c && pos + 1 < pattern.Length)
+                throw Error("Invalid set operation in character class");
+            return ReadPatternCodePoint();
+        }
+
+        /// <summary>
+        /// Outputs the value of a v mode character class: the strings (longest first), then the
+        /// characters, then the empty string.
+        /// </summary>
+        private void AppendClassSet(ClassSet set, bool negated)
+        {
+            bool hasEmpty = set.Strings.Contains(string.Empty);
+            int stringCount = set.Strings.Count - (hasEmpty ? 1 : 0);
+            if (negated || (stringCount == 0 && !hasEmpty))
+            {
+                AppendSet(set.Chars, negated);
+                return;
+            }
+            output.Append("(?:");
+            bool any = false;
+            if (stringCount > 0)
+            {
+                // The strings are matched with a trie: of the strings that match at a position
+                // (which are prefixes of each other), the longest is tried first.
+                var root = new TrieNode();
+                foreach (var s in set.Strings)
+                {
+                    if (s.Length == 0)
+                        continue;
+                    var node = root;
+                    foreach (int codePoint in ToCodePoints(s))
+                    {
+                        if (!node.Children.TryGetValue(codePoint, out var child))
+                            node.Children[codePoint] = child = new TrieNode();
+                        node = child;
+                    }
+                    node.Terminal = true;
+                }
+                AppendTrie(root);
+                any = true;
+            }
+            if (!set.Chars.IsEmpty)
+            {
+                if (any)
+                    output.Append('|');
+                AppendSet(set.Chars, negated: false);
+                any = true;
+            }
+            if (hasEmpty && any)
+                output.Append('|');
+            output.Append(')');
+        }
+
+        private sealed class TrieNode
+        {
+            public readonly SortedDictionary<int, TrieNode> Children = new SortedDictionary<int, TrieNode>();
+            public bool Terminal;
+        }
+
+        private void AppendTrie(TrieNode node)
+        {
+            int count = node.Children.Count + (node.Terminal ? 1 : 0);
+            if (node.Children.Count == 0)
+                return;
+            bool group = count > 1;
+            if (group)
+                output.Append("(?:");
+            bool first = true;
+            foreach (var pair in node.Children)
+            {
+                if (!first)
+                    output.Append('|');
+                first = false;
+                AppendLiteral(pair.Key);
+                AppendTrie(pair.Value);
+            }
+            if (node.Terminal)
+                output.Append('|');
+            if (group)
+                output.Append(')');
+        }
+
+
+
         //     UNICODE PROPERTIES
         //_________________________________________________________________________________________
 
@@ -1165,10 +1625,12 @@ namespace Jurassic.Library
         private static readonly Dictionary<string, CodePointSet> propertyCache = new Dictionary<string, CodePointSet>();
 
         /// <summary>
-        /// Parses {Name} or {Name=Value} after \p or \P.
+        /// Parses {Name} or {Name=Value} after \p or \P.  In v mode, a property of strings
+        /// returns <c>null</c> and its code point sequences in <paramref name="strings"/>.
         /// </summary>
-        private CodePointSet ParseUnicodeProperty()
+        private CodePointSet ParseUnicodeProperty(out int[][] strings)
         {
+            strings = null;
             if (Peek() != '{' || AtEnd)
                 throw Error("Invalid property name");
             int end = pattern.IndexOf('}', pos);
@@ -1202,6 +1664,12 @@ namespace Jurassic.Library
                 result = GetCachedSet("sc=" + value, () => UnicodePropertyData.GetScript(value, extensions: false));
             else if (name == "Script_Extensions" || name == "scx")
                 result = GetCachedSet("scx=" + value, () => UnicodePropertyData.GetScript(value, extensions: true));
+            if (result == null && value == null && unicodeSets)
+            {
+                strings = UnicodePropertyData.GetStringProperty(name);
+                if (strings != null)
+                    return null;
+            }
             if (result == null)
                 throw Error($"Invalid or unsupported property name '{text}'");
             return result;
@@ -1554,6 +2022,24 @@ namespace Jurassic.Library
             foreach (var range in other.ranges)
                 Add(range.Start, range.End);
             return this;
+        }
+
+        /// <summary>
+        /// Returns the code points that are in both sets.
+        /// </summary>
+        public CodePointSet Intersect(CodePointSet other)
+        {
+            const int max = 0x10FFFF;
+            return Complement(max).Add(other.Complement(max)).Complement(max);
+        }
+
+        /// <summary>
+        /// Returns the code points of this set that are not in the other set.
+        /// </summary>
+        public CodePointSet Subtract(CodePointSet other)
+        {
+            const int max = 0x10FFFF;
+            return Complement(max).Add(other).Complement(max);
         }
 
         /// <summary>

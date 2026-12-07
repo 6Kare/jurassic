@@ -1524,10 +1524,23 @@ namespace Jurassic.Library
         /// <param name="thisObj"> The array that is being operated on. </param>
         /// <param name="separator"> The string to use as a separator. </param>
         /// <returns> A string that consists of the element values separated by the separator string. </returns>
-        [JSInternalFunction(Name = "join", Flags = JSFunctionFlags.HasThisObject)]
         public static string Join(ObjectInstance thisObj, string separator = ",")
         {
             return new ArrayInstanceAdapter(thisObj).Join(separator);
+        }
+
+        /// <summary>
+        /// Implements Array.prototype.join: the length is read before the separator is converted
+        /// to a string.
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="separator"> The separator; undefined means a comma. </param>
+        /// <returns> A string that consists of the element values separated by the separator string. </returns>
+        [JSInternalFunction(Name = "join", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        internal static string JoinJS(ObjectInstance thisObj, object separator)
+        {
+            var adapter = new ArrayInstanceAdapter(thisObj);
+            return adapter.Join(separator == null || separator == Undefined.Value ? "," : TypeConverter.ToString(separator));
         }
 
         /// <summary>

@@ -246,10 +246,10 @@ namespace Jurassic.Library
                     throw new JavaScriptException(ErrorType.TypeError, "Array.from: the map function is not callable.");
             }
 
-            // An iterable object.
-            var usingIterator = items is ObjectInstance || items is string || items is ConcatenatedString
-                ? TypeConverter.ToObject(engine, items)[Symbol.Iterator] : Undefined.Value;
-            if (usingIterator != Undefined.Value && usingIterator != Null.Value)
+            // An iterable value (GetMethod(items, @@iterator) also applies to primitives).
+            var usingIterator = items != null && items != Undefined.Value && items != Null.Value
+                ? TypeConverter.ToObject(engine, items).GetPropertyValue(Symbol.Iterator, items) : Undefined.Value;
+            if (usingIterator != null && usingIterator != Undefined.Value && usingIterator != Null.Value)
             {
                 if (!(usingIterator is FunctionInstance iteratorMethod))
                     throw new JavaScriptException(ErrorType.TypeError, "Array.from: Symbol.iterator is not a function.");

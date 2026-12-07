@@ -8,11 +8,15 @@ The directory must contain these files of the Unicode version that the engine ta
 https://www.unicode.org/Public/<version>/ucd/, including the extracted/ and emoji/
 subdirectories): DerivedGeneralCategory.txt, Scripts.txt, ScriptExtensions.txt, PropList.txt,
 DerivedCoreProperties.txt, DerivedBinaryProperties.txt, DerivedNormalizationProps.txt,
-emoji-data.txt, PropertyAliases.txt and PropertyValueAliases.txt.
+emoji-data.txt, PropertyAliases.txt and PropertyValueAliases.txt; and, from
+https://www.unicode.org/Public/<version>/emoji/, emoji-sequences.txt and
+emoji-zwj-sequences.txt.
 
 File format (zlib-compressed): the magic "JSUD", a format version byte, the Unicode version,
 then a count of records.  Each record is a kind byte, a name and a list of code point ranges,
-or (for aliases) a kind byte, an alias and the name it stands for.  Strings are
+or (for aliases) a kind byte, an alias and the name it stands for, or (for properties of
+strings) a kind byte, a name and a list of strings, each a count of code points followed by
+the code points.  Strings are
 length-prefixed UTF-8 (as written by .NET's BinaryWriter); integers are 7-bit encoded.  Ranges
 are a count, followed by each range as (start - previous end, end - start).
 """
@@ -31,6 +35,9 @@ KIND_SCRIPT_EXTENSIONS = 2  # Script_Extensions of a script, only if it differs 
 KIND_BINARY = 3             # A binary property, by long name (e.g. "Alphabetic").
 KIND_SCRIPT_ALIAS = 4       # A script alias (e.g. "Latn" for "Latin").
 KIND_BINARY_ALIAS = 5       # A binary property alias (e.g. "Alpha" for "Alphabetic").
+KIND_STRING_PROPERTY = 6    # A property of strings (e.g. "Basic_Emoji"), as code point sequences.
+
+FORMAT_VERSION = 2
 
 # The binary properties of ECMA-262 (table-binary-unicode-properties), apart from Any, ASCII
 # and Assigned, which are computed.
@@ -47,6 +54,15 @@ BINARY_PROPERTIES = [
     "Soft_Dotted", "Terminal_Punctuation", "Unified_Ideograph", "Uppercase", "Variation_Selector",
     "White_Space", "XID_Continue", "XID_Start",
 ]
+
+# The properties of strings of ECMA-262 (table-binary-unicode-properties-of-strings), apart from
+# RGI_Emoji, which is the union of the others.
+STRING_PROPERTIES = [
+    "Basic_Emoji", "Emoji_Keycap_Sequence", "RGI_Emoji_Modifier_Sequence",
+    "RGI_Emoji_Flag_Sequence", "RGI_Emoji_Tag_Sequence", "RGI_Emoji_ZWJ_Sequence",
+]
+
+STRING_PROPERTY_FILES = ["emoji-sequences.txt", "emoji-zwj-sequences.txt"]
 
 BINARY_PROPERTY_FILES = [
     "PropList.txt", "DerivedCoreProperties.txt", "DerivedBinaryProperties.txt",
@@ -186,8 +202,24 @@ def main():
                 if alias != fields[1]:
                     records.append((KIND_BINARY_ALIAS, alias, fields[1]))
 
+    # Properties of strings: a range stands for each of its code points.
+    strings = {name: [] for name in STRING_PROPERTIES}
+    for file_name in STRING_PROPERTY_FILES:
+        for fields in read_lines(directory, file_name):
+            if fields[1] not in strings:
+                continue
+            if ".." in fields[0]:
+                start, end = parse_code_points(fields[0])
+                strings[fields[1]].extend([cp] for cp in range(start, end + 1))
+            else:
+                strings[fields[1]].append([int(cp, 16) for cp in fields[0].split()])
+    for name in STRING_PROPERTIES:
+        if not strings[name]:
+            raise Exception("Missing property of strings " + name)
+        records.append((KIND_STRING_PROPERTY, name, sorted(strings[name])))
+
     out = bytearray(b"JSUD")
-    out.append(1)
+    out.append(FORMAT_VERSION)
     write_string(out, version)
     write_int(out, len(records))
     for kind, name, value in records:
@@ -195,6 +227,12 @@ def main():
         write_string(out, name)
         if isinstance(value, str):
             write_string(out, value)
+        elif kind == KIND_STRING_PROPERTY:
+            write_int(out, len(value))
+            for sequence in value:
+                write_int(out, len(sequence))
+                for cp in sequence:
+                    write_int(out, cp)
         else:
             write_ranges(out, value)
     output_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "UnicodeData.bin")

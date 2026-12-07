@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(12)
+			return new List<PropertyNameAndValue>(19)
 			{
 				new PropertyNameAndValue("size", new PropertyDescriptor(new ClrStubFunction(engine, "get size", 0, __GETTER__Size), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("add", new ClrStubFunction(engine, "add", 1, __STUB__Add), PropertyAttributes.NonEnumerable),
@@ -23,6 +23,13 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("has", new ClrStubFunction(engine, "has", 1, __STUB__Has), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("keys", new ClrStubFunction(engine, "keys", 0, __STUB__Keys), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("values", new ClrStubFunction(engine, "values", 0, __STUB__Values), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("union", new ClrStubFunction(engine, "union", 1, __STUB__Union), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("intersection", new ClrStubFunction(engine, "intersection", 1, __STUB__Intersection), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("difference", new ClrStubFunction(engine, "difference", 1, __STUB__Difference), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("symmetricDifference", new ClrStubFunction(engine, "symmetricDifference", 1, __STUB__SymmetricDifference), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("isSubsetOf", new ClrStubFunction(engine, "isSubsetOf", 1, __STUB__IsSubsetOf), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("isSupersetOf", new ClrStubFunction(engine, "isSupersetOf", 1, __STUB__IsSupersetOf), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("isDisjointFrom", new ClrStubFunction(engine, "isDisjointFrom", 1, __STUB__IsDisjointFrom), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -122,6 +129,104 @@ namespace Jurassic.Library
 			if (!(thisObj is SetInstance))
 				throw new JavaScriptException(ErrorType.TypeError, "The method 'values' is not generic.");
 			return ((SetInstance)thisObj).Values();
+		}
+
+		private static object __STUB__Union(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is SetInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'union' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((SetInstance)thisObj).Union(Undefined.Value);
+				default:
+					return ((SetInstance)thisObj).Union(args[0]);
+			}
+		}
+
+		private static object __STUB__Intersection(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is SetInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'intersection' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((SetInstance)thisObj).Intersection(Undefined.Value);
+				default:
+					return ((SetInstance)thisObj).Intersection(args[0]);
+			}
+		}
+
+		private static object __STUB__Difference(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is SetInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'difference' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((SetInstance)thisObj).Difference(Undefined.Value);
+				default:
+					return ((SetInstance)thisObj).Difference(args[0]);
+			}
+		}
+
+		private static object __STUB__SymmetricDifference(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is SetInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'symmetricDifference' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((SetInstance)thisObj).SymmetricDifference(Undefined.Value);
+				default:
+					return ((SetInstance)thisObj).SymmetricDifference(args[0]);
+			}
+		}
+
+		private static object __STUB__IsSubsetOf(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is SetInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'isSubsetOf' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((SetInstance)thisObj).IsSubsetOf(Undefined.Value);
+				default:
+					return ((SetInstance)thisObj).IsSubsetOf(args[0]);
+			}
+		}
+
+		private static object __STUB__IsSupersetOf(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is SetInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'isSupersetOf' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((SetInstance)thisObj).IsSupersetOf(Undefined.Value);
+				default:
+					return ((SetInstance)thisObj).IsSupersetOf(args[0]);
+			}
+		}
+
+		private static object __STUB__IsDisjointFrom(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is SetInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'isDisjointFrom' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((SetInstance)thisObj).IsDisjointFrom(Undefined.Value);
+				default:
+					return ((SetInstance)thisObj).IsDisjointFrom(args[0]);
+			}
 		}
 	}
 

@@ -42,6 +42,7 @@ namespace Jurassic
         private WeakSetConstructor weakSetConstructor;
         private WeakRefConstructor weakRefConstructor;
         private FinalizationRegistryConstructor finalizationRegistryConstructor;
+        private IteratorConstructor iteratorConstructor;
 
         // The built-in error objects.
         private ErrorConstructor errorConstructor;
@@ -74,6 +75,8 @@ namespace Jurassic
         private ObjectInstance stringIteratorPrototype;
         private ObjectInstance mapIteratorPrototype;
         private ObjectInstance setIteratorPrototype;
+        private ObjectInstance iteratorHelperPrototype;
+        private ObjectInstance wrapForValidIteratorPrototype;
         private ObjectInstance arrayIteratorPrototype;
         private ObjectInstance generatorFunctionPrototype;
         private ObjectInstance asyncFunctionPrototype;
@@ -127,6 +130,7 @@ namespace Jurassic
             this.weakSetConstructor = new WeakSetConstructor(baseFunction);
             this.weakRefConstructor = new WeakRefConstructor(baseFunction);
             this.finalizationRegistryConstructor = new FinalizationRegistryConstructor(baseFunction);
+            this.iteratorConstructor = new IteratorConstructor(baseFunction);
 
             // Create the error functions.
             this.errorConstructor = new ErrorConstructor(baseFunction, ErrorType.Error);
@@ -183,6 +187,7 @@ namespace Jurassic
             globalProperties.Add(new PropertyNameAndValue("WeakSet", this.weakSetConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("WeakRef", this.weakRefConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("FinalizationRegistry", this.finalizationRegistryConstructor, PropertyAttributes.NonEnumerable));
+            globalProperties.Add(new PropertyNameAndValue("Iterator", this.iteratorConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("Error", this.errorConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("RangeError", this.rangeErrorConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("TypeError", this.typeErrorConstructor, PropertyAttributes.NonEnumerable));
@@ -342,16 +347,36 @@ namespace Jurassic
             get
             {
                 if (this.baseIteratorPrototype == null)
-                {
-                    var result = Object.Construct();
-                    result.InitializeProperties(new List<PropertyNameAndValue>(1)
-                    {
-                        new PropertyNameAndValue(Library.Symbol.Iterator, new ClrStubFunction(FunctionInstancePrototype, "[Symbol.iterator]", 0,
-                            (engine, thisObj, args) => thisObj), PropertyAttributes.NonEnumerable),
-                    });
-                    this.baseIteratorPrototype = result;
-                }
+                    this.baseIteratorPrototype = new IteratorPrototype(this);
                 return this.baseIteratorPrototype;
+            }
+        }
+
+        /// <summary>
+        /// The prototype of the iterators returned by the iterator helper methods
+        /// (%IteratorHelperPrototype%).
+        /// </summary>
+        internal ObjectInstance IteratorHelperPrototype
+        {
+            get
+            {
+                if (this.iteratorHelperPrototype == null)
+                    this.iteratorHelperPrototype = IteratorHelper.CreatePrototype(this);
+                return this.iteratorHelperPrototype;
+            }
+        }
+
+        /// <summary>
+        /// The prototype of the iterators returned by Iterator.from() for iterators that do not
+        /// inherit from Iterator.prototype (%WrapForValidIteratorPrototype%).
+        /// </summary>
+        internal ObjectInstance WrapForValidIteratorPrototype
+        {
+            get
+            {
+                if (this.wrapForValidIteratorPrototype == null)
+                    this.wrapForValidIteratorPrototype = IteratorWrapper.CreatePrototype(this);
+                return this.wrapForValidIteratorPrototype;
             }
         }
 
@@ -682,6 +707,14 @@ namespace Jurassic
         public WeakSetConstructor WeakSet
         {
             get { return this.weakSetConstructor; }
+        }
+
+        /// <summary>
+        /// Gets the built-in Iterator object.
+        /// </summary>
+        public IteratorConstructor Iterator
+        {
+            get { return this.iteratorConstructor; }
         }
 
         /// <summary>

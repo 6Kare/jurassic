@@ -307,19 +307,23 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="callbackFunction"> The function to call. </param>
         /// <param name="arguments"> The arguments to pass to the function. </param>
-        /// <returns> A new promise. </returns>
+        /// <returns> A new promise, or the promise returned by the function if it was created
+        /// by this constructor. </returns>
         public PromiseInstance Try(object callbackFunction, params object[] arguments)
         {
             return (PromiseInstance)TryJS(Engine, this, callbackFunction, arguments);
         }
 
         /// <summary>
-        /// Implements Promise.try, with the this value as the constructor.
+        /// Implements Promise.try, with the this value as the constructor.  As in
+        /// PromiseResolve(C, x), a promise created by C that the callback returns is returned
+        /// as is (ECMA-262 2026: the promise capability is only created when needed).
         /// </summary>
         [JSInternalFunction(Name = "try", Length = 1, Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
         public static object TryJS(ScriptEngine engine, object thisObject, object callbackFunction, params object[] arguments)
         {
-            var promise = CreateCapability(engine, thisObject, out var resolve, out var reject);
+            if (!(thisObject is ObjectInstance))
+                throw new JavaScriptException(ErrorType.TypeError, "Promise.try called on a non-object.");
             object result;
             try
             {
@@ -329,9 +333,13 @@ namespace Jurassic.Library
             }
             catch (JavaScriptException ex) when (engine.CanCatchException(ex))
             {
+                var rejected = CreateCapability(engine, thisObject, out _, out var reject);
                 reject.Call(Undefined.Value, ex.GetErrorObject(engine));
-                return promise;
+                return rejected;
             }
+            if (result is PromiseInstance resultPromise && resultPromise["constructor"] == thisObject)
+                return resultPromise;
+            var promise = CreateCapability(engine, thisObject, out var resolve, out _);
             resolve.Call(Undefined.Value, result);
             return promise;
         }
