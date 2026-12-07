@@ -72,6 +72,19 @@ namespace Benchmarker
                 };
             });
 
+            // A new engine for every script: a short setup script and a script library (a module
+            // wrapped in a function) are run before the script itself, all from source text.
+            yield return new HostBenchmark("engine-per-script-x20", () => () => RunEnginePerScript(20, null));
+
+            // The same with a compilation cache shared by the engines (if the engine has one;
+            // the cache is not timed when it is filled).
+            yield return new HostBenchmark("engine-per-script-cached-x200", () =>
+            {
+                var cache = CreateCompilationCache();
+                RunEnginePerScript(1, cache);
+                return () => RunEnginePerScript(200, cache);
+            });
+
             // A compiled expression evaluated many times.
             yield return new HostBenchmark("compiled-eval-x200000", () =>
             {
@@ -315,6 +328,55 @@ namespace Benchmarker
         }
 
         // The work of the parallel benchmarks: closures, objects, method calls, Math.random.
+        /// <summary>
+        /// Runs the scripts of the engine-per-script scenario, each time in a new engine.
+        /// </summary>
+        private static void RunEnginePerScript(int count, object cache)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                var engine = new ScriptEngine { EnableExposedClrTypes = true };
+                CompilationCacheProperty?.SetValue(engine, cache);
+                engine.SetGlobalValue("$Amount", 21);
+                engine.Execute(SetupScript);
+                engine.Execute(new StringScriptSource(LibraryModule, "Lib"));
+                Check(engine.Evaluate(LibraryCall), 47);
+            }
+        }
+
+        // ScriptEngine.CompilationCache, looked up by reflection so that the benchmark also
+        // runs with versions of the engine that do not have it (and compile every time).
+        private static readonly System.Reflection.PropertyInfo CompilationCacheProperty = typeof(ScriptEngine).GetProperty("CompilationCache");
+
+        private static object CreateCompilationCache()
+        {
+            return CompilationCacheProperty == null ? null : Activator.CreateInstance(CompilationCacheProperty.PropertyType, 1024);
+        }
+
+        // The scripts of the engine-per-script scenario.
+        private const string SetupScript =
+            "if (!String.prototype.padStart2) { String.prototype.padStart2 = function (n, c) { var s = String(this); while (s.length < n) s = c + s; return s; }; }";
+        private const string LibraryCall = "Lib.f3({ items: [1, 2, 3] }, 3).value + $Amount * 2";
+        private static readonly string LibraryModule = CreateLibraryModule();
+
+        /// <summary>
+        /// Returns a script library of 60 exported functions (about 16 KB), wrapped in a function.
+        /// </summary>
+        private static string CreateLibraryModule()
+        {
+            var result = new StringBuilder("var Lib = {};(function(exports) { ");
+            for (int i = 0; i < 60; i++)
+                result.Append($@"exports.f{i} = function (o, n) {{
+  var r = [];
+  for (var k = 0; k < n; k++) {{ if (o && o.items) r.push(o.items[k] + {i}); else r.push(k * {i}); }}
+  var s = r.join(',');
+  return {{ value: s.length, text: 'f{i}:' + s, list: r.filter(function (x) {{ return x % 2 === 0; }}) }};
+}};
+");
+            result.Append("\n})(Lib);");
+            return result.ToString();
+        }
+
         private static readonly Lazy<CompiledScript> ParallelScript = new Lazy<CompiledScript>(() =>
             CompiledScript.Compile(new StringScriptSource(@"
                 (function () {

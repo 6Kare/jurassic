@@ -1001,10 +1001,45 @@ namespace Jurassic
         [Obsolete("Use CompiledEval.Compile() or CompiledScript.Compile() instead.")]
         public CompiledScript Compile(ScriptSource source)
         {
-            var methodGen = new GlobalOrEvalMethodGenerator(
-                source,                             // The source code.
-                CreateOptions(),                    // The compiler options.
-                GlobalOrEvalMethodGenerator.GeneratorContext.Global);
+            return new CompiledScript(CompileCode(source, CreateOptions(), GlobalOrEvalMethodGenerator.GeneratorContext.Global));
+        }
+
+        /// <summary>
+        /// Gets or sets the cache of compiled scripts used by <see cref="Execute(ScriptSource)"/>
+        /// and <see cref="Evaluate(ScriptSource)"/> (and their overloads), or <c>null</c> to
+        /// compile the source code every time (the default).  The same cache can be shared by
+        /// any number of engines.  The <see cref="ParsingStarted"/>,
+        /// <see cref="OptimizationStarted"/> and <see cref="CodeGenerationStarted"/> events are
+        /// only raised when the source code is compiled.
+        /// </summary>
+        public CompilationCache CompilationCache { get; set; }
+
+        /// <summary>
+        /// Compiles global code or global eval code, using the compilation cache if there is one.
+        /// </summary>
+        /// <param name="source"> The source code. </param>
+        /// <param name="kind"> The kind of code. </param>
+        /// <returns> The compiled code. </returns>
+        private GlobalOrEvalMethodGenerator GetCompiledCode(ScriptSource source, GlobalOrEvalMethodGenerator.GeneratorContext kind)
+        {
+            if (source == null)
+                throw new ArgumentNullException(nameof(source));
+            var cache = this.CompilationCache;
+            if (cache == null)
+                return CompileCode(source, CreateOptions(), kind);
+            return cache.GetOrCompile(source, CreateOptions(), kind, (compiledSource, options) => CompileCode(compiledSource, options, kind));
+        }
+
+        /// <summary>
+        /// Compiles global code or global eval code.
+        /// </summary>
+        /// <param name="source"> The source code. </param>
+        /// <param name="options"> The compiler options. </param>
+        /// <param name="kind"> The kind of code. </param>
+        /// <returns> The compiled code. </returns>
+        private GlobalOrEvalMethodGenerator CompileCode(ScriptSource source, CompilerOptions options, GlobalOrEvalMethodGenerator.GeneratorContext kind)
+        {
+            var methodGen = new GlobalOrEvalMethodGenerator(source, options, kind);
 
             // Parse
             this.ParsingStarted?.Invoke(this, EventArgs.Empty);
@@ -1019,7 +1054,7 @@ namespace Jurassic
             methodGen.GenerateCode();
             VerifyGeneratedCode();
 
-            return new CompiledScript(methodGen);
+            return methodGen;
         }
 
         /// <summary>
@@ -1053,27 +1088,12 @@ namespace Jurassic
         /// <exception cref="ArgumentNullException"> <paramref name="source"/> is a <c>null</c> reference. </exception>
         public object Evaluate(ScriptSource source)
         {
-            var methodGen = new GlobalOrEvalMethodGenerator(
-                source,                                     // The source code.
-                CreateOptions(),                            // The compiler options.
-                GlobalOrEvalMethodGenerator.GeneratorContext.GlobalEval);
-
             try
             {
+                GlobalOrEvalMethodGenerator methodGen;
                 try
                 {
-                    // Parse
-                    this.ParsingStarted?.Invoke(this, EventArgs.Empty);
-                    methodGen.Parse();
-
-                    // Optimize
-                    this.OptimizationStarted?.Invoke(this, EventArgs.Empty);
-                    methodGen.Optimize();
-
-                    // Generate code
-                    this.CodeGenerationStarted?.Invoke(this, EventArgs.Empty);
-                    methodGen.GenerateCode();
-                    VerifyGeneratedCode();
+                    methodGen = GetCompiledCode(source, GlobalOrEvalMethodGenerator.GeneratorContext.GlobalEval);
                 }
                 catch (SyntaxErrorException ex)
                 {
@@ -1172,7 +1192,7 @@ namespace Jurassic
             try
             {
                 // Compile the script.
-                var compiledScript = Compile(source);
+                var compiledScript = new CompiledScript(GetCompiledCode(source, GlobalOrEvalMethodGenerator.GeneratorContext.Global));
 
                 // ...and execute it.
                 this.ExecutionStarted?.Invoke(this, EventArgs.Empty);

@@ -55,6 +55,11 @@ ES2021, which is at 99.7% because its remaining tests need cross-realm hooks; se
   `EvaluateModuleAndWait`, and `Jurassic.Library.ModuleNamespaceObject` (`ExportNames`,
   `GetExport`).
 - `ScriptEngine.AllowGlobalLexicalRedeclaration` (see "Behavior changes").
+- `CompilationCache` and `ScriptEngine.CompilationCache`: a thread-safe, size-limited cache of
+  the scripts compiled by `Execute` and `Evaluate`, keyed by source text, path and compiler
+  options, that any number of engines can share. A host that creates an engine for each script
+  and runs the same sources again no longer parses and compiles them every time. Without a
+  cache (the default) nothing changes.
 - `BigIntValue` (the value of a BigInt), `BigIntConstructor`, `BigIntInstance`,
   `ScriptEngine.BigInt`, `BigInt64Array`, `BigUint64Array` and two `TypedArrayType` values.
 - `ScriptEngine.WeakRef`, `FinalizationRegistry`, `Iterator`; `IteratorConstructor`.

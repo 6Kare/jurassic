@@ -34,6 +34,14 @@ namespace Jurassic
         }
 
         /// <summary>
+        /// Gets the script code.
+        /// </summary>
+        internal string Code
+        {
+            get { return this.code; }
+        }
+
+        /// <summary>
         /// Gets the path of the source file (either a path on the file system or a URL).  This
         /// can be <c>null</c> if no path is available.
         /// </summary>
