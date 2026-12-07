@@ -145,14 +145,18 @@ namespace Jurassic.Library
             this.frame.Suspending = false;
             this.frame.Delegating = false;
             object result;
+            bool completedNormally = false;
             try
             {
                 result = this.body(this.context, this.argumentValues);
+                completedNormally = true;
             }
-            catch
+            finally
             {
-                Complete();
-                throw;
+                // A finally block, unlike a catch block that rethrows, does not use more stack
+                // space when the stack is nearly exhausted.
+                if (!completedNormally)
+                    Complete();
             }
 
             if (!this.frame.Suspending)
@@ -197,7 +201,8 @@ namespace Jurassic.Library
         {
             var iterator = this.delegateIterator;
             ObjectInstance innerResult;
-            object completionValue;
+            object completionValue = null;
+            JavaScriptException thrown = null;
             this.state = GeneratorState.Executing;
             try
             {
@@ -243,9 +248,15 @@ namespace Jurassic.Library
             }
             catch (JavaScriptException ex) when (Engine.CanCatchException(ex))
             {
-                // Exceptions are thrown at the yield* expression.
+                thrown = ex;
+            }
+
+            // Exceptions are thrown at the yield* expression.  The body resumes outside the catch
+            // block, so that the stack is unwound first.
+            if (thrown != null)
+            {
                 this.delegateIterator = null;
-                return RunBody(ResumeMode.Throw, ex.GetErrorObject(Engine));
+                return RunBody(ResumeMode.Throw, thrown.GetErrorObject(Engine));
             }
 
             // The iterator is done: the body continues (or returns) with its value.

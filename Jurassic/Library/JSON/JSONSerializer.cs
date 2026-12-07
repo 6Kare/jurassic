@@ -168,6 +168,9 @@ namespace Jurassic.Library
         /// value to. </param>
         private void SerializePropertyValue(object value, StringBuilder result)
         {
+            // Arrays and objects can be nested arbitrarily deep.
+            ScriptEngine.EnsureSufficientStack();
+
             // An object created by JSON.rawJSON() is serialized as its JSON text.
             if (value is RawJSONObject rawJSON)
             {

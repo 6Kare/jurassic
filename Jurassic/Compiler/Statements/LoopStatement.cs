@@ -137,6 +137,9 @@ namespace Jurassic.Compiler
             var breakTarget = generator.CreateLabel();
             var startOfLoop = generator.DefineLabelPosition();
 
+            // Allow a long-running loop to be cancelled.
+            EmitHelpers.EmitInterruptCheck(generator);
+
             // Check the condition and jump to the end if it is false.
             if (this.CheckConditionAtEnd == false && this.ConditionStatement != null)
             {

@@ -56,6 +56,9 @@ namespace UnitTests
                 .local [2] System.Object b
                 .local [3] System.Object a
                 .local [4] System.Object returnValue
+                      ldarg      1
+                      callvirt   Jurassic.ScriptEngine get_Engine()/Jurassic.Compiler.ExecutionContext
+                      callvirt   Void OnFunctionEntry()/Jurassic.ScriptEngine
                       ldsfld     Jurassic.Undefined Value/Jurassic.Undefined
                       stloc      V0 (arguments)
                       ldnull

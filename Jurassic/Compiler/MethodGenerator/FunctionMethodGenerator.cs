@@ -457,6 +457,11 @@ namespace Jurassic.Compiler
         {
             // Method signature: object FunctionDelegate(Compiler.Scope scope, object thisObject, Library.FunctionInstance functionObject, object[] arguments)
 
+            // Check the stack space and cancellation (also when a generator or async function
+            // resumes).
+            EmitHelpers.LoadScriptEngine(generator);
+            generator.Call(ReflectionHelpers.ScriptEngine_OnFunctionEntry);
+
             // A generator or async function jumps to the point where it was suspended.
             if (IsSuspendable)
             {

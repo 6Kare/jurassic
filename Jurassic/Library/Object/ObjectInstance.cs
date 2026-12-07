@@ -470,9 +470,12 @@ namespace Jurassic.Library
                     return true;
             }
 
-            // Check the prototype chain.
+            // Check the prototype chain (it can be arbitrarily long).
             if (this.Prototype != null)
+            {
+                ScriptEngine.EnsureSufficientStack();
                 return this.Prototype.HasProperty(key);
+            }
 
             return false;
         }
@@ -514,6 +517,7 @@ namespace Jurassic.Library
             // The property might exist in the prototype.
             if (this.prototype == null)
                 return null;
+            ScriptEngine.EnsureSufficientStack();
             return this.prototype.GetPropertyValue(index, thisValue);
         }
 
@@ -839,9 +843,12 @@ namespace Jurassic.Library
                 return ((ArrayInstance)this).Length;
             }
 
-            // Traverse the prototype chain.
+            // Traverse the prototype chain (it can be arbitrarily long).
             if (Prototype != null)
+            {
+                ScriptEngine.EnsureSufficientStack();
                 return Prototype.GetNamedPropertyValue(key, thisValue);
+            }
 
             // The property doesn't exist.
             return null;

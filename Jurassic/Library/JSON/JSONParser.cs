@@ -178,6 +178,7 @@ namespace Jurassic.Library
         /// <returns> The value returned by the reviver function. </returns>
         private object Internalize(ObjectInstance holder, string name, ParseRecord record)
         {
+            ScriptEngine.EnsureSufficientStack();
             object value = holder[name];
 
             // The context argument has the source text of a primitive value that is unchanged
@@ -244,6 +245,9 @@ namespace Jurassic.Library
         /// <returns> A JSON value. </returns>
         private object ParseValue()
         {
+            // Arrays and objects can be nested arbitrarily deep.
+            ScriptEngine.EnsureSufficientStack();
+
             object result;
             if (this.nextToken is LiteralToken)
             {

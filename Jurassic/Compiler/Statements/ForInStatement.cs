@@ -100,6 +100,9 @@ namespace Jurassic.Compiler
             var breakTarget = generator.CreateLabel();
             var continueTarget = generator.DefineLabelPosition();
 
+            // Allow a long-running loop to be cancelled.
+            EmitHelpers.EmitInterruptCheck(generator);
+
             // A fresh binding of the loop variables for each iteration.
             this.Scope.GeneratePerIterationCopy(generator, uninitialized: true);
 

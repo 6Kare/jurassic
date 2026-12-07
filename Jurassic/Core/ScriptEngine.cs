@@ -1896,6 +1896,7 @@ namespace Jurassic
                 {
                     while (postExecuteSteps.Count > 0)
                     {
+                        CheckInterrupt();
                         var instance = postExecuteSteps.Dequeue();
                         instance();
                     }
@@ -1976,6 +1977,8 @@ namespace Jurassic
         /// </remarks>
         public bool ExecuteNextEventQueueAction()
         {
+            OnScriptEntry();
+
             // Run any pending promise jobs first.  They are queued when script code is run
             // without Evaluate() or Execute(), for example by calling a function directly.
             if (postExecuteSteps.Count > 0 && !currentlyExecutingPostExecuteSteps)

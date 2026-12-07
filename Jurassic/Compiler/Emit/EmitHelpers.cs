@@ -180,6 +180,17 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Emits a check for cancellation (see <see cref="ScriptEngine.CancellationToken"/>).
+        /// The stack must be empty.
+        /// </summary>
+        /// <param name="generator"> The IL generator. </param>
+        public static void EmitInterruptCheck(ILGenerator generator)
+        {
+            LoadScriptEngine(generator);
+            generator.Call(ReflectionHelpers.ScriptEngine_CheckInterrupt);
+        }
+
+        /// <summary>
         /// Pushes the value of the <c>this</c> keyword onto the stack.
         /// </summary>
         /// <param name="generator"> The IL generator. </param>

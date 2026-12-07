@@ -127,6 +127,8 @@ namespace Jurassic.Library
         /// <returns> The value that was returned from the function. </returns>
         public override object CallLateBound(object thisObject, params object[] argumentValues)
         {
+            // Built-in code can call itself (for example nested arrays converted to strings).
+            ScriptEngine.EnsureSufficientStack();
             // Append the provided argument values to the end of the existing bound argument values.
             var resultingArgumentValues = argumentValues;
             if (this.BoundArguments.Length > 0)
@@ -153,6 +155,8 @@ namespace Jurassic.Library
         /// <returns> The object that was created. </returns>
         public override ObjectInstance ConstructLateBound(FunctionInstance newTarget, params object[] argumentValues)
         {
+            // Built-in code can call itself (for example nested arrays converted to strings).
+            ScriptEngine.EnsureSufficientStack();
             // Append the provided argument values to the end of the existing bound argument values.
             var resultingArgumentValues = argumentValues;
             if (this.BoundArguments.Length > 0)

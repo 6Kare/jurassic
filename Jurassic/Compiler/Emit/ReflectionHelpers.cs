@@ -66,6 +66,8 @@ namespace Jurassic.Compiler
         internal static MethodInfo ScriptEngine_Array;
         internal static MethodInfo ScriptEngine_Object;
         internal static MethodInfo ScriptEngine_CanCatchException;
+        internal static MethodInfo ScriptEngine_CheckInterrupt;
+        internal static MethodInfo ScriptEngine_OnFunctionEntry;
         internal static MethodInfo Global_Eval;
         internal static MethodInfo Global_DirectEval;
         internal static MethodInfo Global_DirectEvalInParameters;
@@ -131,8 +133,6 @@ namespace Jurassic.Compiler
         internal static FieldInfo Undefined_Value;
         internal static FieldInfo Null_Value;
 
-        internal static ConstructorInfo LongJumpException_Constructor;
-        internal static MethodInfo LongJumpException_RouteID;
 
         internal static MethodInfo ReflectionHelpers_CreateFunction;
         internal static MethodInfo ReflectionHelpers_CreateMethod;
@@ -306,6 +306,8 @@ namespace Jurassic.Compiler
             ScriptEngine_Array = GetInstanceMethod(typeof(ScriptEngine), "get_Array");
             ScriptEngine_Object = GetInstanceMethod(typeof(ScriptEngine), "get_Object");
             ScriptEngine_CanCatchException = GetInstanceMethod(typeof(ScriptEngine), "CanCatchException", typeof(object));
+            ScriptEngine_CheckInterrupt = GetInstanceMethod(typeof(ScriptEngine), nameof(ScriptEngine.CheckInterrupt));
+            ScriptEngine_OnFunctionEntry = GetInstanceMethod(typeof(ScriptEngine), nameof(ScriptEngine.OnFunctionEntry));
             Global_DirectEval = GetStaticMethod(typeof(GlobalObject), nameof(GlobalObject.DirectEval), typeof(ScriptEngine), typeof(object), typeof(RuntimeScope), typeof(ExecutionContext), typeof(bool));
             Global_DirectEvalInParameters = GetStaticMethod(typeof(GlobalObject), nameof(GlobalObject.DirectEvalInParameters), typeof(ScriptEngine), typeof(object), typeof(RuntimeScope), typeof(ExecutionContext), typeof(bool), typeof(string[]));
             Global_Eval = GetStaticMethod(typeof(GlobalObject), nameof(GlobalObject.Eval), typeof(ScriptEngine), typeof(object), typeof(RuntimeScope), typeof(object), typeof(bool));
@@ -359,8 +361,6 @@ namespace Jurassic.Compiler
             Undefined_Value = GetField(typeof(Undefined), "Value");
             Null_Value = GetField(typeof(Null), "Value");
 
-            LongJumpException_Constructor = GetConstructor(typeof(LongJumpException), typeof(int));
-            LongJumpException_RouteID = GetInstanceMethod(typeof(LongJumpException), "get_RouteID");
 
             // Functions
             ReflectionHelpers_CreateFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateFunction", typeof(ObjectInstance),

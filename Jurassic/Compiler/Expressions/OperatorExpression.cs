@@ -371,6 +371,9 @@ namespace Jurassic.Compiler
         /// <param name="sourcePath"> The source path to use when throwing an exception. </param>
         public override void CheckValidity(CodeContext context, int lineNumber, string sourcePath)
         {
+            // Operator expressions can be nested arbitrarily deep.
+            ScriptEngine.EnsureSufficientStack();
+
             // Check the operator expression has the right number of operands.
             if (Operator.IsValidNumberOfOperands(OperandCount) == false)
                 throw new SyntaxErrorException("Wrong number of operands", lineNumber, sourcePath);

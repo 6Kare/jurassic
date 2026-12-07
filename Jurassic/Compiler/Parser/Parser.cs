@@ -670,6 +670,9 @@ namespace Jurassic.Compiler
         /// <returns> An expression that represents the statement. </returns>
         private Statement ParseStatement(bool addingToExistingBlock, bool isIfStatementBody = false)
         {
+            // Statements can be nested arbitrarily deep.
+            ScriptEngine.EnsureSufficientStack();
+
             // This is a new statement so clear any labels.
             this.labelsForCurrentStatement.Clear();
             this.isSingleStatementContext = !addingToExistingBlock;
@@ -2395,6 +2398,9 @@ namespace Jurassic.Compiler
         /// <returns> An expression tree that represents the expression. </returns>
         private Expression ParseExpression(params Token[] endTokens)
         {
+            // Expressions can be nested arbitrarily deep.
+            ScriptEngine.EnsureSufficientStack();
+
             // The root of the expression tree.
             Expression root = null;
 

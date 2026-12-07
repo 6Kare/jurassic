@@ -286,6 +286,8 @@ namespace Jurassic.Library
         /// </summary>
         private void ParseDisjunction()
         {
+            // Groups can be nested arbitrarily deep.
+            ScriptEngine.EnsureSufficientStack();
             bool anyNullable = false;
             while (true)
             {

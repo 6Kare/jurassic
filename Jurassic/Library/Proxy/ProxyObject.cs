@@ -28,6 +28,19 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Gets a trap of a proxy handler.  A chain of proxies is handled recursively, so the
+        /// stack space is checked first.
+        /// </summary>
+        /// <param name="handler"> The proxy handler. </param>
+        /// <param name="name"> The name of the trap. </param>
+        /// <returns> The trap function, or <c>null</c> if there is none. </returns>
+        internal static FunctionInstance GetTrap(ObjectInstance handler, string name)
+        {
+            ScriptEngine.EnsureSufficientStack();
+            return handler.GetMethod(name);
+        }
+
+        /// <summary>
         /// The proxy target.
         /// </summary>
         ObjectInstance IProxyInstance.Target
@@ -68,7 +81,7 @@ namespace Jurassic.Library
                     throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'getPrototypeOf' on a proxy that has been revoked.");
 
                 // Call the handler, if one exists.
-                var trap = handler.GetMethod("getPrototypeOf");
+                var trap = GetTrap(handler, "getPrototypeOf");
                 if (trap == null)
                     return target.Prototype;
                 var result = trap.CallLateBound(handler, target);
@@ -108,7 +121,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'setPrototypeOf' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("setPrototypeOf");
+            var trap = GetTrap(handler, "setPrototypeOf");
             if (trap == null)
                 return target.SetPrototype(prototype, throwOnError);
             var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, prototype));
@@ -144,7 +157,7 @@ namespace Jurassic.Library
                     throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'isExtensible' on a proxy that has been revoked.");
 
                 // Call the handler, if one exists.
-                var trap = handler.GetMethod("isExtensible");
+                var trap = GetTrap(handler, "isExtensible");
                 if (trap == null)
                     return target.IsExtensible;
                 var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target));
@@ -173,7 +186,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'preventExtensions' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("preventExtensions");
+            var trap = GetTrap(handler, "preventExtensions");
             if (trap == null)
                 return target.PreventExtensions(throwOnError);
             var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target));
@@ -231,7 +244,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'getOwnPropertyDescriptor' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("getOwnPropertyDescriptor");
+            var trap = GetTrap(handler, "getOwnPropertyDescriptor");
             if (trap == null)
                 return target.GetOwnPropertyDescriptor(key);
             var result = trap.CallLateBound(handler, target, key);
@@ -286,7 +299,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'defineProperty' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("defineProperty");
+            var trap = GetTrap(handler, "defineProperty");
             if (trap == null)
             {
                 // A partial descriptor is applied to the current property of the target (a proxy
@@ -341,7 +354,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'has' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("has");
+            var trap = GetTrap(handler, "has");
             if (trap == null)
                 return target.HasProperty(key);
             var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key));
@@ -418,7 +431,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'get' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("get");
+            var trap = GetTrap(handler, "get");
             if (trap == null)
                 return target.GetPropertyValue(key, thisValue);
             var result = trap.CallLateBound(handler, target, key, ObjectInstance.UnwrapReceiver(thisValue ?? this));
@@ -495,7 +508,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'set' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("set");
+            var trap = GetTrap(handler, "set");
             if (trap == null)
                 return target.SetPropertyValue(key, value, thisValue, throwOnError);
             var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key, value, ObjectInstance.UnwrapReceiver(thisValue ?? this)));
@@ -537,7 +550,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'deleteProperty' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("deleteProperty");
+            var trap = GetTrap(handler, "deleteProperty");
             if (trap == null)
                 return target.Delete(key, throwOnError);
             var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key));
@@ -577,7 +590,7 @@ namespace Jurassic.Library
 
 
                 // Call the handler, if one exists.
-                var trap = handler.GetMethod("ownKeys");
+                var trap = GetTrap(handler, "ownKeys");
                 if (trap == null)
                     return target.OwnKeys;
                 var result = trap.CallLateBound(handler, target);

@@ -165,6 +165,8 @@ namespace Jurassic.Library
         /// <returns> The value that was returned from the function. </returns>
         public override object CallLateBound(object thisObject, params object[] arguments)
         {
+            // Built-in code can call itself (for example nested arrays converted to strings).
+            ScriptEngine.EnsureSufficientStack();
             if (this.Engine.CompatibilityMode == CompatibilityMode.ECMAScript3)
             {
                 // Convert null or undefined to the global object.
@@ -177,14 +179,10 @@ namespace Jurassic.Library
             {
                 return this.callBinder.Call(this.Engine, thisBinding != null ? thisBinding : thisObject, arguments);
             }
-            catch (JavaScriptException ex)
+            catch (JavaScriptException ex) when (ex.SetNativeLocation(this.Name, Engine))
             {
-                if (ex.FunctionName == null && ex.SourcePath == null && ex.LineNumber == 0)
-                {
-                    ex.FunctionName = this.Name;
-                    ex.SourcePath = "native";
-                    ex.GetErrorObject(Engine);
-                }
+                // Not reached: a filter does not unwind the stack, unlike a catch block that
+                // rethrows, which matters when the stack is nearly exhausted.
                 throw;
             }
         }
@@ -197,6 +195,8 @@ namespace Jurassic.Library
         /// <returns> The object that was created. </returns>
         public override ObjectInstance ConstructLateBound(FunctionInstance newTarget, params object[] argumentValues)
         {
+            // Built-in code can call itself (for example nested arrays converted to strings).
+            ScriptEngine.EnsureSufficientStack();
             if (this.constructBinder == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Objects cannot be constructed from built-in functions");
             return (ObjectInstance)this.constructBinder.Call(this.Engine, this, argumentValues);

@@ -71,7 +71,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'apply' on a proxy that has been revoked.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("apply");
+            var trap = ProxyObject.GetTrap(handler, "apply");
             if (trap == null)
                 return target.CallLateBound(thisObject, argumentValues);
             var array = Engine.Array.New(argumentValues);
@@ -97,7 +97,7 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.TypeError, "proxy is not a constructor.");
 
             // Call the handler, if one exists.
-            var trap = handler.GetMethod("construct");
+            var trap = ProxyObject.GetTrap(handler, "construct");
             if (trap == null)
                 return target.ConstructLateBound(newTarget, argumentValues);
             var array = Engine.Array.New(argumentValues);

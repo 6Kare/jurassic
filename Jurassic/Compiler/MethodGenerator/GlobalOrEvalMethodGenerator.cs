@@ -183,6 +183,7 @@ namespace Jurassic.Compiler
                 ExecutionContext.CreateGlobalOrEvalContext(engine, parentScope, thisObject);
 
             // Execute the compiled delegate and store the result.
+            engine.OnScriptEntry();
             object result = ((GlobalCodeDelegate)this.GeneratedMethod.GeneratedDelegate)(context);
             if (result == null)
                 result = Undefined.Value;

@@ -181,6 +181,24 @@ namespace Jurassic
         //_________________________________________________________________________________________
 
         /// <summary>
+        /// Records that the error was thrown by a built-in function, unless its location is
+        /// already known.  Used as an exception filter.
+        /// </summary>
+        /// <param name="functionName"> The name of the built-in function. </param>
+        /// <param name="engine"> The script engine used to create the error object. </param>
+        /// <returns> <c>false</c>. </returns>
+        internal bool SetNativeLocation(string functionName, ScriptEngine engine)
+        {
+            if (FunctionName == null && SourcePath == null && LineNumber == 0)
+            {
+                FunctionName = functionName;
+                SourcePath = "native";
+                GetErrorObject(engine);
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Returns the error instance associated with this exception.
         /// </summary>
         /// <param name="engine"> The script engine used to create the error object. </param>

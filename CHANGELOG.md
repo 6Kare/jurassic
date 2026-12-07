@@ -60,6 +60,12 @@ ES2021, which is at 99.7% because its remaining tests need cross-realm hooks; se
   options, that any number of engines can share. A host that creates an engine for each script
   and runs the same sources again no longer parses and compiles them every time. Without a
   cache (the default) nothing changes.
+- Cancellation and limits: `ScriptEngine.CancellationToken` stops script code (it is polled at
+  function entry, at loop iterations and between promise jobs and events, and throws an
+  `OperationCanceledException`); `ScriptEngine.RegexTimeout` limits the time of a single
+  regular expression match; `ScriptEngine.AllocationLimit` and `ScriptLimitExceededException`
+  stop a script that allocates more than a given number of bytes (approximately). None of these
+  exceptions can be caught by script code.
 - `BigIntValue` (the value of a BigInt), `BigIntConstructor`, `BigIntInstance`,
   `ScriptEngine.BigInt`, `BigInt64Array`, `BigUint64Array` and two `TypedArrayType` values.
 - `ScriptEngine.WeakRef`, `FinalizationRegistry`, `Iterator`; `IteratorConstructor`.
@@ -82,6 +88,10 @@ These can affect existing hosts and scripts.
   lost when it returned. A script that declares such a name again throws a SyntaxError unless
   `ScriptEngine.AllowGlobalLexicalRedeclaration` is set, in which case the later declaration
   replaces the earlier one.
+- Recursion that would exhaust the stack (in script functions, and in recursive built-in code
+  such as nested arrays converted to strings, `JSON`, proxy chains, the parser and RegExp
+  patterns) throws a `RangeError` that scripts can catch; before, it terminated the process.
+  `RecursionDepthLimit` is unchanged.
 - `ExecuteNextEventQueueAction` runs pending promise jobs before it takes the next event (and
   returns `true` if it ran any), so a host that calls a script function directly and then
   pumps the queue sees promises and async functions settle.

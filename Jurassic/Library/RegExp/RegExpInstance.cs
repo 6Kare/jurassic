@@ -114,7 +114,7 @@ namespace Jurassic.Library
             var options = RegexOptions.CultureInvariant;
             try
             {
-                this.value = new Regex(translation.Pattern, options);
+                this.value = new Regex(translation.Pattern, options, this.Engine.RegexTimeout);
             }
             catch (ArgumentException ex)
             {
