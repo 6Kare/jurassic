@@ -101,8 +101,32 @@ namespace Jurassic.Library
         {
             var numeric = TypeConverter.ToNumeric(value);
             if (numeric is BigIntValue bigInt)
-                return (double)bigInt.Value;
+                return BigIntToNumber(bigInt.Value);
             return (double)numeric;
+        }
+
+        /// <summary>
+        /// Converts a BigInt to the nearest number (rounding ties to even), as the conversion
+        /// operator of BigInteger truncates.
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> The nearest number. </returns>
+        private static double BigIntToNumber(System.Numerics.BigInteger value)
+        {
+            var magnitude = System.Numerics.BigInteger.Abs(value);
+            long bitLength = (long)magnitude.GetBitLength();
+            if (bitLength <= 53)
+                return (double)value;
+
+            // Keep 54 bits (53 and a rounding bit); the bits below are the "sticky" bit.
+            int shift = (int)(bitLength - 54);
+            ulong bits = (ulong)(magnitude >> shift);
+            bool sticky = !(magnitude & ((System.Numerics.BigInteger.One << shift) - 1)).IsZero;
+            ulong mantissa = bits >> 1;
+            if ((bits & 1) != 0 && (sticky || (mantissa & 1) != 0))
+                mantissa++;
+            double result = Math.ScaleB(mantissa, shift + 1);
+            return value.Sign < 0 ? -result : result;
         }
 
 

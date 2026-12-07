@@ -48,6 +48,10 @@ namespace Jurassic.Library
         // The function that will reject the promise.
         private readonly FunctionInstance rejectFunction;
 
+        // Set when resolveFunction or rejectFunction is called: later calls are ignored, even
+        // while the promise is still pending because it follows a thenable.
+        private bool alreadyResolved;
+
         /// <summary>
         /// Creates a new Promise instance.
         /// </summary>
@@ -74,12 +78,18 @@ namespace Jurassic.Library
             resolveFunction = new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1,
                 (engine, thisObj, args) =>
                 {
+                    if (this.alreadyResolved)
+                        return Undefined.Value;
+                    this.alreadyResolved = true;
                     Resolve(args.Length >= 1 ? args[0] : Undefined.Value);
                     return Undefined.Value;
                 });
             rejectFunction = new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1,
                 (engine, thisObj, args) =>
                 {
+                    if (this.alreadyResolved)
+                        return Undefined.Value;
+                    this.alreadyResolved = true;
                     Reject(args.Length >= 1 ? args[0] : Undefined.Value);
                     return Undefined.Value;
                 });
@@ -113,13 +123,38 @@ namespace Jurassic.Library
                     {
                         Engine.AddPostExecuteStep(() =>
                         {
+                            // NewPromiseResolveThenableJob: a new pair of resolving functions,
+                            // so that an exception after resolve() or reject() is ignored.
+                            bool called = false;
+                            var resolveThenable = new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (e, t, args) =>
+                            {
+                                if (!called)
+                                {
+                                    called = true;
+                                    Resolve(args.Length >= 1 ? args[0] : Undefined.Value);
+                                }
+                                return Undefined.Value;
+                            });
+                            var rejectThenable = new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (e, t, args) =>
+                            {
+                                if (!called)
+                                {
+                                    called = true;
+                                    Reject(args.Length >= 1 ? args[0] : Undefined.Value);
+                                }
+                                return Undefined.Value;
+                            });
                             try
                             {
-                                thenFunction.Call(thenObject, resolveFunction, rejectFunction);
+                                thenFunction.Call(thenObject, resolveThenable, rejectThenable);
                             }
                             catch (JavaScriptException ex)
                             {
-                                Reject(ex.GetErrorObject(Engine));
+                                if (!called)
+                                {
+                                    called = true;
+                                    Reject(ex.GetErrorObject(Engine));
+                                }
                             }
                         });
                         return;
@@ -221,7 +256,7 @@ namespace Jurassic.Library
                     var result = onFinallyFunction.Call(Undefined.Value);
                     var resolved = PromiseResolve(e, constructor, result);
                     var valueThunk = new ClrStubFunction(e.FunctionInstancePrototype, "", 0, (e2, t2, a2) => value);
-                    return InvokeThen(resolved, valueThunk);
+                    return InvokeThen(e, resolved, valueThunk);
                 });
                 catchFinally = new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
                 {
@@ -229,7 +264,7 @@ namespace Jurassic.Library
                     var result = onFinallyFunction.Call(Undefined.Value);
                     var resolved = PromiseResolve(e, constructor, result);
                     var thrower = new ClrStubFunction(e.FunctionInstancePrototype, "", 0, (e2, t2, a2) => throw new JavaScriptException(reason));
-                    return InvokeThen(resolved, thrower);
+                    return InvokeThen(e, resolved, thrower);
                 });
             }
             else
@@ -237,19 +272,18 @@ namespace Jurassic.Library
                 thenFinally = onFinally;
                 catchFinally = onFinally;
             }
-            return InvokeThen(promise, thenFinally, catchFinally);
+            return InvokeThen(engine, promise, thenFinally, catchFinally);
         }
 
         /// <summary>
         /// Calls the "then" method of the given value (Invoke(value, "then", arguments)).
         /// </summary>
-        private static object InvokeThen(object value, params object[] arguments)
+        private static object InvokeThen(ScriptEngine engine, object value, params object[] arguments)
         {
-            var obj = value as ObjectInstance;
-            var then = obj?["then"];
+            var then = TypeConverter.ToObject(engine, value)["then"];
             if (!(then is FunctionInstance thenFunction))
                 throw new JavaScriptException(ErrorType.TypeError, "The 'then' property is not a function.");
-            return thenFunction.CallLateBound(obj, arguments);
+            return thenFunction.CallLateBound(value, arguments);
         }
 
         /// <summary>
@@ -280,7 +314,7 @@ namespace Jurassic.Library
             object resolve = null, reject = null;
             var executor = new ClrStubFunction(engine.FunctionInstancePrototype, "", 2, (e, thisObj, args) =>
             {
-                if (resolve != null || reject != null)
+                if ((resolve != null && resolve != Undefined.Value) || (reject != null && reject != Undefined.Value))
                     throw new JavaScriptException(ErrorType.TypeError, "The promise capability executor was already called.");
                 resolve = args.Length > 0 ? args[0] : Undefined.Value;
                 reject = args.Length > 1 ? args[1] : Undefined.Value;
@@ -310,13 +344,14 @@ namespace Jurassic.Library
         /// Implements Promise.prototype.catch: calls the "then" method of the given object with
         /// undefined and onRejected.
         /// </summary>
+        /// <param name="engine"> The script engine. </param>
         /// <param name="thisObject"> The promise (or any object with a "then" method). </param>
         /// <param name="onRejected"> A Function called when the Promise is rejected. </param>
         /// <returns> The result of calling "then". </returns>
-        [JSInternalFunction(Name = "catch", Flags = JSFunctionFlags.HasThisObject)]
-        public static object CatchJS(object thisObject, object onRejected)
+        [JSInternalFunction(Name = "catch", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object CatchJS(ScriptEngine engine, object thisObject, object onRejected)
         {
-            return InvokeThen(thisObject, Undefined.Value, onRejected);
+            return InvokeThen(engine, thisObject, Undefined.Value, onRejected);
         }
 
         /// <summary>

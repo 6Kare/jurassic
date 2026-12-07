@@ -578,7 +578,7 @@ namespace Jurassic.Library
             matcher.SetPropertyValue("lastIndex", lastIndex, matcher, throwOnError: true);
             bool global = flags.IndexOf('g') >= 0;
             bool fullUnicode = flags.IndexOf('u') >= 0 || flags.IndexOf('v') >= 0;
-            return TypeUtilities.CreateIterator(engine, EnumerateMatches(matcher, inputString, global, fullUnicode));
+            return new Iterator(engine, EnumerateMatches(matcher, inputString, global, fullUnicode), "RegExp String Iterator");
         }
 
         /// <summary>

@@ -303,6 +303,18 @@ namespace Jurassic
         }
 
         /// <summary>
+        /// Implements CanBeHeldWeakly: objects and symbols that are not in the global symbol
+        /// registry can be WeakMap keys, WeakSet values, WeakRef targets and
+        /// FinalizationRegistry targets.
+        /// </summary>
+        /// <param name="value"> The value to check. </param>
+        /// <returns> <c>true</c> if the value can be held weakly. </returns>
+        internal static bool CanBeHeldWeakly(object value)
+        {
+            return value is ObjectInstance || (value is Symbol symbol && !SymbolConstructor.IsRegistered(symbol));
+        }
+
+        /// <summary>
         /// Converts an iteratable object into a iterator by looking up the @@iterator property,
         /// then calling that value as a function. Throws an exception if the object isn't iterable.
         /// </summary>

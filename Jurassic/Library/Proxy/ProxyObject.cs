@@ -60,6 +60,9 @@ namespace Jurassic.Library
             get
             {
                 // Check for revocation.
+                // Capture the target and handler: the trap can revoke the proxy.
+                var target = this.target;
+                var handler = this.handler;
                 if (target == null || handler == null)
                     throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'getPrototypeOf' on a proxy that has been revoked.");
 
@@ -97,6 +100,9 @@ namespace Jurassic.Library
         internal override bool SetPrototype(ObjectInstance prototype, bool throwOnError)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'setPrototypeOf' on a proxy that has been revoked.");
 
@@ -130,6 +136,9 @@ namespace Jurassic.Library
             get
             {
                 // Check for revocation.
+                // Capture the target and handler: the trap can revoke the proxy.
+                var target = this.target;
+                var handler = this.handler;
                 if (target == null || handler == null)
                     throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'isExtensible' on a proxy that has been revoked.");
 
@@ -156,6 +165,9 @@ namespace Jurassic.Library
         internal override bool PreventExtensions(bool throwOnError)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'preventExtensions' on a proxy that has been revoked.");
 
@@ -211,6 +223,9 @@ namespace Jurassic.Library
         public override PropertyDescriptor GetOwnPropertyDescriptor(object key)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'getOwnPropertyDescriptor' on a proxy that has been revoked.");
 
@@ -263,6 +278,9 @@ namespace Jurassic.Library
         public override bool DefineProperty(object key, PropertyDescriptor descriptor, bool throwOnError)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'defineProperty' on a proxy that has been revoked.");
 
@@ -309,6 +327,9 @@ namespace Jurassic.Library
         public override bool HasProperty(object key)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'has' on a proxy that has been revoked.");
 
@@ -383,6 +404,9 @@ namespace Jurassic.Library
         public override object GetPropertyValue(object key, object thisValue)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'get' on a proxy that has been revoked.");
 
@@ -457,6 +481,9 @@ namespace Jurassic.Library
         public override bool SetPropertyValue(object key, object value, object thisValue, bool throwOnError)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'set' on a proxy that has been revoked.");
 
@@ -496,6 +523,9 @@ namespace Jurassic.Library
         public override bool Delete(object key, bool throwOnError)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'deleteProperty' on a proxy that has been revoked.");
 
@@ -528,6 +558,9 @@ namespace Jurassic.Library
             get
             {
                 // Check for revocation.
+                // Capture the target and handler: the trap can revoke the proxy.
+                var target = this.target;
+                var handler = this.handler;
                 if (target == null || handler == null)
                     throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'ownKeys' on a proxy that has been revoked.");
 

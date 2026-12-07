@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using Jurassic.Compiler;
 
 namespace Jurassic.Library
@@ -99,10 +100,60 @@ namespace Jurassic.Library
             {
                 var tempObject = this.engine.Object.Construct();
                 tempObject[string.Empty] = root;
-                return this.ReviverFunction.CallFromNative("parse", tempObject, string.Empty, root);
+                return Internalize(tempObject, string.Empty);
             }
 
             return root;
+        }
+
+        /// <summary>
+        /// Calls the reviver function for a property and, first, for the properties of its value
+        /// (InternalizeJSONProperty in the spec).
+        /// </summary>
+        /// <param name="holder"> The object that has the property. </param>
+        /// <param name="name"> The name of the property. </param>
+        /// <returns> The value returned by the reviver function. </returns>
+        private object Internalize(ObjectInstance holder, string name)
+        {
+            object value = holder[name];
+            if (value is ObjectInstance obj)
+            {
+                if (ArrayConstructor.IsArray(obj))
+                {
+                    double length = ArrayInstance.GetLengthOfArrayLike(obj);
+                    for (double i = 0; i < length; i++)
+                        InternalizeElement(obj, TypeConverter.ToString(i));
+                }
+                else
+                {
+                    var keys = new List<string>();
+                    foreach (var key in obj.OwnKeys)
+                    {
+                        if (key is string stringKey)
+                        {
+                            var descriptor = obj.GetOwnPropertyDescriptor(stringKey);
+                            if (descriptor.Exists && descriptor.IsEnumerable)
+                                keys.Add(stringKey);
+                        }
+                    }
+                    foreach (var key in keys)
+                        InternalizeElement(obj, key);
+                }
+            }
+            return this.ReviverFunction.CallFromNative("parse", holder, name, value);
+        }
+
+        /// <summary>
+        /// Replaces a property of an object with the value returned by the reviver function, or
+        /// deletes it if the reviver function returns undefined.
+        /// </summary>
+        private void InternalizeElement(ObjectInstance obj, string key)
+        {
+            var newValue = Internalize(obj, key);
+            if (newValue == null || newValue == Undefined.Value)
+                obj.Delete(key, throwOnError: false);
+            else
+                obj.DefineProperty(key, new PropertyDescriptor(newValue, PropertyAttributes.FullAccess), throwOnError: false);
         }
 
         /// <summary>
@@ -157,21 +208,6 @@ namespace Jurassic.Library
                 if (elementValue != null)
                     result[arrayIndex] = elementValue;
 
-                // Apply the reviver function.
-                if (this.ReviverFunction != null)
-                {
-                    var transformedValue = this.ReviverFunction.CallFromNative("parse", result, arrayIndex.ToString(), elementValue);
-                    if (transformedValue != elementValue)
-                    {
-                        if (transformedValue == Undefined.Value || transformedValue == null)
-                            // The return value is undefined - delete the property.
-                            result.Delete(arrayIndex, false);
-                        else
-                            // The value has changed - update the holder object.
-                            result[arrayIndex] = transformedValue;
-                    }
-                }
-
                 arrayIndex++;
             }
 
@@ -224,20 +260,6 @@ namespace Jurassic.Library
                 // Set the property value.
                 result.FastSetProperty(propertyName, propertyValue, PropertyAttributes.FullAccess);
 
-                // Apply the reviver function.
-                if (this.ReviverFunction != null)
-                {
-                    var transformedValue = this.ReviverFunction.CallFromNative("parse", result, propertyName, propertyValue);
-                    if (transformedValue != propertyValue)
-                    {
-                        if (transformedValue == Undefined.Value || transformedValue == null)
-                            // The return value is undefined - delete the property.
-                            result.Delete(propertyName, false);
-                        else
-                            // The value has changed - update the holder object.
-                            result[propertyName] = transformedValue;
-                    }
-                }
             }
 
             // Read the end token '}'.

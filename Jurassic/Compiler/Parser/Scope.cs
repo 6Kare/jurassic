@@ -41,6 +41,10 @@ namespace Jurassic.Compiler
             // an immutable binding (assigning to it throws in strict mode code and is ignored
             // otherwise), unless a parameter or var declaration redeclares it.
             public bool IsFunctionName;
+
+            // Indicates the variable is the implicit "arguments" binding of a function (not a
+            // parameter or a declaration in the function body).
+            public bool IsImplicitArguments;
         }
 
         // The functions declared in this scope, which are initialized when the scope is entered.
@@ -159,7 +163,10 @@ namespace Jurassic.Compiler
                 result.variables[functionName].IsFunctionName = true;
             }
             if (declareArguments)
+            {
                 result.DeclareVariable(KeywordToken.Var, "arguments");
+                result.variables["arguments"].IsImplicitArguments = true;
+            }
             if (argumentNames != null)
             {
                 foreach (var argumentName in argumentNames)
@@ -289,6 +296,25 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Returns <c>true</c> if the given variable is the implicit "arguments" binding of the
+        /// function this scope belongs to (not a parameter or a declaration in the body).
+        /// </summary>
+        /// <param name="name"> The name of the variable. </param>
+        internal bool IsImplicitArgumentsBinding(string name)
+        {
+            return this.variables.TryGetValue(name, out var variable) && variable.IsImplicitArguments;
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> if "arguments" is declared by a let, const or class declaration
+        /// in this scope, in which case the function has no arguments object.
+        /// </summary>
+        internal bool HasLexicalArgumentsDeclaration
+        {
+            get { return this.variables.TryGetValue("arguments", out var variable) && variable.Keyword != KeywordToken.Var; }
+        }
+
+        /// <summary>
         /// Declares a variable or function in this scope.  This will be initialized with the value
         /// of the given expression.
         /// </summary>
@@ -315,7 +341,15 @@ namespace Jurassic.Compiler
                 declarationScope.blockFunctionOnlyNames?.Remove(name);
             // A declaration with the name of the function replaces the function name binding.
             if (declarationScope != null && declarationScope.variables.TryGetValue(name, out var existingVariable))
+            {
                 existingVariable.IsFunctionName = false;
+
+                // A let, const or class declaration named "arguments" in the function body
+                // replaces the arguments object.
+                if (existingVariable.IsImplicitArguments && keyword != KeywordToken.Var)
+                    existingVariable.Keyword = keyword;
+                existingVariable.IsImplicitArguments = false;
+            }
 
             if (declarationScope != null && !declarationScope.variables.ContainsKey(name))
             {

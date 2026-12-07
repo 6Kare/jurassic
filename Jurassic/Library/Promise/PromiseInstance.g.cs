@@ -36,9 +36,9 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return CatchJS(thisObj, Undefined.Value);
+					return CatchJS(engine, thisObj, Undefined.Value);
 				default:
-					return CatchJS(thisObj, args[0]);
+					return CatchJS(engine, thisObj, args[0]);
 			}
 		}
 

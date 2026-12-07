@@ -7,7 +7,7 @@ namespace Jurassic.Library
     /// </summary>
     public partial class WeakSetInstance : ObjectInstance
     {
-        private readonly ConditionalWeakTable<ObjectInstance, object> store;
+        private readonly ConditionalWeakTable<object, object> store;
 
 
         //     INITIALIZATION
@@ -20,7 +20,7 @@ namespace Jurassic.Library
         public WeakSetInstance(ObjectInstance prototype)
             : base(prototype)
         {
-            this.store = new ConditionalWeakTable<ObjectInstance, object>();
+            this.store = new ConditionalWeakTable<object, object>();
         }
 
         /// <summary>
@@ -51,7 +51,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "add")]
         public WeakSetInstance Add(object value)
         {
-            var valueObj = value as ObjectInstance;
+            var valueObj = TypeUtilities.CanBeHeldWeakly(value) ? value : null;
             if (valueObj == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Invalid value used in weak set");
 
@@ -68,7 +68,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "delete")]
         public bool Delete(object value)
         {
-            var valueObj = value as ObjectInstance;
+            var valueObj = TypeUtilities.CanBeHeldWeakly(value) ? value : null;
             if (valueObj == null)
                 return false;
 
@@ -85,7 +85,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "has")]
         public bool Has(object value)
         {
-            var valueObj = value as ObjectInstance;
+            var valueObj = TypeUtilities.CanBeHeldWeakly(value) ? value : null;
             if (valueObj == null)
                 return false;
 
@@ -101,7 +101,7 @@ namespace Jurassic.Library
         /// <summary>
         /// Gets the internal storage. Used by debugger decoration.
         /// </summary>
-        internal ConditionalWeakTable<ObjectInstance, object> Store
+        internal ConditionalWeakTable<object, object> Store
         {
             get { return this.store; }
         }

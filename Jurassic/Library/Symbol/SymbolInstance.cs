@@ -39,6 +39,20 @@
 
 
 
+        //     JAVASCRIPT PROPERTIES
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Gets the description of the symbol, or <c>undefined</c> if it has none.
+        /// </summary>
+        [JSProperty(Name = "description")]
+        public object Description
+        {
+            get { return this.symbol.Description ?? (object)Undefined.Value; }
+        }
+
+
+
         //     JAVASCRIPT FUNCTIONS
         //_________________________________________________________________________________________
 

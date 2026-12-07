@@ -49,6 +49,7 @@ namespace Jurassic.Library
         {
             var result = ObjectInstance.CreateRawObject(engine.BaseIteratorPrototype);
             var properties = GetDeclarativeProperties(engine);
+            properties.Add(new PropertyNameAndValue(Symbol.ToStringTag, "Set Iterator", PropertyAttributes.Configurable));
             result.InitializeProperties(properties);
             return result;
         }
@@ -69,9 +70,9 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
-        /// The tag value that is used by the base implementation of toString().
+        /// The tag value that is used by the base implementation of toString().  The
+        /// script-visible @@toStringTag is a data property of the prototype.
         /// </summary>
-        [JSProperty(Name = "@@toStringTag")]
         public string ToStringTag
         {
             get { return "Set Iterator"; }

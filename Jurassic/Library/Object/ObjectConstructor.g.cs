@@ -15,7 +15,7 @@ namespace Jurassic.Library
 			return new List<PropertyNameAndValue>(27)
 			{
 				new PropertyNameAndValue("getPrototypeOf", new ClrStubFunction(engine, "getPrototypeOf", 1, __STUB__GetPrototypeOf), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setPrototypeOf", new ClrStubFunction(engine, "setPrototypeOf", 2, __STUB__SetPrototypeOf), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setPrototypeOf", new ClrStubFunction(engine, "setPrototypeOf", 2, __STUB__SetPrototypeOfJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getOwnPropertyDescriptor", new ClrStubFunction(engine, "getOwnPropertyDescriptor", 2, __STUB__GetOwnPropertyDescriptor), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getOwnPropertyNames", new ClrStubFunction(engine, "getOwnPropertyNames", 1, __STUB__GetOwnPropertyNames), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getOwnPropertySymbols", new ClrStubFunction(engine, "getOwnPropertySymbols", 1, __STUB__GetOwnPropertySymbols), PropertyAttributes.NonEnumerable),
@@ -76,16 +76,16 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__SetPrototypeOf(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetPrototypeOfJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return SetPrototypeOfJS(Undefined.Value, Undefined.Value);
 				case 1:
-					return SetPrototypeOf(TypeConverter.ToObject(engine, args[0]), Undefined.Value);
+					return SetPrototypeOfJS(args[0], Undefined.Value);
 				default:
-					return SetPrototypeOf(TypeConverter.ToObject(engine, args[0]), args[1]);
+					return SetPrototypeOfJS(args[0], args[1]);
 			}
 		}
 

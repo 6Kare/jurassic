@@ -45,6 +45,13 @@ namespace Jurassic.Compiler
         private readonly StringBuilder sourceText = new StringBuilder();
 
         /// <summary>
+        /// Gets or sets a value that indicates whether the source can start with a hashbang
+        /// comment ("#!").  Only scripts can (not the parameters or the body of a function
+        /// created by the Function constructor).
+        /// </summary>
+        internal bool AllowHashbang { get; set; } = true;
+
+        /// <summary>
         /// Creates a Lexer instance with the given source of text.
         /// </summary>
         /// <param name="source"> The source of javascript code. </param>
@@ -362,6 +369,12 @@ namespace Jurassic.Compiler
                 this.lastSignificantToken = ReadLineTerminator(c1);
                 return this.lastSignificantToken;
             }
+            else if (c1 == '#' && this.AllowHashbang && this.sourceText.Length == 1 && this.reader.Peek() == '!')
+            {
+                // A hashbang comment ("#!") at the very start of the source (ES2023).
+                ReadNextChar();
+                return ReadSingleLineComment();
+            }
             else if (c1 == '#')
             {
                 // A private name in a class body, e.g. "#x".
@@ -498,6 +511,8 @@ namespace Jurassic.Compiler
         private Token ReadPrivateName()
         {
             int c = ReadNextChar();
+            if (c >= 0 && char.IsHighSurrogate((char)c) && char.IsLowSurrogate((char)this.reader.Peek()))
+                c = char.ConvertToUtf32((char)c, (char)ReadNextChar());
             if (IsIdentifierStartChar(c) == false)
                 throw new SyntaxErrorException("Invalid or unexpected token '#'.", this.lineNumber, this.Source.Path);
             return new PrivateNameToken("#" + ReadIdentifier(c).Text);
@@ -578,10 +593,11 @@ namespace Jurassic.Compiler
         /// <returns> A numeric literal token. </returns>
         private Token ReadNumericLiteral(int firstChar)
         {
-            // Literals with numeric separators ("1_000") or a BigInt suffix ("10n") are read
-            // here; a literal starting with '.' or a legacy literal starting with '0' and a digit
-            // is read the original way below.
-            if (firstChar != '.' && !(firstChar == '0' && this.reader.Peek() >= '0' && this.reader.Peek() <= '9'))
+            // Literals with numeric separators ("1_000", ".1_1") or a BigInt suffix ("10n") are
+            // read here; a lone '.' or a legacy literal starting with '0' and a digit is read the
+            // original way below.
+            int next = this.reader.Peek();
+            if (firstChar == '.' ? next >= '0' && next <= '9' : !(firstChar == '0' && next >= '0' && next <= '9'))
                 return ReadModernNumericLiteral(firstChar);
 
             // We need to keep track of the column and possibly capture the input into a string.
@@ -649,11 +665,18 @@ namespace Jurassic.Compiler
             }
             else
             {
-                // A decimal literal, e.g. "1_000.5e3".  A separator cannot follow a leading zero.
+                // A decimal literal, e.g. "1_000.5e3" or ".5_1".  A separator cannot follow a
+                // leading zero.
                 if (firstChar == '0' && this.reader.Peek() == '_')
                     throw new SyntaxErrorException("Numeric separators are not allowed after a leading 0.", this.lineNumber, this.Source.Path);
-                ReadDigitsWithSeparators(text, 10, initialDigits: 1);
-                if (this.reader.Peek() == '.')
+                if (firstChar == '.')
+                {
+                    isInteger = false;
+                    ReadDigitsWithSeparators(text, 10, initialDigits: 0);
+                }
+                else
+                    ReadDigitsWithSeparators(text, 10, initialDigits: 1);
+                if (firstChar != '.' && this.reader.Peek() == '.')
                 {
                     ReadNextChar();
                     text.Append('.');
@@ -797,11 +820,16 @@ namespace Jurassic.Compiler
                     throw new SyntaxErrorException("Unexpected end of input in string literal.", this.lineNumber, this.Source.Path);
                 if (IsLineTerminator(c))
                 {
-                    // Line terminators are only allowed in template literals.
-                    if (firstChar != '`')
+                    // Line terminators are only allowed in template literals, apart from U+2028
+                    // and U+2029, which are allowed in string literals too (ES2019).  CR and CRLF
+                    // become LF; U+2028 and U+2029 are kept.
+                    bool isSeparator = c == 0x2028 || c == 0x2029;
+                    if (firstChar != '`' && !isSeparator)
                         throw new SyntaxErrorException("Unexpected line terminator in string literal.", this.lineNumber, this.Source.Path);
                     ReadLineTerminator(c);
-                    contents.Append('\n');
+                    if (firstChar != '`')
+                        lineTerminatorCount++;
+                    contents.Append(isSeparator ? (char)c : '\n');
                 }
                 else if (c == '\\')
                 {
@@ -1305,17 +1333,9 @@ namespace Jurassic.Compiler
         /// <c>false</c> otherwise. </returns>
         private static bool IsIdentifierStartChar(int c)
         {
-            UnicodeCategory cat = c < 0 ? UnicodeCategory.OtherNotAssigned : CharUnicodeInfo.GetUnicodeCategory(c);
-            if (c == 0x2E2F)    // Vertical tilde is a modifier letter, but also Pattern_Syntax.
-                return false;
-            return c == '$' || c == '_' || c == '\\' ||
-                cat == UnicodeCategory.UppercaseLetter ||
-                cat == UnicodeCategory.LowercaseLetter ||
-                cat == UnicodeCategory.TitlecaseLetter ||
-                cat == UnicodeCategory.ModifierLetter ||
-                cat == UnicodeCategory.OtherLetter ||
-                cat == UnicodeCategory.LetterNumber ||
-                IsOtherIdentifierStartChar(c);
+            if (c < 0x80)
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '$' || c == '_' || c == '\\';
+            return Jurassic.Library.UnicodePropertyData.IsIdStart(c);
         }
 
         /// <summary>
@@ -1326,35 +1346,9 @@ namespace Jurassic.Compiler
         /// <c>false</c> otherwise. </returns>
         private static bool IsIdentifierChar(int c)
         {
-            UnicodeCategory cat = c < 0 ? UnicodeCategory.OtherNotAssigned : CharUnicodeInfo.GetUnicodeCategory(c);
-            if (c == 0x2E2F)    // Vertical tilde is a modifier letter, but also Pattern_Syntax.
-                return false;
-            return c == '$' || c == '\\' ||
-                cat == UnicodeCategory.UppercaseLetter ||
-                cat == UnicodeCategory.LowercaseLetter ||
-                cat == UnicodeCategory.TitlecaseLetter ||
-                cat == UnicodeCategory.ModifierLetter ||
-                cat == UnicodeCategory.OtherLetter ||
-                cat == UnicodeCategory.LetterNumber ||
-                cat == UnicodeCategory.NonSpacingMark ||
-                cat == UnicodeCategory.SpacingCombiningMark ||
-                cat == UnicodeCategory.DecimalDigitNumber ||
-                cat == UnicodeCategory.ConnectorPunctuation ||
-                c == 0x200C ||  // Zero-width non-joiner.
-                c == 0x200D ||  // Zero-width joiner.
-                IsOtherIdentifierStartChar(c) ||
-                c == 0x00B7 || c == 0x0387 || (c >= 0x1369 && c <= 0x1371) || c == 0x19DA;  // Other_ID_Continue.
-        }
-
-        /// <summary>
-        /// Determines if the given character has the Other_ID_Start property, i.e. it can start
-        /// an identifier although its general category is not a letter.
-        /// </summary>
-        /// <param name="c"> The character to test. </param>
-        /// <returns> <c>true</c> if the character has the Other_ID_Start property. </returns>
-        private static bool IsOtherIdentifierStartChar(int c)
-        {
-            return c == 0x1885 || c == 0x1886 || c == 0x2118 || c == 0x212E || c == 0x309B || c == 0x309C;
+            if (c < 0x80)
+                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '$' || c == '_' || c == '\\';
+            return c == 0x200C || c == 0x200D || Jurassic.Library.UnicodePropertyData.IsIdContinue(c);  // ZWNJ, ZWJ.
         }
 
         /// <summary>

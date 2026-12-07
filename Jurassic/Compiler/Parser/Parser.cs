@@ -843,7 +843,8 @@ namespace Jurassic.Compiler
         {
             if (keyword != KeywordToken.Var && name == "let")
                 throw new SyntaxErrorException("'let' is not allowed here.", this.LineNumber, this.SourcePath);
-            if (keyword != KeywordToken.Var && this.currentScope.HasDeclaredVariable(name))
+            if (keyword != KeywordToken.Var && this.currentScope.HasDeclaredVariable(name) &&
+                !this.currentScope.IsImplicitArgumentsBinding(name))
                 throw new SyntaxErrorException($"Identifier '{name}' has already been declared.", this.LineNumber, this.SourcePath);
             if (keyword == KeywordToken.Var)
                 CheckDeclaration(this.currentScope.TryDeclareVarName(name), name);
@@ -2063,7 +2064,11 @@ namespace Jurassic.Compiler
             }
             // A direct eval in a parameter expression cannot declare a var with the name of a
             // parameter (the parameters are in a separate environment).
+            // Nor can it declare "arguments" in a function that has an arguments object (that
+            // is, not an arrow function).
             string[] parameterNames = null;
+            if (this.currentScope.IsImplicitArgumentsBinding("arguments"))
+                parameterNames = arguments.SelectMany(a => a.BoundNames).Append("arguments").ToArray();
             foreach (var argument in arguments)
             {
                 if (argument.DefaultValue != null)
@@ -3065,15 +3070,19 @@ namespace Jurassic.Compiler
             if (this.nextToken is IdentifierToken)
             {
                 // The name of a function expression is bound inside the function, so whether
-                // "yield" or "await" is allowed depends on the function, not on the enclosing code.
+                // "yield" or "await" is allowed depends on the function, not on the enclosing code
+                // (or class static block).
                 functionName = this.ExpectIdentifier();
                 var originalIsGenerator = this.isGenerator;
                 var originalIsAsync = this.isAsync;
+                var originalIsStaticBlock = this.isStaticBlock;
                 this.isGenerator = false;
                 this.isAsync = false;
+                this.isStaticBlock = false;
                 ValidateVariableName(functionName);
                 this.isGenerator = originalIsGenerator;
                 this.isAsync = originalIsAsync;
+                this.isStaticBlock = originalIsStaticBlock;
                 if (isGenerator && functionName == "yield")
                     throw new SyntaxErrorException("A generator expression cannot be named 'yield'.", this.LineNumber, this.SourcePath);
                 if (isAsync && functionName == "await")

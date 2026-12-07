@@ -204,10 +204,9 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="iterable"> An iterable object such as an Array. </param>
         /// <returns> A new promise. </returns>
-        [JSInternalFunction(Name = "race")]
         public PromiseInstance Race(object iterable)
         {
-            return PerformCombinator(iterable, CombinatorKind.Race);
+            return (PromiseInstance)PerformCombinator(Engine, this, iterable, CombinatorKind.Race);
         }
 
         /// <summary>
@@ -216,10 +215,9 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="iterable"> An iterable object such as an Array. </param>
         /// <returns> A new promise. </returns>
-        [JSInternalFunction(Name = "all")]
         public PromiseInstance All(object iterable)
         {
-            return PerformCombinator(iterable, CombinatorKind.All);
+            return (PromiseInstance)PerformCombinator(Engine, this, iterable, CombinatorKind.All);
         }
 
         /// <summary>
@@ -228,10 +226,9 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="iterable"> An iterable of promises or values. </param>
         /// <returns> A new promise. </returns>
-        [JSInternalFunction(Name = "allSettled")]
         public PromiseInstance AllSettled(object iterable)
         {
-            return PerformCombinator(iterable, CombinatorKind.AllSettled);
+            return (PromiseInstance)PerformCombinator(Engine, this, iterable, CombinatorKind.AllSettled);
         }
 
         /// <summary>
@@ -240,24 +237,67 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="iterable"> An iterable of promises or values. </param>
         /// <returns> A new promise. </returns>
-        [JSInternalFunction(Name = "any")]
         public PromiseInstance Any(object iterable)
         {
-            return PerformCombinator(iterable, CombinatorKind.Any);
+            return (PromiseInstance)PerformCombinator(Engine, this, iterable, CombinatorKind.Any);
+        }
+
+        /// <summary>
+        /// Implements Promise.race, with the this value as the constructor.
+        /// </summary>
+        [JSInternalFunction(Name = "race", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object RaceJS(ScriptEngine engine, object thisObject, object iterable)
+        {
+            return PerformCombinator(engine, thisObject, iterable, CombinatorKind.Race);
+        }
+
+        /// <summary>
+        /// Implements Promise.all, with the this value as the constructor.
+        /// </summary>
+        [JSInternalFunction(Name = "all", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object AllJS(ScriptEngine engine, object thisObject, object iterable)
+        {
+            return PerformCombinator(engine, thisObject, iterable, CombinatorKind.All);
+        }
+
+        /// <summary>
+        /// Implements Promise.allSettled, with the this value as the constructor.
+        /// </summary>
+        [JSInternalFunction(Name = "allSettled", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object AllSettledJS(ScriptEngine engine, object thisObject, object iterable)
+        {
+            return PerformCombinator(engine, thisObject, iterable, CombinatorKind.AllSettled);
+        }
+
+        /// <summary>
+        /// Implements Promise.any, with the this value as the constructor.
+        /// </summary>
+        [JSInternalFunction(Name = "any", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object AnyJS(ScriptEngine engine, object thisObject, object iterable)
+        {
+            return PerformCombinator(engine, thisObject, iterable, CombinatorKind.Any);
         }
 
         /// <summary>
         /// Creates a new promise and returns it with its resolve and reject functions.
         /// </summary>
         /// <returns> An object with the properties promise, resolve and reject. </returns>
-        [JSInternalFunction(Name = "withResolvers")]
         public ObjectInstance WithResolvers()
         {
-            var promise = new PromiseInstance(this.InstancePrototype);
-            var result = Engine.Object.Construct();
-            result["promise"] = promise;
-            result["resolve"] = promise.ResolveFunction;
-            result["reject"] = promise.RejectFunction;
+            return (ObjectInstance)WithResolversJS(Engine, this);
+        }
+
+        /// <summary>
+        /// Implements Promise.withResolvers, with the this value as the constructor.
+        /// </summary>
+        [JSInternalFunction(Name = "withResolvers", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object WithResolversJS(ScriptEngine engine, object thisObject)
+        {
+            var promise = CreateCapability(engine, thisObject, out var resolve, out var reject);
+            var result = engine.Object.Construct();
+            result.DefineProperty("promise", new PropertyDescriptor(promise, PropertyAttributes.FullAccess), throwOnError: true);
+            result.DefineProperty("resolve", new PropertyDescriptor(resolve, PropertyAttributes.FullAccess), throwOnError: true);
+            result.DefineProperty("reject", new PropertyDescriptor(reject, PropertyAttributes.FullAccess), throwOnError: true);
             return result;
         }
 
@@ -268,21 +308,50 @@ namespace Jurassic.Library
         /// <param name="callbackFunction"> The function to call. </param>
         /// <param name="arguments"> The arguments to pass to the function. </param>
         /// <returns> A new promise. </returns>
-        [JSInternalFunction(Name = "try", Length = 1)]
         public PromiseInstance Try(object callbackFunction, params object[] arguments)
         {
-            var promise = new PromiseInstance(this.InstancePrototype);
+            return (PromiseInstance)TryJS(Engine, this, callbackFunction, arguments);
+        }
+
+        /// <summary>
+        /// Implements Promise.try, with the this value as the constructor.
+        /// </summary>
+        [JSInternalFunction(Name = "try", Length = 1, Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object TryJS(ScriptEngine engine, object thisObject, object callbackFunction, params object[] arguments)
+        {
+            var promise = CreateCapability(engine, thisObject, out var resolve, out var reject);
+            object result;
             try
             {
                 if (!(callbackFunction is FunctionInstance function))
                     throw new JavaScriptException(ErrorType.TypeError, "The argument of Promise.try is not a function.");
-                promise.Resolve(function.CallLateBound(Undefined.Value, arguments));
+                result = function.CallLateBound(Undefined.Value, arguments);
             }
-            catch (JavaScriptException ex)
+            catch (JavaScriptException ex) when (engine.CanCatchException(ex))
             {
-                promise.Reject(ex.GetErrorObject(Engine));
+                reject.Call(Undefined.Value, ex.GetErrorObject(engine));
+                return promise;
             }
+            resolve.Call(Undefined.Value, result);
             return promise;
+        }
+
+        /// <summary>
+        /// Implements NewPromiseCapability(C) for the this value of a Promise static method.  For
+        /// %Promise% the promise is created directly.
+        /// </summary>
+        private static object CreateCapability(ScriptEngine engine, object thisObject, out FunctionInstance resolve, out FunctionInstance reject)
+        {
+            if (thisObject == engine.Promise)
+            {
+                var promise = new PromiseInstance(engine.Promise.InstancePrototype);
+                resolve = promise.ResolveFunction;
+                reject = promise.RejectFunction;
+                return promise;
+            }
+            if (!(thisObject is FunctionInstance constructor))
+                throw new JavaScriptException(ErrorType.TypeError, "The this value is not a constructor.");
+            return PromiseInstance.NewPromiseCapability(engine, constructor, out resolve, out reject);
         }
 
         /// <summary>
@@ -298,16 +367,19 @@ namespace Jurassic.Library
 
         /// <summary>
         /// Implements Promise.all, Promise.allSettled, Promise.any and Promise.race
-        /// (PerformPromiseAll, PerformPromiseAllSettled, PerformPromiseAny and PerformPromiseRace).
-        /// The iterator is stepped one value at a time, so an infinite iterator does not hang if
-        /// resolving or subscribing to a value throws.
+        /// (PerformPromiseAll, PerformPromiseAllSettled, PerformPromiseAny and PerformPromiseRace),
+        /// with the this value as the constructor. The iterator is stepped one value at a time,
+        /// so an infinite iterator does not hang if resolving or subscribing to a value throws.
         /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="thisObject"> The constructor. </param>
         /// <param name="iterable"> An iterable of promises or values. </param>
         /// <param name="kind"> The function to implement. </param>
         /// <returns> A new promise. </returns>
-        private PromiseInstance PerformCombinator(object iterable, CombinatorKind kind)
+        private static object PerformCombinator(ScriptEngine engine, object thisObject, object iterable, CombinatorKind kind)
         {
-            var promise = new PromiseInstance(this.InstancePrototype);
+            var promise = CreateCapability(engine, thisObject, out var resolveCapability, out var rejectCapability);
+            var constructor = (FunctionInstance)thisObject;
             IteratorRecord iterator = null;
             bool iteratorDone = false;
             var values = new List<object>();
@@ -318,16 +390,16 @@ namespace Jurassic.Library
             void Finish()
             {
                 if (kind == CombinatorKind.Any)
-                    promise.Reject(Engine.AggregateError.Create(values, "All promises were rejected"));
+                    rejectCapability.Call(Undefined.Value, engine.AggregateError.Create(values, "All promises were rejected"));
                 else
-                    promise.Resolve(Engine.Array.New(values.ToArray()));
+                    resolveCapability.Call(Undefined.Value, engine.Array.New(values.ToArray()));
             }
 
             try
             {
-                if (!(this["resolve"] is FunctionInstance resolveFunction))
+                if (!(constructor["resolve"] is FunctionInstance resolveFunction))
                     throw new JavaScriptException(ErrorType.TypeError, "Promise resolve is not a function.");
-                iterator = IteratorRecord.ForOf(Engine, iterable);
+                iterator = IteratorRecord.ForOf(engine, iterable);
                 while (true)
                 {
                     bool hasNext;
@@ -351,7 +423,7 @@ namespace Jurassic.Library
                     bool alreadyCalled = false;
                     FunctionInstance CreateElementFunction(Func<object, object> toValue)
                     {
-                        return new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
+                        return new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
                         {
                             if (alreadyCalled)
                                 return Undefined.Value;
@@ -365,55 +437,54 @@ namespace Jurassic.Library
 
                     if (kind != CombinatorKind.Race)
                         values.Add(Undefined.Value);
-                    var nextPromise = TypeConverter.ToObject(Engine, resolveFunction.CallLateBound(this, iterator.Current));
+                    var nextPromise = resolveFunction.CallLateBound(constructor, iterator.Current);
                     FunctionInstance onFulfilled, onRejected;
                     switch (kind)
                     {
                         case CombinatorKind.All:
                             onFulfilled = CreateElementFunction(value => value);
-                            onRejected = promise.RejectFunction;
+                            onRejected = rejectCapability;
                             break;
                         case CombinatorKind.AllSettled:
-                            onFulfilled = CreateElementFunction(value => CreateSettledResult("fulfilled", "value", value));
-                            onRejected = CreateElementFunction(reason => CreateSettledResult("rejected", "reason", reason));
+                            onFulfilled = CreateElementFunction(value => CreateSettledResult(engine, "fulfilled", "value", value));
+                            onRejected = CreateElementFunction(reason => CreateSettledResult(engine, "rejected", "reason", reason));
                             break;
                         case CombinatorKind.Any:
-                            onFulfilled = promise.ResolveFunction;
+                            onFulfilled = resolveCapability;
                             onRejected = CreateElementFunction(reason => reason);
                             break;
                         default:
-                            onFulfilled = promise.ResolveFunction;
-                            onRejected = promise.RejectFunction;
+                            onFulfilled = resolveCapability;
+                            onRejected = rejectCapability;
                             break;
                     }
                     if (kind != CombinatorKind.Race)
                         remaining++;
-                    if (!(nextPromise["then"] is FunctionInstance then))
+                    if (!(TypeConverter.ToObject(engine, nextPromise)["then"] is FunctionInstance then))
                         throw new JavaScriptException(ErrorType.TypeError, "The 'then' property is not a function.");
                     then.CallLateBound(nextPromise, onFulfilled, onRejected);
                 }
+
+                if (kind != CombinatorKind.Race && --remaining == 0)
+                    Finish();
             }
-            catch (JavaScriptException ex)
+            catch (JavaScriptException ex) when (engine.CanCatchException(ex))
             {
                 if (iterator != null && !iteratorDone)
                     iterator.CloseOnThrow();
-                promise.Reject(ex.GetErrorObject(Engine));
-                return promise;
+                rejectCapability.Call(Undefined.Value, ex.GetErrorObject(engine));
             }
-
-            if (kind != CombinatorKind.Race && --remaining == 0)
-                Finish();
             return promise;
         }
 
         /// <summary>
         /// Creates an element of the array that Promise.allSettled is fulfilled with.
         /// </summary>
-        private ObjectInstance CreateSettledResult(string status, string valueKey, object value)
+        private static ObjectInstance CreateSettledResult(ScriptEngine engine, string status, string valueKey, object value)
         {
-            var result = Engine.Object.Construct();
-            result["status"] = status;
-            result[valueKey] = value;
+            var result = engine.Object.Construct();
+            result.DefineProperty("status", new PropertyDescriptor(status, PropertyAttributes.FullAccess), throwOnError: true);
+            result.DefineProperty(valueKey, new PropertyDescriptor(value, PropertyAttributes.FullAccess), throwOnError: true);
             return result;
         }
     }

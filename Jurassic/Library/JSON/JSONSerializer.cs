@@ -153,7 +153,8 @@ namespace Jurassic.Library
         /// <returns> The transformed value. </returns>
         private object CallBigIntToJSON(object value, string propertyName)
         {
-            if (this.engine.BigInt.InstancePrototype["toJSON"] is FunctionInstance toJSON)
+            // A getter for toJSON is called with the BigInt value (not a wrapper) as "this".
+            if (this.engine.BigInt.InstancePrototype.GetPropertyValue("toJSON", value) is FunctionInstance toJSON)
                 return toJSON.CallFromNative("toJSON", value, propertyName);
             return value;
         }
@@ -253,12 +254,13 @@ namespace Jurassic.Library
             result.Append('\"');
 
             // Check if there are characters that need to be escaped.
-            // These characters include '"', '\' and any character with an ASCII value less than 32.
+            // These characters include '"', '\', any character with an ASCII value less than 32
+            // and surrogates (lone surrogates are escaped).
             bool containsUnsafeCharacters = false;
             for (int i = 0; i < input.Length; i++)
             {
                 char c = input[i];
-                if (c == '\\' || c == '\"' || c < 0x20)
+                if (c == '\\' || c == '\"' || c < 0x20 || char.IsSurrogate(c))
                 {
                     containsUnsafeCharacters = true;
                     break;
@@ -273,8 +275,9 @@ namespace Jurassic.Library
             else
             {
                 // The string contains escape characters - fall back to the slower code path.
-                foreach (char c in input)
+                for (int i = 0; i < input.Length; i++)
                 {
+                    char c = input[i];
                     switch (c)
                     {
                         case '\"':
@@ -298,7 +301,13 @@ namespace Jurassic.Library
                             result.Append("\\t");
                             break;
                         default:
-                            if (c < 0x20)
+                            if (char.IsHighSurrogate(c) && i + 1 < input.Length && char.IsLowSurrogate(input[i + 1]))
+                            {
+                                // A surrogate pair is output as is.
+                                result.Append(c);
+                                result.Append(input[++i]);
+                            }
+                            else if (c < 0x20 || char.IsSurrogate(c))
                             {
                                 result.Append('\\');
                                 result.Append('u');

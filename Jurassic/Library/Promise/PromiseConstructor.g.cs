@@ -16,12 +16,12 @@ namespace Jurassic.Library
 			{
 				new PropertyNameAndValue("reject", new ClrStubFunction(engine, "reject", 1, __STUB__RejectJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("resolve", new ClrStubFunction(engine, "resolve", 1, __STUB__ResolveJS), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("race", new ClrStubFunction(engine, "race", 1, __STUB__Race), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("all", new ClrStubFunction(engine, "all", 1, __STUB__All), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("allSettled", new ClrStubFunction(engine, "allSettled", 1, __STUB__AllSettled), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("any", new ClrStubFunction(engine, "any", 1, __STUB__Any), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("withResolvers", new ClrStubFunction(engine, "withResolvers", 0, __STUB__WithResolvers), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("try", new ClrStubFunction(engine, "try", 1, __STUB__Try), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("race", new ClrStubFunction(engine, "race", 1, __STUB__RaceJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("all", new ClrStubFunction(engine, "all", 1, __STUB__AllJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("allSettled", new ClrStubFunction(engine, "allSettled", 1, __STUB__AllSettledJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("any", new ClrStubFunction(engine, "any", 1, __STUB__AnyJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("withResolvers", new ClrStubFunction(engine, "withResolvers", 0, __STUB__WithResolversJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("try", new ClrStubFunction(engine, "try", 1, __STUB__TryJS), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -66,83 +66,65 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__Race(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__RaceJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'race' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseConstructor)thisObj).Race(Undefined.Value);
+					return RaceJS(engine, thisObj, Undefined.Value);
 				default:
-					return ((PromiseConstructor)thisObj).Race(args[0]);
+					return RaceJS(engine, thisObj, args[0]);
 			}
 		}
 
-		private static object __STUB__All(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__AllJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'all' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseConstructor)thisObj).All(Undefined.Value);
+					return AllJS(engine, thisObj, Undefined.Value);
 				default:
-					return ((PromiseConstructor)thisObj).All(args[0]);
+					return AllJS(engine, thisObj, args[0]);
 			}
 		}
 
-		private static object __STUB__AllSettled(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__AllSettledJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'allSettled' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseConstructor)thisObj).AllSettled(Undefined.Value);
+					return AllSettledJS(engine, thisObj, Undefined.Value);
 				default:
-					return ((PromiseConstructor)thisObj).AllSettled(args[0]);
+					return AllSettledJS(engine, thisObj, args[0]);
 			}
 		}
 
-		private static object __STUB__Any(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__AnyJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'any' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseConstructor)thisObj).Any(Undefined.Value);
+					return AnyJS(engine, thisObj, Undefined.Value);
 				default:
-					return ((PromiseConstructor)thisObj).Any(args[0]);
+					return AnyJS(engine, thisObj, args[0]);
 			}
 		}
 
-		private static object __STUB__WithResolvers(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__WithResolversJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'withResolvers' is not generic.");
-			return ((PromiseConstructor)thisObj).WithResolvers();
+			return WithResolversJS(engine, thisObj);
 		}
 
-		private static object __STUB__Try(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__TryJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'try' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseConstructor)thisObj).Try(Undefined.Value, new object[0]);
+					return TryJS(engine, thisObj, Undefined.Value, new object[0]);
 				case 1:
-					return ((PromiseConstructor)thisObj).Try(args[0], new object[0]);
+					return TryJS(engine, thisObj, args[0], new object[0]);
 				default:
-					return ((PromiseConstructor)thisObj).Try(args[0], TypeUtilities.SliceArray(args, 1));
+					return TryJS(engine, thisObj, args[0], TypeUtilities.SliceArray(args, 1));
 			}
 		}
 	}

@@ -40,6 +40,8 @@ namespace Jurassic
         private BigIntConstructor bigIntConstructor;
         private WeakMapConstructor weakMapConstructor;
         private WeakSetConstructor weakSetConstructor;
+        private WeakRefConstructor weakRefConstructor;
+        private FinalizationRegistryConstructor finalizationRegistryConstructor;
 
         // The built-in error objects.
         private ErrorConstructor errorConstructor;
@@ -123,6 +125,8 @@ namespace Jurassic
             this.stringConstructor = new StringConstructor(baseFunction);
             this.weakMapConstructor = new WeakMapConstructor(baseFunction);
             this.weakSetConstructor = new WeakSetConstructor(baseFunction);
+            this.weakRefConstructor = new WeakRefConstructor(baseFunction);
+            this.finalizationRegistryConstructor = new FinalizationRegistryConstructor(baseFunction);
 
             // Create the error functions.
             this.errorConstructor = new ErrorConstructor(baseFunction, ErrorType.Error);
@@ -177,6 +181,8 @@ namespace Jurassic
             globalProperties.Add(new PropertyNameAndValue("Symbol", this.symbolConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("WeakMap", this.weakMapConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("WeakSet", this.weakSetConstructor, PropertyAttributes.NonEnumerable));
+            globalProperties.Add(new PropertyNameAndValue("WeakRef", this.weakRefConstructor, PropertyAttributes.NonEnumerable));
+            globalProperties.Add(new PropertyNameAndValue("FinalizationRegistry", this.finalizationRegistryConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("Error", this.errorConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("RangeError", this.rangeErrorConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("TypeError", this.typeErrorConstructor, PropertyAttributes.NonEnumerable));
@@ -676,6 +682,22 @@ namespace Jurassic
         public WeakSetConstructor WeakSet
         {
             get { return this.weakSetConstructor; }
+        }
+
+        /// <summary>
+        /// Gets the built-in WeakRef object.
+        /// </summary>
+        public WeakRefConstructor WeakRef
+        {
+            get { return this.weakRefConstructor; }
+        }
+
+        /// <summary>
+        /// Gets the built-in FinalizationRegistry object.
+        /// </summary>
+        public FinalizationRegistryConstructor FinalizationRegistry
+        {
+            get { return this.finalizationRegistryConstructor; }
         }
 
         /// <summary>
@@ -1747,6 +1769,34 @@ namespace Jurassic
         private readonly Queue<Action> postExecuteSteps = new Queue<Action>();
         private bool currentlyExecutingPostExecuteSteps;
 
+        // The targets of WeakRefs created or dereferenced during this execution (the
+        // [[KeptAlive]] list); they are kept alive until the job queue is empty.
+        private List<object> keptObjects;
+
+        // FinalizationRegistry cleanups for collected targets.  The garbage collector's
+        // finalizer thread adds to this queue; the jobs run with the post-execute steps.
+        private readonly ConcurrentQueue<Action> finalizationCleanupJobs = new ConcurrentQueue<Action>();
+
+        /// <summary>
+        /// Keeps a WeakRef target alive until the current job queue is empty (AddToKeptObjects).
+        /// </summary>
+        /// <param name="value"> The target. </param>
+        internal void AddToKeptObjects(object value)
+        {
+            if (this.keptObjects == null)
+                this.keptObjects = new List<object>();
+            this.keptObjects.Add(value);
+        }
+
+        /// <summary>
+        /// Queues a FinalizationRegistry cleanup job.  Can be called from any thread.
+        /// </summary>
+        /// <param name="job"> The cleanup job. </param>
+        internal void EnqueueFinalizationCleanup(Action job)
+        {
+            this.finalizationCleanupJobs.Enqueue(job);
+        }
+
         /// <summary>
         /// Appends a callback that will be executed at the end of script execution.
         /// </summary>
@@ -1771,15 +1821,27 @@ namespace Jurassic
             currentlyExecutingPostExecuteSteps = true;
             try
             {
-                while (postExecuteSteps.Count > 0)
+                while (true)
                 {
-                    var instance = postExecuteSteps.Dequeue();
-                    instance();
+                    while (postExecuteSteps.Count > 0)
+                    {
+                        var instance = postExecuteSteps.Dequeue();
+                        instance();
+                    }
+
+                    // Run the cleanup callbacks of FinalizationRegistry objects whose targets
+                    // were collected.
+                    if (!finalizationCleanupJobs.TryDequeue(out var cleanup))
+                        break;
+                    cleanup();
                 }
             }
             finally
             {
                 currentlyExecutingPostExecuteSteps = false;
+
+                // ClearKeptObjects.
+                this.keptObjects = null;
             }
         }
 

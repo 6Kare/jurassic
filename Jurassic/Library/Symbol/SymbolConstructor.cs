@@ -86,6 +86,16 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Determines whether a symbol is in the global symbol registry (created by Symbol.for).
+        /// </summary>
+        /// <param name="symbol"> The symbol. </param>
+        /// <returns> <c>true</c> if the symbol is registered. </returns>
+        internal static bool IsRegistered(Symbol symbol)
+        {
+            return symbol.Description != null && symbolRegistry.TryGetValue(symbol.Description, out Symbol result) && result == symbol;
+        }
+
+        /// <summary>
         /// Retrieves a shared symbol key from the global symbol registry for the given symbol.
         /// </summary>
         /// <param name="symbol"> The symbol to find a key for. </param>
@@ -94,8 +104,13 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "keyFor")]
         public static string KeyFor(Symbol symbol)
         {
+            if (symbol == null)
+                throw new JavaScriptException(ErrorType.TypeError, "Symbol.keyFor requires a symbol.");
+
             // We assume here that the symbol description is immutable.
             string key = symbol.Description;
+            if (key == null)
+                return null;
             symbolRegistry.TryGetValue(key, out Symbol result);
             if (result == symbol)
                 return key;

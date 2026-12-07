@@ -1374,12 +1374,25 @@ namespace Jurassic.Library
         /// <param name="depth"> The depth level specifying how deep a nested array structure
         /// should be flattened. Defaults to 1. </param>
         /// <returns> A new array with the sub-array elements concatenated into it. </returns>
-        [JSInternalFunction(Name = "flat", Flags = JSFunctionFlags.HasThisObject, Length = 0)]
         public static ObjectInstance Flat(ObjectInstance thisObj, int depth = 1)
         {
-            var result = new List<object>((int)GetLength(thisObj));
-            FlattenTo(result, thisObj, null, null, depth);
-            return new ArrayInstanceAdapter(thisObj).ConstructArray(result.ToArray());
+            return FlatJS(thisObj.Engine, thisObj, (double)depth);
+        }
+
+        /// <summary>
+        /// Implements Array.prototype.flat.
+        /// </summary>
+        [JSInternalFunction(Name = "flat", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject, Length = 0)]
+        private static ObjectInstance FlatJS(ScriptEngine engine, object thisObj, object depth)
+        {
+            var source = TypeConverter.ToObject(engine, thisObj);
+            double sourceLength = GetLengthOfArrayLike(source);
+            double depthNumber = 1;
+            if (depth != Undefined.Value)
+                depthNumber = Math.Max(0, ToIntegerOrInfinity(depth));
+            var result = ArraySpeciesCreate(source, 0);
+            FlattenIntoArray(result, source, sourceLength, 0, depthNumber, null, null);
+            return result;
         }
 
         /// <summary>
@@ -1391,12 +1404,24 @@ namespace Jurassic.Library
         /// <param name="thisArg"> Value to use as this when executing callback. </param>
         /// <returns> A new array with each element being the result of the callback function and
         /// flattened to a depth of 1. </returns>
-        [JSInternalFunction(Name = "flatMap", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
         public static ObjectInstance FlatMap(ObjectInstance thisObj, FunctionInstance callback, object thisArg)
         {
-            var result = new List<object>((int)GetLength(thisObj));
-            FlattenTo(result, thisObj, callback, thisArg, depth: 1);
-            return new ArrayInstanceAdapter(thisObj).ConstructArray(result.ToArray());
+            return FlatMapJS(thisObj.Engine, thisObj, callback, thisArg);
+        }
+
+        /// <summary>
+        /// Implements Array.prototype.flatMap.
+        /// </summary>
+        [JSInternalFunction(Name = "flatMap", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject, Length = 1)]
+        private static ObjectInstance FlatMapJS(ScriptEngine engine, object thisObj, object callback, object thisArg)
+        {
+            var source = TypeConverter.ToObject(engine, thisObj);
+            double sourceLength = GetLengthOfArrayLike(source);
+            if (!(callback is FunctionInstance mapper))
+                throw new JavaScriptException(ErrorType.TypeError, "The callback of flatMap is not a function.");
+            var result = ArraySpeciesCreate(source, 0);
+            FlattenIntoArray(result, source, sourceLength, 0, 1, mapper, thisArg ?? Undefined.Value);
+            return result;
         }
 
 
@@ -1761,7 +1786,10 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "toString", Flags = JSFunctionFlags.HasThisObject)]
         public static string ToString(ObjectInstance thisObj)
         {
-            return new ArrayInstanceAdapter(thisObj).ToString();
+            // Call join(), or Object.prototype.toString() if join is not callable.
+            if (thisObj["join"] is FunctionInstance join)
+                return TypeConverter.ToString(join.CallLateBound(thisObj));
+            return ObjectInstance.ToStringJS(thisObj.Engine, thisObj);
         }
 
         /// <summary>
@@ -2568,7 +2596,7 @@ namespace Jurassic.Library
         internal static ObjectInstance ArraySpeciesCreate(ObjectInstance original, double length)
         {
             var engine = original.Engine;
-            if (!(original is ArrayInstance))
+            if (!ArrayConstructor.IsArray(original))
                 return ArrayCreate(engine, length);
             object constructor = original["constructor"];
             if (constructor is ObjectInstance constructorObject)
@@ -2739,35 +2767,47 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// Recursively appends sub-array elements into the given list.
+        /// Implements FlattenIntoArray: appends the elements of the source to the target,
+        /// flattening arrays up to the given depth.
         /// </summary>
-        /// <param name="result"> The list to append to. </param>
-        /// <param name="array"> The array elements to append. </param>
-        /// <param name="callback"> A function that produces an element of the new Array, taking
-        /// three arguments: currentValue, index, array. </param>
-        /// <param name="thisArg"> Value to use as this when executing callback. </param>
-        /// <param name="depth"> The depth of recursion when iterating through elements. </param>
-        private static void FlattenTo(List<object> result, ObjectInstance array, FunctionInstance callback, object thisArg, int depth)
+        /// <param name="target"> The object to append to. </param>
+        /// <param name="source"> The array-like object whose elements are appended. </param>
+        /// <param name="sourceLength"> The length of the source. </param>
+        /// <param name="start"> The index in the target of the first element to append. </param>
+        /// <param name="depth"> The depth to flatten to (can be infinity). </param>
+        /// <param name="mapper"> A function that maps each element (flatMap), or <c>null</c>. </param>
+        /// <param name="thisArg"> The this value of the mapper. </param>
+        /// <returns> The index in the target after the last appended element. </returns>
+        private static double FlattenIntoArray(ObjectInstance target, ObjectInstance source, double sourceLength, double start,
+            double depth, FunctionInstance mapper, object thisArg)
         {
-            for (int i = 0; i < GetLength(array); i++)
+            double targetIndex = start;
+            for (double sourceIndex = 0; sourceIndex < sourceLength; sourceIndex++)
             {
-                // Get the value of the array element.
-                object elementValue = array.GetPropertyValue((uint)i);
+                // Missing elements are skipped.
+                var key = IndexToKey(sourceIndex);
+                if (!source.HasProperty(key))
+                    continue;
+                object element = source.GetPropertyValue(key) ?? Undefined.Value;
+                if (mapper != null)
+                    element = mapper.Call(thisArg, element, sourceIndex, source);
 
-                // Ignore missing elements.
-                if (elementValue != null)
+                // Arrays are flattened up to the given depth.
+                if (depth > 0 && ArrayConstructor.IsArray(element))
                 {
-                    // Transform the value using the mapping function.
-                    if (callback != null)
-                        elementValue = callback.Call(thisArg ?? Undefined.Value, elementValue, i, array);
-
-                    // If the element is an array, flatten it.
-                    if (depth > 0 && elementValue is ArrayInstance childArray)
-                        FlattenTo(result, childArray, null, null, depth - 1);
-                    else
-                        result.Add(elementValue);
+                    var elementObject = (ObjectInstance)element;
+                    targetIndex = FlattenIntoArray(target, elementObject, GetLengthOfArrayLike(elementObject), targetIndex,
+                        double.IsPositiveInfinity(depth) ? depth : depth - 1, null, null);
+                }
+                else
+                {
+                    if (targetIndex >= 9007199254740991)
+                        throw new JavaScriptException(ErrorType.TypeError, "The array is too long.");
+                    CreateDataPropertyOrThrow(target, targetIndex, element);
+                    targetIndex++;
                 }
             }
+            return targetIndex;
         }
 
         /// <summary>

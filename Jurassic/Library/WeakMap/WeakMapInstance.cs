@@ -5,11 +5,12 @@ namespace Jurassic.Library
 {
     /// <summary>
     /// The WeakMap object is a collection of key/value pairs in which the keys are weakly
-    /// referenced.  The keys must be objects and the values can be arbitrary values.
+    /// referenced.  The keys must be objects or non-registered symbols and the values can be
+    /// arbitrary values.
     /// </summary>
     public partial class WeakMapInstance : ObjectInstance
     {
-        private readonly ConditionalWeakTable<ObjectInstance, object> store;
+        private readonly ConditionalWeakTable<object, object> store;
 
 
         //     INITIALIZATION
@@ -22,7 +23,7 @@ namespace Jurassic.Library
         public WeakMapInstance(ObjectInstance prototype)
             : base(prototype)
         {
-            this.store = new ConditionalWeakTable<ObjectInstance, object>();
+            this.store = new ConditionalWeakTable<object, object>();
         }
 
         /// <summary>
@@ -54,7 +55,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "delete")]
         public bool Delete(object key)
         {
-            var keyObj = key as ObjectInstance;
+            var keyObj = TypeUtilities.CanBeHeldWeakly(key) ? key : null;
             if (keyObj == null)
                 return false;
 
@@ -72,7 +73,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "get")]
         public object Get(object key)
         {
-            var keyObj = key as ObjectInstance;
+            var keyObj = TypeUtilities.CanBeHeldWeakly(key) ? key : null;
             if (keyObj == null)
                 return Undefined.Value;
 
@@ -91,7 +92,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "has")]
         public bool Has(object key)
         {
-            var keyObj = key as ObjectInstance;
+            var keyObj = TypeUtilities.CanBeHeldWeakly(key) ? key : null;
             if (keyObj == null)
                 return false;
 
@@ -108,7 +109,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "set")]
         public WeakMapInstance Set(object key, object value)
         {
-            var keyObj = key as ObjectInstance;
+            var keyObj = TypeUtilities.CanBeHeldWeakly(key) ? key : null;
             if (keyObj == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Invalid value used as weak map key");
 
@@ -138,7 +139,7 @@ namespace Jurassic.Library
         /// <summary>
         /// Gets the internal storage. Used by debugger decoration.
         /// </summary>
-        internal ConditionalWeakTable<ObjectInstance, object> Store
+        internal ConditionalWeakTable<object, object> Store
         {
             get { return this.store; }
         }

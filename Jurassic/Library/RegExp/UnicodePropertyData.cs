@@ -86,6 +86,52 @@ namespace Jurassic.Library
             return d.BinaryProperties.TryGetValue(name, out var ranges) ? ranges : null;
         }
 
+        private static int[] idStart, idContinue;
+
+        /// <summary>
+        /// Determines whether a code point has the ID_Start property (it can start an
+        /// identifier).
+        /// </summary>
+        /// <param name="codePoint"> The code point. </param>
+        /// <returns> <c>true</c> if the code point has the ID_Start property. </returns>
+        public static bool IsIdStart(int codePoint)
+        {
+            var ranges = idStart ?? (idStart = GetBinaryProperty("ID_Start"));
+            return Contains(ranges, codePoint);
+        }
+
+        /// <summary>
+        /// Determines whether a code point has the ID_Continue property (it can be part of an
+        /// identifier).
+        /// </summary>
+        /// <param name="codePoint"> The code point. </param>
+        /// <returns> <c>true</c> if the code point has the ID_Continue property. </returns>
+        public static bool IsIdContinue(int codePoint)
+        {
+            var ranges = idContinue ?? (idContinue = GetBinaryProperty("ID_Continue"));
+            return Contains(ranges, codePoint);
+        }
+
+        /// <summary>
+        /// Determines whether a code point is in a list of (start, end) pairs, using a binary
+        /// search.
+        /// </summary>
+        private static bool Contains(int[] ranges, int codePoint)
+        {
+            int low = 0, high = ranges.Length / 2 - 1;
+            while (low <= high)
+            {
+                int middle = (low + high) / 2;
+                if (codePoint < ranges[middle * 2])
+                    high = middle - 1;
+                else if (codePoint > ranges[middle * 2 + 1])
+                    low = middle + 1;
+                else
+                    return true;
+            }
+            return false;
+        }
+
         private static Data Load()
         {
             using (var stream = typeof(UnicodePropertyData).Assembly.GetManifestResourceStream(ResourceName))

@@ -20,8 +20,8 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("shift", new ClrStubFunction(engine, "shift", 0, __STUB__Shift), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("splice", new ClrStubFunction(engine, "splice", 2, __STUB__SpliceJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("unshift", new ClrStubFunction(engine, "unshift", 1, __STUB__UnshiftJS), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("flat", new ClrStubFunction(engine, "flat", 0, __STUB__Flat), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("flatMap", new ClrStubFunction(engine, "flatMap", 1, __STUB__FlatMap), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("flat", new ClrStubFunction(engine, "flat", 0, __STUB__FlatJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("flatMap", new ClrStubFunction(engine, "flatMap", 1, __STUB__FlatMapJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("join", new ClrStubFunction(engine, "join", 1, __STUB__Join), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("reverse", new ClrStubFunction(engine, "reverse", 0, __STUB__Reverse), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("slice", new ClrStubFunction(engine, "slice", 2, __STUB__SliceJS), PropertyAttributes.NonEnumerable),
@@ -121,31 +121,27 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__Flat(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__FlatJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
-				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return Flat(TypeConverter.ToObject(engine, thisObj), 1);
+					return FlatJS(engine, thisObj, Undefined.Value);
 				default:
-					return Flat(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? 1 : TypeConverter.ToInteger(args[0]));
+					return FlatJS(engine, thisObj, args[0]);
 			}
 		}
 
-		private static object __STUB__FlatMap(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__FlatMapJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
-				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return FlatMapJS(engine, thisObj, Undefined.Value, Undefined.Value);
 				case 1:
-					return FlatMap(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), Undefined.Value);
+					return FlatMapJS(engine, thisObj, args[0], Undefined.Value);
 				default:
-					return FlatMap(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToObject<FunctionInstance>(engine, args[0]), args[1]);
+					return FlatMapJS(engine, thisObj, args[0], args[1]);
 			}
 		}
 

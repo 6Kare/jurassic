@@ -63,6 +63,9 @@ namespace Jurassic.Library
         public override object CallLateBound(object thisObject, params object[] argumentValues)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'apply' on a proxy that has been revoked.");
 
@@ -83,6 +86,9 @@ namespace Jurassic.Library
         public override ObjectInstance ConstructLateBound(FunctionInstance newTarget, params object[] argumentValues)
         {
             // Check for revocation.
+            // Capture the target and handler: the trap can revoke the proxy.
+            var target = this.target;
+            var handler = this.handler;
             if (target == null || handler == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Cannot call 'construct' on a proxy that has been revoked.");
 

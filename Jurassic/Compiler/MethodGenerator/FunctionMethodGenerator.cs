@@ -379,14 +379,14 @@ namespace Jurassic.Compiler
                 // destructuring patterns refer to it.
                 this.BaseScope = Scope.CreateFunctionScope(GetMethodName(), null);
                 Parser argumentsParser;
-                using (var argumentsLexer = new Lexer(new StringScriptSource(this.ArgumentsText)))
+                using (var argumentsLexer = new Lexer(new StringScriptSource(this.ArgumentsText)) { AllowHashbang = false })
                 {
                     argumentsParser = new Parser(argumentsLexer, this.Options, this.BaseScope, CodeContext.Function);
                     this.Arguments = argumentsParser.ParseFunctionArguments(endToken: null);
                 }
                 bool isGenerator = this.Kind == FunctionKind.Generator;
                 Parser.CheckGeneratorOrAsyncParameters(this.Arguments, isGenerator, this.IsAsync, 1, this.Source.Path);
-                using (var lexer = new Lexer(this.Source))
+                using (var lexer = new Lexer(this.Source) { AllowHashbang = false })
                 {
                     var parser = new Parser(lexer, this.Options, this.BaseScope, CodeContext.Function, argumentsParser.MethodOptimizationHints);
                     parser.SetFunctionKind(isGenerator, this.IsAsync);
@@ -489,7 +489,8 @@ namespace Jurassic.Compiler
 
             // Transfer the arguments object into the scope.
             // Arrow functions use the arguments object of the enclosing function.
-            if (this.Kind != FunctionKind.Arrow && this.MethodOptimizationHints.HasArguments == true && this.Arguments.SelectMany(a => a.BoundNames).Contains("arguments") == false)
+            if (this.Kind != FunctionKind.Arrow && this.MethodOptimizationHints.HasArguments == true && this.Arguments.SelectMany(a => a.BoundNames).Contains("arguments") == false &&
+                !this.BaseScope.HasLexicalArgumentsDeclaration)
             {
                 // executionContext.CreateArgumentsInstance(object[] arguments)
                 // The arguments object is not mapped to the parameters if the parameter list is

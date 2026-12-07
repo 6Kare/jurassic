@@ -112,16 +112,32 @@ namespace Jurassic.Library
         /// <param name="obj"> The object which is to have its prototype set. </param>
         /// <param name="prototype"> The object's new prototype (an object or <c>null</c>). </param>
         /// <returns> The specified object. </returns>
-        [JSInternalFunction(Name = "setPrototypeOf")]
         public static ObjectInstance SetPrototypeOf(ObjectInstance obj, object prototype)
         {
+            return (ObjectInstance)SetPrototypeOfJS(obj, prototype);
+        }
+
+        /// <summary>
+        /// Sets the prototype of a specified object to another object or null.  A primitive
+        /// value (other than undefined and null) is returned unchanged.
+        /// </summary>
+        /// <param name="obj"> The object which is to have its prototype set. </param>
+        /// <param name="prototype"> The object's new prototype (an object or <c>null</c>). </param>
+        /// <returns> The specified value. </returns>
+        [JSInternalFunction(Name = "setPrototypeOf")]
+        private static object SetPrototypeOfJS(object obj, object prototype)
+        {
+            if (obj == null || obj == Undefined.Value || obj == Null.Value)
+                throw new JavaScriptException(ErrorType.TypeError, "Object.setPrototypeOf called on null or undefined.");
+
             // The prototype must be null or an object. Note that null in .NET is actually undefined in JS!
             var prototypeObj = prototype as ObjectInstance;
             if (prototypeObj == null && prototype != Null.Value)
                 throw new JavaScriptException(ErrorType.TypeError, "Object prototype may only be an Object or null.");
 
             // Attempt to set the prototype.
-            obj.SetPrototype(prototypeObj, throwOnError: true);
+            if (obj is ObjectInstance objectInstance)
+                objectInstance.SetPrototype(prototypeObj, throwOnError: true);
 
             return obj;
         }
@@ -447,19 +463,23 @@ namespace Jurassic.Library
         public static ObjectInstance FromEntries(ObjectInstance iterable)
         {
             var result = iterable.Engine.Object.Construct();
-            var iterator = TypeUtilities.RequireIterator(iterable.Engine, iterable);
-            foreach (var entry in TypeUtilities.Iterate(iterator.Engine, iterator))
+            var iterator = IteratorRecord.ForOf(iterable.Engine, iterable);
+            while (iterator.MoveNext())
             {
-                if (entry is ObjectInstance entryObject)
+                // Errors close the iterator (AddEntriesFromIterable).
+                try
                 {
-                    var propertyKey = entryObject[0];
-                    if (!(propertyKey is string) && !(propertyKey is Symbol))
-                        propertyKey = TypeConverter.ToString(propertyKey);
-                    var propertyValue = entryObject[1];
-                    result[propertyKey] = propertyValue;
+                    if (!(iterator.Current is ObjectInstance entry))
+                        throw new JavaScriptException(ErrorType.TypeError, $"Iterator value {TypeConverter.ToString(iterator.Current)} is not an entry object.");
+                    var key = entry[0];
+                    var value = entry[1];
+                    result.DefineProperty(TypeConverter.ToPropertyKey(key), new PropertyDescriptor(value, PropertyAttributes.FullAccess), throwOnError: true);
                 }
-                else
-                    throw new JavaScriptException(ErrorType.TypeError, $"Iterator value {TypeConverter.ToString(entry)} is not an entry object.");
+                catch
+                {
+                    iterator.CloseOnThrow();
+                    throw;
+                }
             }
             return result;
         }
