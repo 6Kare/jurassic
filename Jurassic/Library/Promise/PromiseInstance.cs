@@ -193,24 +193,105 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="onFinally"> A Function called when the Promise is completed.</param>
         /// <returns></returns>
-        [JSInternalFunction(Name = "finally")]
         public PromiseInstance Finally(object onFinally)
         {
+            return FinallyJS(Engine, this, onFinally) as PromiseInstance;
+        }
+
+        /// <summary>
+        /// Implements Promise.prototype.finally: calls the "then" method of the given object
+        /// with handlers that call onFinally and then pass on the original value or reason.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="thisObject"> The promise (or any object with a "then" method). </param>
+        /// <param name="onFinally"> The function to call when the promise is settled. </param>
+        /// <returns> The result of calling "then". </returns>
+        [JSInternalFunction(Name = "finally", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object FinallyJS(ScriptEngine engine, object thisObject, object onFinally)
+        {
+            if (!(thisObject is ObjectInstance promise))
+                throw new JavaScriptException(ErrorType.TypeError, "Promise.prototype.finally called on a non-object.");
+            var constructor = TypeUtilities.GetSpeciesConstructor(promise, engine.Promise);
+            object thenFinally, catchFinally;
             if (onFinally is FunctionInstance onFinallyFunction)
             {
-                return Then(new ClrStubFunction(Engine.Function.InstancePrototype, (engine, thisObj, args) =>
+                thenFinally = new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
                 {
-                    onFinallyFunction.Call(Undefined.Value);
-                    return this.result;
-                }),
-                new ClrStubFunction(Engine.Function.InstancePrototype, (engine, thisObj, args) =>
+                    var value = args.Length > 0 ? args[0] : Undefined.Value;
+                    var result = onFinallyFunction.Call(Undefined.Value);
+                    var resolved = PromiseResolve(e, constructor, result);
+                    var valueThunk = new ClrStubFunction(e.FunctionInstancePrototype, "", 0, (e2, t2, a2) => value);
+                    return InvokeThen(resolved, valueThunk);
+                });
+                catchFinally = new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
                 {
-                    onFinallyFunction.Call(Undefined.Value);
-                    throw new JavaScriptException(this.result);
-                }));
+                    var reason = args.Length > 0 ? args[0] : Undefined.Value;
+                    var result = onFinallyFunction.Call(Undefined.Value);
+                    var resolved = PromiseResolve(e, constructor, result);
+                    var thrower = new ClrStubFunction(e.FunctionInstancePrototype, "", 0, (e2, t2, a2) => throw new JavaScriptException(reason));
+                    return InvokeThen(resolved, thrower);
+                });
             }
             else
-                return Then(onFinally, onFinally);
+            {
+                thenFinally = onFinally;
+                catchFinally = onFinally;
+            }
+            return InvokeThen(promise, thenFinally, catchFinally);
+        }
+
+        /// <summary>
+        /// Calls the "then" method of the given value (Invoke(value, "then", arguments)).
+        /// </summary>
+        private static object InvokeThen(object value, params object[] arguments)
+        {
+            var obj = value as ObjectInstance;
+            var then = obj?["then"];
+            if (!(then is FunctionInstance thenFunction))
+                throw new JavaScriptException(ErrorType.TypeError, "The 'then' property is not a function.");
+            return thenFunction.CallLateBound(obj, arguments);
+        }
+
+        /// <summary>
+        /// Implements PromiseResolve(C, x): returns x if it is a promise created by C, otherwise
+        /// a new promise created by C that is resolved with x.
+        /// </summary>
+        internal static object PromiseResolve(ScriptEngine engine, FunctionInstance constructor, object value)
+        {
+            if (value is PromiseInstance valuePromise && valuePromise["constructor"] == constructor)
+                return valuePromise;
+            if (constructor == engine.Promise)
+            {
+                var result = new PromiseInstance(engine.Promise.InstancePrototype);
+                result.Resolve(value);
+                return result;
+            }
+            var promise = NewPromiseCapability(engine, constructor, out var resolveFunction, out _);
+            resolveFunction.Call(Undefined.Value, value);
+            return promise;
+        }
+
+        /// <summary>
+        /// Implements NewPromiseCapability(C): constructs a promise using C and returns it along
+        /// with its resolve and reject functions.
+        /// </summary>
+        internal static object NewPromiseCapability(ScriptEngine engine, FunctionInstance constructor, out FunctionInstance resolveFunction, out FunctionInstance rejectFunction)
+        {
+            object resolve = null, reject = null;
+            var executor = new ClrStubFunction(engine.FunctionInstancePrototype, "", 2, (e, thisObj, args) =>
+            {
+                if (resolve != null || reject != null)
+                    throw new JavaScriptException(ErrorType.TypeError, "The promise capability executor was already called.");
+                resolve = args.Length > 0 ? args[0] : Undefined.Value;
+                reject = args.Length > 1 ? args[1] : Undefined.Value;
+                return Undefined.Value;
+            });
+            var promise = constructor.ConstructLateBound(constructor, executor);
+            resolveFunction = resolve as FunctionInstance;
+            rejectFunction = reject as FunctionInstance;
+            if (resolveFunction == null || rejectFunction == null)
+                throw new JavaScriptException(ErrorType.TypeError, "The promise constructor did not provide resolve and reject functions.");
+            return promise;
         }
 
         /// <summary>
@@ -220,10 +301,22 @@ namespace Jurassic.Library
         /// <param name="onRejected"> A Function called when the Promise is rejected. This function
         /// has one argument, the rejection reason. </param>
         /// <returns></returns>
-        [JSInternalFunction(Name = "catch")]
         public PromiseInstance Catch(object onRejected)
         {
             return Then(null, onRejected);
+        }
+
+        /// <summary>
+        /// Implements Promise.prototype.catch: calls the "then" method of the given object with
+        /// undefined and onRejected.
+        /// </summary>
+        /// <param name="thisObject"> The promise (or any object with a "then" method). </param>
+        /// <param name="onRejected"> A Function called when the Promise is rejected. </param>
+        /// <returns> The result of calling "then". </returns>
+        [JSInternalFunction(Name = "catch", Flags = JSFunctionFlags.HasThisObject)]
+        public static object CatchJS(object thisObject, object onRejected)
+        {
+            return InvokeThen(thisObject, Undefined.Value, onRejected);
         }
 
         /// <summary>

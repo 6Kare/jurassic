@@ -418,6 +418,15 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets a value that indicates whether the current position is unreachable, i.e. it
+        /// follows an unconditional branch, return or throw.
+        /// </summary>
+        internal bool IsStackIndeterminate
+        {
+            get { return this.stackIsIndeterminate; }
+        }
+
+        /// <summary>
         /// Indicates that the evaluation stack is empty at the current position, e.g. at a label
         /// that is only reached by a branch that is emitted later.
         /// </summary>

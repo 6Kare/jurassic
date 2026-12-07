@@ -75,31 +75,74 @@ namespace Jurassic.Library
         /// <returns> The value to await, which settles to the iterator result. </returns>
         internal static object CallMethod(AsyncIteratorRecord record, object method, string name, object argument)
         {
-            if (!(method is FunctionInstance function))
-                throw new JavaScriptException(ErrorType.TypeError, $"The iterator's '{name}' property is not a function.");
-            var result = argument == null ? function.Call(record.Iterator) : function.Call(record.Iterator, argument);
             if (!record.IsSync)
-                return result;
+            {
+                if (!(method is FunctionInstance function))
+                    throw new JavaScriptException(ErrorType.TypeError, $"The iterator's '{name}' property is not a function.");
+                return argument == null ? function.Call(record.Iterator) : function.Call(record.Iterator, argument);
+            }
 
-            // A sync iterator: await the value.
-            if (!(result is ObjectInstance resultObject))
-                throw new JavaScriptException(ErrorType.TypeError, $"The iterator's '{name}' method did not return an object.");
-            var engine = resultObject.Engine;
-            bool done = TypeConverter.ToBoolean(resultObject["done"]);
-            var value = resultObject["value"];
+            // A sync iterator (CreateAsyncFromSyncIterator): errors reject the returned promise,
+            // and the value is awaited (AsyncFromSyncIteratorContinuation).  If the value is a
+            // rejected promise, the sync iterator is closed, except for return().
+            var engine = record.Iterator.Engine;
             var promise = new PromiseInstance(engine.Promise.InstancePrototype);
-            engine.Promise.Resolve(value).PerformPromiseThen(
-                new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
+            bool closeOnRejection = name != "return";
+            try
+            {
+                if (!(method is FunctionInstance function))
+                    throw new JavaScriptException(ErrorType.TypeError, $"The iterator's '{name}' property is not a function.");
+                var result = argument == null ? function.Call(record.Iterator) : function.Call(record.Iterator, argument);
+                if (!(result is ObjectInstance resultObject))
+                    throw new JavaScriptException(ErrorType.TypeError, $"The iterator's '{name}' method did not return an object.");
+                bool done = TypeConverter.ToBoolean(resultObject["done"]);
+                var value = resultObject["value"];
+                PromiseInstance valueWrapper;
+                try
                 {
-                    promise.Resolve(CreateIterResult(e, args.Length >= 1 ? args[0] : Undefined.Value, done));
-                    return Undefined.Value;
-                }),
-                new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
+                    valueWrapper = (PromiseInstance)PromiseInstance.PromiseResolve(engine, engine.Promise, value);
+                }
+                catch (JavaScriptException) when (!done && closeOnRejection)
                 {
-                    promise.Reject(args.Length >= 1 ? args[0] : Undefined.Value);
-                    return Undefined.Value;
-                }));
+                    CloseSyncIteratorOnThrow(record.Iterator);
+                    throw;
+                }
+                valueWrapper.PerformPromiseThen(
+                    new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
+                    {
+                        promise.Resolve(CreateIterResult(e, args.Length >= 1 ? args[0] : Undefined.Value, done));
+                        return Undefined.Value;
+                    }),
+                    new ClrStubFunction(engine.FunctionInstancePrototype, "", 1, (e, thisObj, args) =>
+                    {
+                        if (!done && closeOnRejection)
+                            CloseSyncIteratorOnThrow(record.Iterator);
+                        promise.Reject(args.Length >= 1 ? args[0] : Undefined.Value);
+                        return Undefined.Value;
+                    }));
+            }
+            catch (JavaScriptException ex) when (engine.CanCatchException(ex))
+            {
+                promise.Reject(ex.GetErrorObject(engine));
+            }
             return promise;
+        }
+
+        /// <summary>
+        /// Closes a sync iterator because of an error (IteratorClose with a throw completion):
+        /// calls its return() method, if there is one, ignoring any error.
+        /// </summary>
+        /// <param name="iterator"> The sync iterator. </param>
+        private static void CloseSyncIteratorOnThrow(ObjectInstance iterator)
+        {
+            try
+            {
+                var returnMethod = IteratorRecord.GetReturnMethod(iterator);
+                returnMethod?.Call(iterator);
+            }
+            catch (JavaScriptException ex) when (iterator.Engine.CanCatchException(ex))
+            {
+            }
         }
 
         /// <summary>

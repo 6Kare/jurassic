@@ -67,6 +67,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo ScriptEngine_CanCatchException;
         internal static MethodInfo Global_Eval;
         internal static MethodInfo Global_DirectEval;
+        internal static MethodInfo Global_DirectEvalInParameters;
 
         internal static ConstructorInfo String_Constructor_Char_Int;
         internal static MethodInfo String_Concat;
@@ -282,6 +283,7 @@ namespace Jurassic.Compiler
             ScriptEngine_Object = GetInstanceMethod(typeof(ScriptEngine), "get_Object");
             ScriptEngine_CanCatchException = GetInstanceMethod(typeof(ScriptEngine), "CanCatchException", typeof(object));
             Global_DirectEval = GetStaticMethod(typeof(GlobalObject), nameof(GlobalObject.DirectEval), typeof(ScriptEngine), typeof(object), typeof(RuntimeScope), typeof(ExecutionContext), typeof(bool));
+            Global_DirectEvalInParameters = GetStaticMethod(typeof(GlobalObject), nameof(GlobalObject.DirectEvalInParameters), typeof(ScriptEngine), typeof(object), typeof(RuntimeScope), typeof(ExecutionContext), typeof(bool), typeof(string[]));
             Global_Eval = GetStaticMethod(typeof(GlobalObject), nameof(GlobalObject.Eval), typeof(ScriptEngine), typeof(object), typeof(RuntimeScope), typeof(object), typeof(bool));
 
             String_Constructor_Char_Int = GetConstructor(typeof(string), typeof(char), typeof(int));

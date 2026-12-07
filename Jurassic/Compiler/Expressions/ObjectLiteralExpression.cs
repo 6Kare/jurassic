@@ -18,6 +18,12 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets a value that indicates whether a comma follows the last property, e.g.
+        /// "{ a, ...b, }".  A rest element cannot be followed by a comma.
+        /// </summary>
+        public bool HasTrailingComma { get; set; }
+
+        /// <summary>
         /// Gets the literal value.
         /// </summary>
         public IReadOnlyList<PropertyDeclaration> Properties

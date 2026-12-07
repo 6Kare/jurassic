@@ -258,7 +258,7 @@ namespace Jurassic.Compiler
                 if (property.IsSpread)
                 {
                     // The target of a rest element cannot be a pattern.
-                    if (i != obj.Properties.Count - 1)
+                    if (i != obj.Properties.Count - 1 || obj.HasTrailingComma)
                         throw new SyntaxErrorException("A rest element must be the last element.", lineNumber, sourcePath);
                     if (property.Value is ArrayLiteralExpression || property.Value is ObjectLiteralExpression || property.Value is AssignmentExpression)
                         throw new SyntaxErrorException("Invalid rest element.", lineNumber, sourcePath);

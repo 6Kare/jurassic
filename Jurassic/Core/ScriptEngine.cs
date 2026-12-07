@@ -1472,12 +1472,12 @@ namespace Jurassic
         /// strict mode code. </param>
         /// <returns> The value of the last statement that was executed, or <c>undefined</c> if
         /// there were no executed statements. </returns>
-        internal object Eval(string code, RuntimeScope scope, ExecutionContext callerContext, bool strictMode)
+        internal object Eval(string code, RuntimeScope scope, ExecutionContext callerContext, bool strictMode, string[] parameterNames = null)
         {
-            return Eval(code, scope, null, callerContext, strictMode);
+            return Eval(code, scope, null, callerContext, strictMode, parameterNames);
         }
 
-        private object Eval(string code, RuntimeScope scope, object thisObject, ExecutionContext callerContext, bool strictMode)
+        private object Eval(string code, RuntimeScope scope, object thisObject, ExecutionContext callerContext, bool strictMode, string[] parameterNames = null)
         {
             // Check if the cache contains the eval already.
             //var key = new EvalCacheKey() { Code = code, Scope = scope, StrictMode = strictMode };
@@ -1502,6 +1502,7 @@ namespace Jurassic
                 GlobalOrEvalMethodGenerator.GeneratorContext.Eval);
             evalGen.EvalCallerScope = scope;
             evalGen.EvalCallerContext = callerContext;
+            evalGen.EvalParameterNames = parameterNames;
 
             // Make sure the eval cache doesn't get too big.  TODO: add some sort of LRU strategy?
             //if (evalCache.Count > 100)

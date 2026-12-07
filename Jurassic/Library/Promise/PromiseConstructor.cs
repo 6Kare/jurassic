@@ -137,7 +137,6 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="result"> The reason. Can be an Error instance. </param>
         /// <returns></returns>
-        [JSInternalFunction(Name = "reject")]
         public PromiseInstance Reject(object result)
         {
             var promise = new PromiseInstance(this.InstancePrototype);
@@ -152,7 +151,6 @@ namespace Jurassic.Library
         /// <param name="value"> Argument to be resolved by this Promise. Can also be a Promise or
         /// a thenable to resolve. </param>
         /// <returns></returns>
-        [JSInternalFunction(Name = "resolve")]
         public PromiseInstance Resolve(object value)
         {
             // If the constructor of value === this, then return as is.
@@ -162,6 +160,42 @@ namespace Jurassic.Library
             var result = new PromiseInstance(this.InstancePrototype);
             result.Resolve(value);
             return result;
+        }
+
+        /// <summary>
+        /// Implements Promise.reject: returns a promise created by the this value (a
+        /// constructor) that is rejected for the specified reason.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="thisObject"> The constructor. </param>
+        /// <param name="result"> The reason. </param>
+        /// <returns> The rejected promise. </returns>
+        [JSInternalFunction(Name = "reject", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object RejectJS(ScriptEngine engine, object thisObject, object result)
+        {
+            if (thisObject == engine.Promise)
+                return engine.Promise.Reject(result);
+            if (!(thisObject is FunctionInstance constructor))
+                throw new JavaScriptException(ErrorType.TypeError, "Promise.reject called on a non-object.");
+            var promise = PromiseInstance.NewPromiseCapability(engine, constructor, out _, out var rejectFunction);
+            rejectFunction.Call(Undefined.Value, result);
+            return promise;
+        }
+
+        /// <summary>
+        /// Implements Promise.resolve: returns the value if it is a promise created by the this
+        /// value (a constructor), otherwise a new promise created by it and resolved with the value.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="thisObject"> The constructor. </param>
+        /// <param name="value"> The value to resolve. </param>
+        /// <returns> The resolved promise. </returns>
+        [JSInternalFunction(Name = "resolve", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object ResolveJS(ScriptEngine engine, object thisObject, object value)
+        {
+            if (!(thisObject is FunctionInstance constructor))
+                throw new JavaScriptException(ErrorType.TypeError, "Promise.resolve called on a non-object.");
+            return PromiseInstance.PromiseResolve(engine, constructor, value);
         }
 
         /// <summary>

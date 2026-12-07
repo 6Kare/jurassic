@@ -148,7 +148,19 @@ namespace Jurassic.Library
 
                 // The body is suspended at a yield (or at the start).
                 if (this.delegateIterator != null)
-                    ResumeDelegate(request.Mode, request.Value);
+                {
+                    if (request.Mode == ResumeMode.Return)
+                    {
+                        // A return completion at a yield* awaits the value first
+                        // (AsyncGeneratorUnwrapYieldResumption).
+                        this.state = AsyncGeneratorState.Executing;
+                        Await(request.Value,
+                            value => ResumeDelegate(ResumeMode.Return, value),
+                            reason => ResumeDelegate(ResumeMode.Throw, reason));
+                    }
+                    else
+                        ResumeDelegate(request.Mode, request.Value);
+                }
                 else if (request.Mode == ResumeMode.Return)
                 {
                     // A return completion at a yield awaits the value first.
@@ -190,22 +202,11 @@ namespace Jurassic.Library
 
             if (!this.frame.Suspending)
             {
-                // The body completed: the return value is awaited.
+                // The body completed.  The value of a return statement has already been awaited
+                // (see Parser.ParseReturn).
                 Complete();
-                this.state = AsyncGeneratorState.AwaitingReturn;
-                Await(result ?? Undefined.Value,
-                    returnValue =>
-                    {
-                        this.state = AsyncGeneratorState.Completed;
-                        SettleRequest(returnValue, done: true);
-                        ResumeNext();
-                    },
-                    reason =>
-                    {
-                        this.state = AsyncGeneratorState.Completed;
-                        RejectRequest(reason);
-                        ResumeNext();
-                    });
+                SettleRequest(result ?? Undefined.Value, done: true);
+                ResumeNext();
                 return;
             }
 
@@ -347,7 +348,18 @@ namespace Jurassic.Library
         /// </summary>
         private void Await(object value, Action<object> onFulfilled, Action<object> onRejected)
         {
-            Engine.Promise.Resolve(value).PerformPromiseThen(
+            // PromiseResolve(%Promise%, value) reads the "constructor" property of a promise.
+            PromiseInstance promise;
+            try
+            {
+                promise = (PromiseInstance)PromiseInstance.PromiseResolve(Engine, Engine.Promise, value);
+            }
+            catch (JavaScriptException ex) when (Engine.CanCatchException(ex))
+            {
+                onRejected(ex.GetErrorObject(Engine));
+                return;
+            }
+            promise.PerformPromiseThen(
                 new ClrStubFunction(Engine.FunctionInstancePrototype, "", 1, (engine, thisObj, args) =>
                 {
                     onFulfilled(args.Length >= 1 ? args[0] : Undefined.Value);

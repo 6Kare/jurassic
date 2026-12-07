@@ -1285,6 +1285,9 @@ namespace Jurassic.Compiler
                     // for (x of y)
                     // for (var x of y)
                     // for (let x of y)
+                    // "of" cannot contain escape sequences.
+                    if (this.nextToken is IdentifierToken ofToken && ofToken.IsEscaped)
+                        throw new SyntaxErrorException("Keywords cannot contain escape sequences.", this.LineNumber, this.SourcePath);
                     var result = new ForOfStatement(this.labelsForCurrentStatement);
                     result.IsAwait = isAwait;
                     result.Scope = this.currentScope;
@@ -1437,6 +1440,14 @@ namespace Jurassic.Compiler
             {
                 // Parse the return value expression.
                 result.Value = ParseExpression(PunctuatorToken.Semicolon);
+
+                // In an async generator, the return value is awaited.
+                if (this.isAsync && this.isGenerator)
+                {
+                    var await = new AwaitExpression(Operator.Await);
+                    await.Push(result.Value);
+                    result.Value = await;
+                }
             }
 
             // Consume the end of the statement.
@@ -1956,6 +1967,20 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Records the parameter names on the direct eval calls in the given parameter
+        /// expression (not looking inside nested functions other than arrow functions).
+        /// </summary>
+        private static void MarkEvalInParameters(AstNode node, ref string[] parameterNames, List<FunctionArgument> arguments)
+        {
+            if (node is FunctionCallExpression call && call.Target is NameExpression target && target.Name == "eval")
+                call.EnclosingParameterNames = parameterNames ??= arguments.SelectMany(a => a.BoundNames).ToArray();
+            if (node is FunctionExpression function && !function.IsArrowFunction)
+                return;
+            foreach (var child in node.ChildNodes)
+                MarkEvalInParameters(child, ref parameterNames, arguments);
+        }
+
+        /// <summary>
         /// Parses a comma-separated list of function arguments.
         /// </summary>
         /// <param name="endToken"> The token that ends parsing. </param>
@@ -2036,6 +2061,17 @@ namespace Jurassic.Compiler
                         throw new SyntaxErrorException("Expected ',' or ')'", this.LineNumber, this.SourcePath);
                 }
             }
+            // A direct eval in a parameter expression cannot declare a var with the name of a
+            // parameter (the parameters are in a separate environment).
+            string[] parameterNames = null;
+            foreach (var argument in arguments)
+            {
+                if (argument.DefaultValue != null)
+                    MarkEvalInParameters(argument.DefaultValue, ref parameterNames, arguments);
+                if (argument.Pattern != null)
+                    MarkEvalInParameters(argument.Pattern, ref parameterNames, arguments);
+            }
+
             return arguments;
         }
 
@@ -2790,6 +2826,7 @@ namespace Jurassic.Compiler
             this.Consume();
 
             var properties = new List<PropertyDeclaration>();
+            bool trailingComma = false;
             while (true)
             {
                 // If the next token is '}', then the object literal is complete.
@@ -2801,7 +2838,8 @@ namespace Jurassic.Compiler
                 {
                     this.Consume();
                     properties.Add(new PropertyDeclaration(ParseExpression(PunctuatorToken.Comma, PunctuatorToken.RightBrace)));
-                    if (this.nextToken == PunctuatorToken.Comma)
+                    trailingComma = this.nextToken == PunctuatorToken.Comma;
+                    if (trailingComma)
                         this.Consume();
                     continue;
                 }
@@ -2905,14 +2943,15 @@ namespace Jurassic.Compiler
 
                 // Read past the comma.
                 Debug.Assert(this.nextToken == PunctuatorToken.Comma || this.nextToken == PunctuatorToken.RightBrace);
-                if (this.nextToken == PunctuatorToken.Comma)
+                trailingComma = this.nextToken == PunctuatorToken.Comma;
+                if (trailingComma)
                     this.Consume();
             }
 
             // The end token '}' will be consumed by the parent function.
             Debug.Assert(this.nextToken == PunctuatorToken.RightBrace);
 
-            return new ObjectLiteralExpression(properties);
+            return new ObjectLiteralExpression(properties) { HasTrailingComma = trailingComma };
         }
 
         private enum PropertyNameContext
@@ -3114,8 +3153,31 @@ namespace Jurassic.Compiler
                 Array.IndexOf(endTokens, this.nextToken) < 0 && Array.IndexOf(arrowFunctionBodyEndTokens, this.nextToken) < 0))
                 operand = ParseExpression(endTokens.Concat(arrowFunctionBodyEndTokens).ToArray());
 
+            // A yield expression without an operand cannot be the left operand of a binary
+            // operator, e.g. "yield\n* 1".
+            if (operand == null && this.nextToken is PunctuatorToken punctuator && yieldCannotPrecede.Contains(punctuator))
+                throw new SyntaxErrorException($"Unexpected '{punctuator.Text}' after 'yield'.", this.LineNumber, this.SourcePath);
+
             return new YieldExpression(operand, isDelegate);
         }
+
+        // Operators that cannot follow a yield expression (they cannot start an expression
+        // either, so automatic semicolon insertion does not apply).
+        private static readonly HashSet<PunctuatorToken> yieldCannotPrecede = new HashSet<PunctuatorToken>
+        {
+            PunctuatorToken.Multiply, PunctuatorToken.Modulo, PunctuatorToken.Exponentiation,
+            PunctuatorToken.Equality, PunctuatorToken.Inequality, PunctuatorToken.StrictEquality, PunctuatorToken.StrictInequality,
+            PunctuatorToken.LessThan, PunctuatorToken.GreaterThan, PunctuatorToken.LessThanOrEqual, PunctuatorToken.GreaterThanOrEqual,
+            PunctuatorToken.LeftShift, PunctuatorToken.SignedRightShift, PunctuatorToken.UnsignedRightShift,
+            PunctuatorToken.BitwiseAnd, PunctuatorToken.BitwiseOr, PunctuatorToken.BitwiseXor,
+            PunctuatorToken.LogicalAnd, PunctuatorToken.LogicalOr, PunctuatorToken.NullishCoalescing, PunctuatorToken.Conditional,
+            PunctuatorToken.Assignment, PunctuatorToken.CompoundAdd, PunctuatorToken.CompoundSubtract, PunctuatorToken.CompoundMultiply,
+            PunctuatorToken.CompoundModulo, PunctuatorToken.CompoundLeftShift, PunctuatorToken.CompoundSignedRightShift,
+            PunctuatorToken.CompoundUnsignedRightShift, PunctuatorToken.CompoundBitwiseAnd, PunctuatorToken.CompoundBitwiseOr,
+            PunctuatorToken.CompoundBitwiseXor, PunctuatorToken.CompoundExponentiation, PunctuatorToken.CompoundLogicalAnd,
+            PunctuatorToken.CompoundLogicalOr, PunctuatorToken.CompoundNullishCoalescing, PunctuatorToken.OptionalChaining,
+            PunctuatorToken.Dot, PunctuatorToken.Arrow, PunctuatorToken.CompoundDivide,
+        };
 
         /// <summary>
         /// The tokens that can end the expression body of an arrow function (in addition to the

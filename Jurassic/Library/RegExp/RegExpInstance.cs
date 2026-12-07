@@ -447,10 +447,11 @@ namespace Jurassic.Library
         {
             var values = GetCaptures(match);
             var result = this.Engine.Array.New(values);
-            result["index"] = match.Index;
-            result["input"] = input;
+            // The properties are created with CreateDataProperty (not Set).
+            result.FastSetProperty("index", match.Index, PropertyAttributes.FullAccess);
+            result.FastSetProperty("input", input, PropertyAttributes.FullAccess);
             var groups = CreateGroupsObject(values);
-            result["groups"] = (object)groups ?? Undefined.Value;
+            result.FastSetProperty("groups", (object)groups ?? Undefined.Value, PropertyAttributes.FullAccess);
             if (this.flags.HasIndices)
             {
                 var indices = new object[values.Length];
@@ -460,8 +461,8 @@ namespace Jurassic.Library
                     indices[i] = group.Success ? this.Engine.Array.New(new object[] { group.Index, group.Index + group.Length }) : (object)Undefined.Value;
                 }
                 var indicesArray = this.Engine.Array.New(indices);
-                indicesArray["groups"] = (object)CreateGroupsObject(indices) ?? Undefined.Value;
-                result["indices"] = indicesArray;
+                indicesArray.FastSetProperty("groups", (object)CreateGroupsObject(indices) ?? Undefined.Value, PropertyAttributes.FullAccess);
+                result.FastSetProperty("indices", indicesArray, PropertyAttributes.FullAccess);
             }
             return result;
         }
@@ -496,7 +497,7 @@ namespace Jurassic.Library
                 if (name == null)
                     continue;
                 if (groups.GetOwnPropertyDescriptor(name).Exists == false || values[i] != Undefined.Value)
-                    groups[name] = values[i];
+                    groups.FastSetProperty(name, values[i], PropertyAttributes.FullAccess);
             }
             return groups;
         }

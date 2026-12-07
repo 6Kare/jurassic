@@ -482,7 +482,7 @@ namespace Jurassic.Library
                 case '.':
                     pos++;
                     if (unicode)
-                        output.Append(dotAll ? @"(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])" : $"(?:[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^{LineTerminators}])");
+                        output.Append(dotAll ? @"(?>[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])" : $"(?>[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[^{LineTerminators}])");
                     else
                         output.Append(dotAll ? @"[\s\S]" : $"[^{LineTerminators}]");
                     return;
@@ -1109,10 +1109,11 @@ namespace Jurassic.Library
             if (negated)
             {
                 // A code point that is not in the set (the lookahead keeps case-insensitive
-                // matching right).
+                // matching right).  The group is atomic so that backtracking never splits a
+                // surrogate pair.
                 output.Append("(?:(?!");
                 set.AppendUnicode(output);
-                output.Append(@")(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S]))");
+                output.Append(@")(?>[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S]))");
                 return;
             }
             set.AppendUnicode(output);
@@ -1183,25 +1184,33 @@ namespace Jurassic.Library
                 value = text.Substring(equals + 1);
             }
 
-            string category = null;
+            CodePointSet result = null;
             if (value == null)
             {
-                if (generalCategoryAliases.TryGetValue(name, out category) == false)
-                {
-                    var binary = GetBinaryProperty(name);
-                    if (binary != null)
-                        return binary;
-                }
+                // A general category value, or a binary property.
+                if (generalCategoryAliases.TryGetValue(name, out var category))
+                    result = GetGeneralCategory(category);
+                else
+                    result = GetBinaryProperty(name);
             }
             else if (name == "General_Category" || name == "gc")
-                generalCategoryAliases.TryGetValue(value, out category);
-            else if (name != "Script" && name != "sc" && name != "Script_Extensions" && name != "scx")
-                throw Error("Invalid property name");
-            if (category == null)
+            {
+                if (generalCategoryAliases.TryGetValue(value, out var category))
+                    result = GetGeneralCategory(category);
+            }
+            else if (name == "Script" || name == "sc")
+                result = GetCachedSet("sc=" + value, () => UnicodePropertyData.GetScript(value, extensions: false));
+            else if (name == "Script_Extensions" || name == "scx")
+                result = GetCachedSet("scx=" + value, () => UnicodePropertyData.GetScript(value, extensions: true));
+            if (result == null)
                 throw Error($"Invalid or unsupported property name '{text}'");
-            return GetGeneralCategory(category);
+            return result;
         }
 
+        /// <summary>
+        /// Gets the code points of a binary property (e.g. "Alphabetic"), or <c>null</c> if the
+        /// name is not a binary property.
+        /// </summary>
         private static CodePointSet GetBinaryProperty(string name)
         {
             switch (name)
@@ -1210,88 +1219,57 @@ namespace Jurassic.Library
                     return new CodePointSet().Add(0, MaxCodePoint);
                 case "ASCII":
                     return new CodePointSet().Add(0, 0x7F);
-                case "ASCII_Hex_Digit":
-                case "AHex":
-                    return new CodePointSet().Add('0', '9').Add('A', 'F').Add('a', 'f');
                 case "Assigned":
                     return GetGeneralCategory("Cn").Complement(MaxCodePoint);
             }
-            return null;
+            return GetCachedSet(name, () => UnicodePropertyData.GetBinaryProperty(name));
         }
 
         /// <summary>
         /// Gets the code points of a general category (a short name such as "Lu", or a group
-        /// such as "L"), according to the Unicode data of .NET.
+        /// such as "L" or "LC"), according to the embedded Unicode data.
         /// </summary>
         private static CodePointSet GetGeneralCategory(string category)
         {
+            return GetCachedSet("gc=" + category, () =>
+            {
+                var ranges = new List<int>();
+                foreach (var leaf in generalCategoryLeaves)
+                {
+                    if (category == "LC" ? (leaf == "Lu" || leaf == "Ll" || leaf == "Lt") :
+                        category.Length == 1 ? leaf[0] == category[0] : leaf == category)
+                        ranges.AddRange(UnicodePropertyData.GetGeneralCategory(leaf));
+                }
+                return ranges.ToArray();
+            });
+        }
+
+        private static readonly string[] generalCategoryLeaves =
+        {
+            "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe",
+            "Pi", "Pf", "Po", "Sm", "Sc", "Sk", "So", "Zs", "Zl", "Zp", "Cc", "Cf", "Cs", "Co", "Cn",
+        };
+
+        /// <summary>
+        /// Gets a cached code point set, creating it from (start, end) pairs the first time.
+        /// The ranges function returns <c>null</c> if the property does not exist.
+        /// </summary>
+        private static CodePointSet GetCachedSet(string key, Func<int[]> getRanges)
+        {
             lock (propertyCache)
             {
-                if (propertyCache.TryGetValue(category, out var cached))
+                if (propertyCache.TryGetValue(key, out var cached))
                     return cached;
-                var result = new CodePointSet();
-                int start = -1;
-                for (int cp = 0; cp <= MaxCodePoint + 1; cp++)
+                var ranges = getRanges();
+                CodePointSet result = null;
+                if (ranges != null)
                 {
-                    bool inCategory = cp <= MaxCodePoint && GeneralCategoryMatches(cp, category);
-                    if (inCategory && start < 0)
-                        start = cp;
-                    else if (!inCategory && start >= 0)
-                    {
-                        result.Add(start, cp - 1);
-                        start = -1;
-                    }
+                    result = new CodePointSet();
+                    for (int i = 0; i < ranges.Length; i += 2)
+                        result.Add(ranges[i], ranges[i + 1]);
                 }
-                propertyCache[category] = result;
+                propertyCache[key] = result;
                 return result;
-            }
-        }
-
-        private static bool GeneralCategoryMatches(int cp, string category)
-        {
-            string shortName = GetShortCategoryName(cp);
-            if (category.Length == 1)
-                return shortName[0] == category[0];
-            if (category == "LC")
-                return shortName == "Lu" || shortName == "Ll" || shortName == "Lt";
-            return shortName == category;
-        }
-
-        private static string GetShortCategoryName(int cp)
-        {
-            var category = cp >= 0xD800 && cp <= 0xDFFF ? UnicodeCategory.Surrogate : CharUnicodeInfo.GetUnicodeCategory(cp);
-            switch (category)
-            {
-                case UnicodeCategory.UppercaseLetter: return "Lu";
-                case UnicodeCategory.LowercaseLetter: return "Ll";
-                case UnicodeCategory.TitlecaseLetter: return "Lt";
-                case UnicodeCategory.ModifierLetter: return "Lm";
-                case UnicodeCategory.OtherLetter: return "Lo";
-                case UnicodeCategory.NonSpacingMark: return "Mn";
-                case UnicodeCategory.SpacingCombiningMark: return "Mc";
-                case UnicodeCategory.EnclosingMark: return "Me";
-                case UnicodeCategory.DecimalDigitNumber: return "Nd";
-                case UnicodeCategory.LetterNumber: return "Nl";
-                case UnicodeCategory.OtherNumber: return "No";
-                case UnicodeCategory.SpaceSeparator: return "Zs";
-                case UnicodeCategory.LineSeparator: return "Zl";
-                case UnicodeCategory.ParagraphSeparator: return "Zp";
-                case UnicodeCategory.Control: return "Cc";
-                case UnicodeCategory.Format: return "Cf";
-                case UnicodeCategory.Surrogate: return "Cs";
-                case UnicodeCategory.PrivateUse: return "Co";
-                case UnicodeCategory.ConnectorPunctuation: return "Pc";
-                case UnicodeCategory.DashPunctuation: return "Pd";
-                case UnicodeCategory.OpenPunctuation: return "Ps";
-                case UnicodeCategory.ClosePunctuation: return "Pe";
-                case UnicodeCategory.InitialQuotePunctuation: return "Pi";
-                case UnicodeCategory.FinalQuotePunctuation: return "Pf";
-                case UnicodeCategory.OtherPunctuation: return "Po";
-                case UnicodeCategory.MathSymbol: return "Sm";
-                case UnicodeCategory.CurrencySymbol: return "Sc";
-                case UnicodeCategory.ModifierSymbol: return "Sk";
-                case UnicodeCategory.OtherSymbol: return "So";
-                default: return "Cn";
             }
         }
 
@@ -1632,11 +1610,10 @@ namespace Jurassic.Library
                 AppendPart(high, start, end, 0xD800, 0xDBFF);
                 AppendPart(low, start, end, 0xDC00, 0xDFFF);
                 AppendPart(bmp, start, end, 0xE000, 0xFFFF);
-                if (end >= 0x10000)
-                    AppendAstral(alternatives, Math.Max(start, 0x10000), end);
             }
             if (bmp.Length > 0)
                 alternatives.Add("[" + bmp + "]");
+            AppendAstral(alternatives);
             if (high.Length > 0)
                 alternatives.Add("[" + high + @"](?![\uDC00-\uDFFF])");
             if (low.Length > 0)
@@ -1666,46 +1643,74 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// Appends the surrogate pair sequences for a range of supplementary code points.
+        /// Appends the surrogate pair sequences for the supplementary code points of the set.
+        /// The pairs are grouped by high surrogate: high surrogates whose low surrogates are all
+        /// in the set share one alternative, and runs of high surrogates with the same low
+        /// surrogates share another, which keeps the number of alternatives small.
         /// </summary>
-        private static void AppendAstral(List<string> alternatives, int start, int end)
+        private void AppendAstral(List<string> alternatives)
         {
-            string s = char.ConvertFromUtf32(start), e = char.ConvertFromUtf32(end);
-            char sh = s[0], sl = s[1], eh = e[0], el = e[1];
-            var builder = new StringBuilder();
-            if (sh == eh)
+            // The low surrogate ranges for each high surrogate, in order.
+            var groups = new List<(char High, string Lows)>();
+            var lows = new StringBuilder();
+            int currentHigh = -1;
+            void Flush()
             {
-                AppendUnit(builder, sh);
-                AppendRange(builder, sl, el);
-                alternatives.Add(builder.ToString());
+                if (currentHigh >= 0)
+                    groups.Add(((char)currentHigh, lows.ToString()));
+                lows.Clear();
+            }
+            foreach (var (rangeStart, end) in ranges)
+            {
+                if (end < 0x10000)
+                    continue;
+                for (int start = Math.Max(rangeStart, 0x10000); start <= end; )
+                {
+                    int high = 0xD800 + ((start - 0x10000) >> 10);
+                    int blockEnd = Math.Min(end, 0x10000 + ((high - 0xD800 + 1) << 10) - 1);
+                    if (high != currentHigh)
+                    {
+                        Flush();
+                        currentHigh = high;
+                    }
+                    AppendUnit(lows, (char)(0xDC00 + ((start - 0x10000) & 0x3FF)));
+                    if (blockEnd > start)
+                    {
+                        lows.Append('-');
+                        AppendUnit(lows, (char)(0xDC00 + ((blockEnd - 0x10000) & 0x3FF)));
+                    }
+                    start = blockEnd + 1;
+                }
+            }
+            Flush();
+            if (groups.Count == 0)
                 return;
-            }
-            AppendUnit(builder, sh);
-            AppendRange(builder, sl, '\uDFFF');
-            alternatives.Add(builder.ToString());
-            if (eh - sh > 1)
-            {
-                builder.Clear();
-                AppendRange(builder, (char)(sh + 1), (char)(eh - 1));
-                AppendRange(builder, '\uDC00', '\uDFFF');
-                alternatives.Add(builder.ToString());
-            }
-            builder.Clear();
-            AppendUnit(builder, eh);
-            AppendRange(builder, '\uDC00', el);
-            alternatives.Add(builder.ToString());
-        }
 
-        private static void AppendRange(StringBuilder output, char start, char end)
-        {
-            output.Append('[');
-            AppendUnit(output, start);
-            if (end > start)
+            string allLows = @"\uDC00-\uDFFF";
+            var full = new StringBuilder();
+            var partial = new List<string>();
+            for (int i = 0; i < groups.Count; )
             {
-                output.Append('-');
-                AppendUnit(output, end);
+                // A run of consecutive high surrogates with the same low surrogates.
+                int j = i + 1;
+                while (j < groups.Count && groups[j].High == groups[j - 1].High + 1 && groups[j].Lows == groups[i].Lows)
+                    j++;
+                var highs = new StringBuilder();
+                AppendUnit(highs, groups[i].High);
+                if (j - 1 > i)
+                {
+                    highs.Append('-');
+                    AppendUnit(highs, groups[j - 1].High);
+                }
+                if (groups[i].Lows == allLows)
+                    full.Append(highs);
+                else
+                    partial.Add("[" + highs + "][" + groups[i].Lows + "]");
+                i = j;
             }
-            output.Append(']');
+            if (full.Length > 0)
+                alternatives.Add("[" + full + "][" + allLows + "]");
+            alternatives.AddRange(partial);
         }
 
         /// <summary>

@@ -14,37 +14,31 @@ namespace Jurassic.Library
 		{
 			return new List<PropertyNameAndValue>(7)
 			{
-				new PropertyNameAndValue("finally", new ClrStubFunction(engine, "finally", 1, __STUB__Finally), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("catch", new ClrStubFunction(engine, "catch", 1, __STUB__Catch), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("finally", new ClrStubFunction(engine, "finally", 1, __STUB__FinallyJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("catch", new ClrStubFunction(engine, "catch", 1, __STUB__CatchJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("then", new ClrStubFunction(engine, "then", 2, __STUB__Then), PropertyAttributes.NonEnumerable),
 			};
 		}
 
-		private static object __STUB__Finally(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__FinallyJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'finally' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseInstance)thisObj).Finally(Undefined.Value);
+					return FinallyJS(engine, thisObj, Undefined.Value);
 				default:
-					return ((PromiseInstance)thisObj).Finally(args[0]);
+					return FinallyJS(engine, thisObj, args[0]);
 			}
 		}
 
-		private static object __STUB__Catch(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__CatchJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'catch' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseInstance)thisObj).Catch(Undefined.Value);
+					return CatchJS(thisObj, Undefined.Value);
 				default:
-					return ((PromiseInstance)thisObj).Catch(args[0]);
+					return CatchJS(thisObj, args[0]);
 			}
 		}
 

@@ -202,6 +202,19 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Evaluates a direct eval call in a parameter expression: the eval code cannot declare
+        /// a var with the name of a parameter.
+        /// </summary>
+        internal static object DirectEvalInParameters(ScriptEngine engine, object code, RuntimeScope scope, Compiler.ExecutionContext callerContext, bool strictMode, string[] parameterNames)
+        {
+            if (scope == null)
+                throw new ArgumentNullException(nameof(scope));
+            if (TypeUtilities.IsString(code) == false)
+                return code;
+            return engine.Eval(TypeConverter.ToString(code), scope, callerContext, strictMode, parameterNames);
+        }
+
+        /// <summary>
         /// Determines whether the given number is finite.
         /// </summary>
         /// <param name="value"> The number to test. </param>

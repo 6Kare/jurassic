@@ -14,8 +14,8 @@ namespace Jurassic.Library
 		{
 			return new List<PropertyNameAndValue>(12)
 			{
-				new PropertyNameAndValue("reject", new ClrStubFunction(engine, "reject", 1, __STUB__Reject), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("resolve", new ClrStubFunction(engine, "resolve", 1, __STUB__Resolve), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("reject", new ClrStubFunction(engine, "reject", 1, __STUB__RejectJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("resolve", new ClrStubFunction(engine, "resolve", 1, __STUB__ResolveJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("race", new ClrStubFunction(engine, "race", 1, __STUB__Race), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("all", new ClrStubFunction(engine, "all", 1, __STUB__All), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("allSettled", new ClrStubFunction(engine, "allSettled", 1, __STUB__AllSettled), PropertyAttributes.NonEnumerable),
@@ -44,31 +44,25 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__Reject(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__RejectJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'reject' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseConstructor)thisObj).Reject(Undefined.Value);
+					return RejectJS(engine, thisObj, Undefined.Value);
 				default:
-					return ((PromiseConstructor)thisObj).Reject(args[0]);
+					return RejectJS(engine, thisObj, args[0]);
 			}
 		}
 
-		private static object __STUB__Resolve(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__ResolveJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'resolve' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseConstructor)thisObj).Resolve(Undefined.Value);
+					return ResolveJS(engine, thisObj, Undefined.Value);
 				default:
-					return ((PromiseConstructor)thisObj).Resolve(args[0]);
+					return ResolveJS(engine, thisObj, args[0]);
 			}
 		}
 

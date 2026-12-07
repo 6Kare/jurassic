@@ -172,9 +172,10 @@ namespace Jurassic.Compiler
             generator.LoadBoolean(isAwait);
             generator.StoreField(ReflectionHelpers.SuspendableFrame_Awaiting);
 
-            // Move the values on the stack into local variables (top of the stack first).
+            // Move the values on the stack into local variables (top of the stack first).  In
+            // unreachable code (e.g. after a throw) the stack is indeterminate; nothing is spilled.
             var spilled = new List<ILLocalVariable>();
-            foreach (var type in this.verifier.StackTypes)
+            foreach (var type in this.verifier.IsStackIndeterminate ? new Type[0] : this.verifier.StackTypes)
             {
                 var variable = generator.DeclareVariable(type);
                 generator.StoreVariable(variable);

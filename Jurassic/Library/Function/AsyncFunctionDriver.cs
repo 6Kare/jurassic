@@ -97,7 +97,19 @@ namespace Jurassic.Library
                         return Undefined.Value;
                     });
             }
-            this.engine.Promise.Resolve(awaitedValue).PerformPromiseThen(this.onFulfilled, this.onRejected);
+            // PromiseResolve(%Promise%, value) reads the "constructor" property of a promise; an
+            // error is thrown at the await expression.
+            PromiseInstance awaitedPromise;
+            try
+            {
+                awaitedPromise = (PromiseInstance)PromiseInstance.PromiseResolve(this.engine, this.engine.Promise, awaitedValue);
+            }
+            catch (JavaScriptException ex) when (this.engine.CanCatchException(ex))
+            {
+                Run(ResumeMode.Throw, ex.GetErrorObject(this.engine), resuming: true);
+                return;
+            }
+            awaitedPromise.PerformPromiseThen(this.onFulfilled, this.onRejected);
         }
     }
 }

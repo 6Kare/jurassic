@@ -353,6 +353,12 @@ namespace Jurassic.Compiler
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <summary>
+        /// Gets or sets the parameter names of the function whose parameter list contains this
+        /// direct eval call, or <c>null</c> if the call is not in a parameter list.
+        /// </summary>
+        internal string[] EnclosingParameterNames { get; set; }
+
         private void GenerateEval(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
             // engine
@@ -380,6 +386,24 @@ namespace Jurassic.Compiler
 
             // strictMode
             generator.LoadBoolean(optimizationInfo.StrictMode);
+
+            if (this.EnclosingParameterNames != null && this.EnclosingParameterNames.Length > 0 && !optimizationInfo.StrictMode)
+            {
+                // parameterNames
+                generator.LoadInt32(this.EnclosingParameterNames.Length);
+                generator.NewArray(typeof(string));
+                for (int i = 0; i < this.EnclosingParameterNames.Length; i++)
+                {
+                    generator.Duplicate();
+                    generator.LoadInt32(i);
+                    generator.LoadString(this.EnclosingParameterNames[i]);
+                    generator.StoreArrayElement(typeof(string));
+                }
+
+                // Call Global.DirectEvalInParameters(engine, code, scope, callerContext, strictMode, parameterNames)
+                generator.Call(ReflectionHelpers.Global_DirectEvalInParameters);
+                return;
+            }
 
             // Call Global.DirectEval(engine, code, scope, callerContext, strictMode)
             generator.Call(ReflectionHelpers.Global_DirectEval);

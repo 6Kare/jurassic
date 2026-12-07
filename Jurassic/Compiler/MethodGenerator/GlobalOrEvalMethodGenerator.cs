@@ -44,6 +44,12 @@ namespace Jurassic.Compiler
         internal ExecutionContext EvalCallerContext { get; set; }
 
         /// <summary>
+        /// Gets or sets the parameter names of the function, for a direct eval in a parameter
+        /// expression (the eval code cannot declare a var with one of these names).
+        /// </summary>
+        internal string[] EvalParameterNames { get; set; }
+
+        /// <summary>
         /// Gets a name for the generated method.
         /// </summary>
         /// <returns> A name for the generated method. </returns>
@@ -113,6 +119,15 @@ namespace Jurassic.Compiler
                 
                 this.AbstractSyntaxTree = parser.Parse();
                 this.StrictMode = parser.StrictMode;
+
+                // A var declared by a sloppy direct eval in a parameter expression cannot have
+                // the name of a parameter.
+                if (this.EvalParameterNames != null && !this.StrictMode)
+                {
+                    foreach (var variable in parser.BaseScope.DeclaredVariables)
+                        if (variable.Keyword == KeywordToken.Var && Array.IndexOf(this.EvalParameterNames, variable.Name) >= 0)
+                            throw new SyntaxErrorException($"Identifier '{variable.Name}' has already been declared.", 1, this.Source.Path);
+                }
                 this.MethodOptimizationHints = parser.MethodOptimizationHints;
                 this.BaseScope = parser.BaseScope;
             }
