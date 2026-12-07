@@ -260,6 +260,26 @@ namespace Jurassic
         }
 
         /// <summary>
+        /// Converts the base of a property access to an object.  A primitive value is wrapped in
+        /// an object that passes the primitive as the "this" value to getters, setters and proxy
+        /// traps, and that cannot receive new properties (the primitive is the receiver).
+        /// </summary>
+        /// <param name="engine"> The script engine used to create new objects. </param>
+        /// <param name="value"> The value to convert. </param>
+        /// <param name="lineNumber"> The line number in the source file the error occurred on. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        /// <param name="functionName"> The name of the function.  Can be <c>null</c>. </param>
+        /// <returns> An object. </returns>
+        internal static ObjectInstance ToReferenceBase(ScriptEngine engine, object value, int lineNumber, string sourcePath, string functionName)
+        {
+            if (value is ObjectInstance obj)
+                return obj;
+            var result = ToObject(engine, value, lineNumber, sourcePath, functionName);
+            result.MarkAsImplicitWrapper();
+            return result;
+        }
+
+        /// <summary>
         /// Converts any JavaScript value to an object.
         /// </summary>
         /// <param name="engine"> The script engine used to create new objects. </param>

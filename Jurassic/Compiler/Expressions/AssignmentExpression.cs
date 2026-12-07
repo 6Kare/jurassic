@@ -208,8 +208,13 @@ namespace Jurassic.Compiler
                 return;
             }
 
-            // Evaluate the left hand side first!
-            target.GenerateReference(generator, optimizationInfo);
+            // Evaluate the left hand side first!  The object and key of a property reference are
+            // converted after the value is evaluated (PutValue).
+            var deferredTarget = target is MemberAccessExpression memberAccess && memberAccess.UsesDeferredReference(optimizationInfo) ? memberAccess : null;
+            if (deferredTarget != null)
+                deferredTarget.GenerateDeferredReference(generator, optimizationInfo);
+            else
+                target.GenerateReference(generator, optimizationInfo);
 
             // Load the value to assign.  The reference of a name is empty, so if the stack was
             // empty, it still is (e.g. "result = [a] = value").
@@ -228,7 +233,10 @@ namespace Jurassic.Compiler
             }
 
             // Store the value.
-            target.GenerateSet(generator, optimizationInfo, rhs.ResultType);
+            if (deferredTarget != null)
+                deferredTarget.GenerateDeferredSet(generator, optimizationInfo, rhs.ResultType);
+            else
+                target.GenerateSet(generator, optimizationInfo, rhs.ResultType);
 
             if (optimizationInfo.IgnoreReturnValue != this)
             {

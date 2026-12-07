@@ -35,6 +35,14 @@ namespace Jurassic.Library
             /// Indicates whether a property with an array index key was ever added to this object.
             /// </summary>
             HasIndexedProperties = 2,
+
+            /// <summary>
+            /// Indicates that this object is a wrapper that was created to access a property of a
+            /// primitive value (GetValue/PutValue with a primitive base).  Getters and setters
+            /// receive the primitive as their "this" value, and assignments use the primitive as
+            /// the receiver (so they cannot create properties).
+            /// </summary>
+            ImplicitWrapper = 4,
         }
 
         // Stores flags related to this object.
@@ -701,8 +709,8 @@ namespace Jurassic.Library
         public virtual bool SetPropertyValue(uint index, object value, object thisValue, bool throwOnError)
         {
             string indexStr = index.ToString();
-            if (thisValue != null && thisValue != this)
-                return SetPropertyValueWithReceiver(indexStr, value, thisValue, throwOnError);
+            if ((thisValue != null && thisValue != this) || (this.flags & ObjectFlags.ImplicitWrapper) != 0)
+                return SetPropertyValueWithReceiver(indexStr, value, UnwrapReceiver(thisValue ?? this), throwOnError);
             if (!SetPropertyValueIfExists(indexStr, value, thisValue, throwOnError, out bool exists))
                 return false;
             if (exists == false)
@@ -752,8 +760,8 @@ namespace Jurassic.Library
             if (arrayIndex != uint.MaxValue)
                 return SetPropertyValue(arrayIndex, value, thisValue, throwOnError);
 
-            if (thisValue != null && thisValue != this)
-                return SetPropertyValueWithReceiver(key, value, thisValue, throwOnError);
+            if ((thisValue != null && thisValue != this) || (this.flags & ObjectFlags.ImplicitWrapper) != 0)
+                return SetPropertyValueWithReceiver(key, value, UnwrapReceiver(thisValue ?? this), throwOnError);
             if (!SetPropertyValueIfExists(key, value, thisValue, throwOnError, out bool exists))
                 return false;
             if (exists == false)
@@ -798,8 +806,8 @@ namespace Jurassic.Library
         /// occurred; <c>true</c> otherwise. </returns>
         public virtual bool SetPropertyValue(PropertyReference propertyReference, object value, object thisValue, bool throwOnError)
         {
-            if (thisValue != null && thisValue != this)
-                return SetPropertyValueWithReceiver(propertyReference.Name, value, thisValue, throwOnError);
+            if ((thisValue != null && thisValue != this) || (this.flags & ObjectFlags.ImplicitWrapper) != 0)
+                return SetPropertyValueWithReceiver(propertyReference.Name, value, UnwrapReceiver(thisValue ?? this), throwOnError);
 
             // Check if anything has changed.
             if (propertyReference.CachedSchema == this.schema)
@@ -993,6 +1001,38 @@ namespace Jurassic.Library
                 return receiverObject.DefineProperty(key, new PropertyDescriptor(value, existingDescriptor.Attributes), throwOnError);
             }
             return receiverObject.DefineProperty(key, new PropertyDescriptor(value, PropertyAttributes.FullAccess), throwOnError);
+        }
+
+        /// <summary>
+        /// Marks this object as a wrapper that was created to access a property of a primitive
+        /// value.
+        /// </summary>
+        internal void MarkAsImplicitWrapper()
+        {
+            this.flags |= ObjectFlags.ImplicitWrapper;
+        }
+
+        /// <summary>
+        /// Returns the primitive value of a wrapper that was created to access a property of a
+        /// primitive value, or the given value unchanged otherwise.  This is the receiver
+        /// (GetThisValue) of the property access.
+        /// </summary>
+        /// <param name="thisValue"> The receiver of a property access. </param>
+        /// <returns> The receiver to pass to getters, setters and proxy traps. </returns>
+        internal static object UnwrapReceiver(object thisValue)
+        {
+            if (thisValue is ObjectInstance obj && (obj.flags & ObjectFlags.ImplicitWrapper) != 0)
+            {
+                switch (obj)
+                {
+                    case NumberInstance number: return number.Value;
+                    case StringInstance str: return str.Value;
+                    case BooleanInstance boolean: return boolean.Value;
+                    case SymbolInstance symbol: return symbol.SymbolValue;
+                    case BigIntInstance bigInt: return bigInt.Value;
+                }
+            }
+            return thisValue;
         }
 
         /// <summary>

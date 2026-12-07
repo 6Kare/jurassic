@@ -133,6 +133,69 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Creates the descriptor that SetIntegrityLevel passes to [[DefineOwnProperty]]:
+        /// <c>{ configurable: false }</c>, or <c>{ configurable: false, writable: false }</c>.
+        /// </summary>
+        /// <param name="nonWritable"> <c>true</c> to include <c>writable: false</c>. </param>
+        /// <returns> A descriptor that only specifies those fields. </returns>
+        internal static PropertyDescriptor CreateIntegrityDescriptor(bool nonWritable)
+        {
+            var result = new PropertyDescriptor(Jurassic.Undefined.Value, PropertyAttributes.Sealed);
+            result.absentFields = AbsentFields.Value | AbsentFields.Get | AbsentFields.Set | AbsentFields.Enumerable;
+            if (!nonWritable)
+                result.absentFields |= AbsentFields.Writable;
+            return result;
+        }
+
+        /// <summary>
+        /// Returns a descriptor that specifies all its fields: the fields this descriptor does
+        /// not specify are taken from the current property, or have their default values if
+        /// there is no property (as ValidateAndApplyPropertyDescriptor applies a partial
+        /// descriptor).
+        /// </summary>
+        /// <param name="current"> The current property, or <see cref="Missing"/>. </param>
+        /// <returns> A descriptor that specifies all its fields. </returns>
+        internal PropertyDescriptor MergeWith(PropertyDescriptor current)
+        {
+            if (this.absentFields == 0 || !current.Exists)
+                return Complete();
+
+            bool isGeneric = (this.absentFields & (AbsentFields.Value | AbsentFields.Writable | AbsentFields.Get | AbsentFields.Set)) ==
+                (AbsentFields.Value | AbsentFields.Writable | AbsentFields.Get | AbsentFields.Set);
+            var attributes = PropertyAttributes.Sealed;
+            if ((this.absentFields & AbsentFields.Enumerable) == 0 ? this.IsEnumerable : current.IsEnumerable)
+                attributes |= PropertyAttributes.Enumerable;
+            if ((this.absentFields & AbsentFields.Configurable) == 0 ? this.IsConfigurable : current.IsConfigurable)
+                attributes |= PropertyAttributes.Configurable;
+
+            object value;
+            if (isGeneric)
+            {
+                // The kind of the property does not change.
+                value = current.Value;
+                if (!current.IsAccessor && current.IsWritable)
+                    attributes |= PropertyAttributes.Writable;
+            }
+            else if (this.IsAccessor)
+            {
+                // The getter and setter that are not specified are kept, unless the property
+                // was a data property.
+                var getter = (this.absentFields & AbsentFields.Get) == 0 ? this.Getter : (current.IsAccessor ? current.Getter : null);
+                var setter = (this.absentFields & AbsentFields.Set) == 0 ? this.Setter : (current.IsAccessor ? current.Setter : null);
+                value = new PropertyAccessorValue(getter, setter);
+            }
+            else
+            {
+                // The value and writable attribute that are not specified are kept, unless the
+                // property was an accessor property.
+                value = (this.absentFields & AbsentFields.Value) == 0 ? this.value : (current.IsAccessor ? Jurassic.Undefined.Value : current.Value);
+                if ((this.absentFields & AbsentFields.Writable) == 0 ? this.IsWritable : (!current.IsAccessor && current.IsWritable))
+                    attributes |= PropertyAttributes.Writable;
+            }
+            return new PropertyDescriptor(value, attributes);
+        }
+
+        /// <summary>
         /// Returns a copy of this descriptor that specifies all its fields
         /// (CompletePropertyDescriptor).
         /// </summary>

@@ -24,6 +24,14 @@
         }
 
         /// <summary>
+        /// Gets the symbol primitive.
+        /// </summary>
+        internal Symbol SymbolValue
+        {
+            get { return this.symbol; }
+        }
+
+        /// <summary>
         /// Initializes the prototype properties.
         /// </summary>
         /// <param name="obj"> The object to set the properties on. </param>

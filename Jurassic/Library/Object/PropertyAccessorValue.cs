@@ -45,7 +45,7 @@
         {
             if (this.getter == null)
                 return Undefined.Value;
-            return this.getter.CallLateBound(thisObject);
+            return this.getter.CallLateBound(ObjectInstance.UnwrapReceiver(thisObject));
         }
 
         /// <summary>
@@ -57,7 +57,7 @@
         {
             if (this.setter == null)
                 return;
-            this.setter.CallLateBound(thisObject, value);
+            this.setter.CallLateBound(ObjectInstance.UnwrapReceiver(thisObject), value);
         }
 
         /// <summary>

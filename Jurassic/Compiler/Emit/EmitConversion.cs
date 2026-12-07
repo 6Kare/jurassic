@@ -505,6 +505,20 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Pops the value on the stack, which is the base of a property access, converts it to a
+        /// javascript object, then pushes the result onto the stack.  A primitive value is
+        /// wrapped in an object that keeps the primitive as the receiver of the access (see
+        /// <see cref="TypeConverter.ToReferenceBase"/>).
+        /// </summary>
+        /// <param name="generator"> The IL generator. </param>
+        /// <param name="fromType"> The type to convert from. </param>
+        /// <param name="optimizationInfo"> Information about the line number, function and path. </param>
+        public static void ToReferenceBase(ILGenerator generator, PrimitiveType fromType, OptimizationInfo optimizationInfo)
+        {
+            ToObject(generator, fromType, optimizationInfo.Source.Path, optimizationInfo.FunctionName, optimizationInfo.SourceSpan.StartLine, referenceBase: true);
+        }
+
+        /// <summary>
         /// Pops the value on the stack, converts it to a javascript object, then pushes the result
         /// onto the stack.
         /// </summary>
@@ -513,7 +527,9 @@ namespace Jurassic.Compiler
         /// <param name="path"> The path of the javascript source file that is currently executing. </param>
         /// <param name="function"> The name of the currently executing function. </param>
         /// <param name="line"> The line number of the statement that is currently executing. </param>
-        public static void ToObject(ILGenerator generator, PrimitiveType fromType, string path, string function, int line)
+        /// <param name="referenceBase"> <c>true</c> if the value is the base of a property access
+        /// (see <see cref="TypeConverter.ToReferenceBase"/>). </param>
+        public static void ToObject(ILGenerator generator, PrimitiveType fromType, string path, string function, int line, bool referenceBase = false)
         {
             // Check that a conversion is actually necessary.
             if (fromType == PrimitiveType.Object)
@@ -553,7 +569,7 @@ namespace Jurassic.Compiler
                     generator.LoadInt32(line);
                     generator.LoadStringOrNull(path);
                     generator.LoadStringOrNull(function);
-                    generator.Call(ReflectionHelpers.TypeConverter_ToObject);
+                    generator.Call(referenceBase ? ReflectionHelpers.TypeConverter_ToReferenceBase : ReflectionHelpers.TypeConverter_ToObject);
                     break;
 
                 default:

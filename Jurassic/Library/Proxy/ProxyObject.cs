@@ -287,7 +287,13 @@ namespace Jurassic.Library
             // Call the handler, if one exists.
             var trap = handler.GetMethod("defineProperty");
             if (trap == null)
+            {
+                // A partial descriptor is applied to the current property of the target (a proxy
+                // target applies it itself).
+                if (!(target is IProxyInstance))
+                    descriptor = descriptor.MergeWith(target.GetOwnPropertyDescriptor(key));
                 return target.DefineProperty(key, descriptor, throwOnError);
+            }
             var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key, descriptor.ToObject(Engine)));
 
             // Validate.
@@ -300,7 +306,7 @@ namespace Jurassic.Library
             var targetDescriptor = target.GetOwnPropertyDescriptor(key);
             if (targetDescriptor.Exists)
             {
-                if (!IsCompatiblePropertyDescriptor(target.IsExtensible, descriptor, targetDescriptor))
+                if (!IsCompatiblePropertyDescriptor(target.IsExtensible, descriptor.MergeWith(targetDescriptor), targetDescriptor))
                     throw new JavaScriptException(ErrorType.TypeError, $"'defineProperty' on proxy: trap returned truish for adding property '{TypeConverter.ToString(key)}' that is incompatible with the existing property in the proxy target.");
                 if (descriptor.HasConfigurable && !descriptor.IsConfigurable && targetDescriptor.IsConfigurable)
                     throw new JavaScriptException(ErrorType.TypeError, $"'defineProperty' on proxy: trap returned truish for defining non-configurable property '{TypeConverter.ToString(key)}' which is either non-existent or configurable in the proxy target.");
@@ -414,7 +420,7 @@ namespace Jurassic.Library
             var trap = handler.GetMethod("get");
             if (trap == null)
                 return target.GetPropertyValue(key, thisValue);
-            var result = trap.CallLateBound(handler, target, key, thisValue);
+            var result = trap.CallLateBound(handler, target, key, ObjectInstance.UnwrapReceiver(thisValue ?? this));
 
             // Validate.
             var targetDescriptor = target.GetOwnPropertyDescriptor(key);
@@ -491,7 +497,7 @@ namespace Jurassic.Library
             var trap = handler.GetMethod("set");
             if (trap == null)
                 return target.SetPropertyValue(key, value, thisValue, throwOnError);
-            var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key, value, thisValue ?? this));
+            var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key, value, ObjectInstance.UnwrapReceiver(thisValue ?? this)));
             if (!result)
             {
                 if (throwOnError)

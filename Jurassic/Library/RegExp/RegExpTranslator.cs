@@ -136,6 +136,13 @@ namespace Jurassic.Library
         private int groupCount;                             // groups opened so far
         private int lookbehindDepth;                        // > 0 inside a lookbehind
 
+        // Whether the term, alternative or disjunction that was just parsed can match the empty
+        // string (an approximation that errs on the side of true).
+        private bool nullable;
+
+        // The number of quantifiers that check for empty iterations (for unique group names).
+        private int emptyCheckCount;
+
         // The names of the groups in the current alternative of each enclosing disjunction.
         private readonly List<HashSet<string>> namesInAlternative = new List<HashSet<string>>();
 
@@ -279,9 +286,12 @@ namespace Jurassic.Library
         /// </summary>
         private void ParseDisjunction()
         {
+            bool anyNullable = false;
             while (true)
             {
                 ParseAlternative();
+                anyNullable |= nullable;
+                nullable = anyNullable;
                 if (AtEnd || Peek() != '|')
                     return;
                 pos++;
@@ -295,8 +305,13 @@ namespace Jurassic.Library
         /// </summary>
         private void ParseAlternative()
         {
+            bool allNullable = true;
             while (!AtEnd && Peek() != '|' && Peek() != ')')
+            {
                 ParseTerm();
+                allNullable &= nullable;
+            }
+            nullable = allNullable;
         }
 
         /// <summary>
@@ -307,6 +322,9 @@ namespace Jurassic.Library
             int start = output.Length;
             int groupsBefore = groupCount;
             char c = Peek();
+
+            // Assertions match the empty string.
+            nullable = true;
             switch (c)
             {
                 case '^':
@@ -341,6 +359,7 @@ namespace Jurassic.Library
                         if (lookbehind)
                             lookbehindDepth--;
                         output.Append(')');
+                        nullable = true;
 
                         // Annex B: a lookahead can be quantified if the u flag is not set.
                         if (!lookbehind && !unicode)
@@ -381,16 +400,19 @@ namespace Jurassic.Library
             if (AtEnd)
                 return;
             string quantifier;
+            double min, max;
             char c = Peek();
             if (c == '*' || c == '+' || c == '?')
             {
                 pos++;
                 quantifier = c.ToString();
+                min = c == '+' ? 1 : 0;
+                max = c == '?' ? 1 : double.PositiveInfinity;
             }
             else if (c == '{')
             {
                 int saved = pos;
-                if (!TryParseBracedQuantifier(out double min, out double max))
+                if (!TryParseBracedQuantifier(out min, out max))
                 {
                     if (unicode)
                         throw Error("Incomplete quantifier");
@@ -425,11 +447,38 @@ namespace Jurassic.Library
                 output.Insert(atomStart, "(?:");
                 output.Append(reset);
             }
+            else if (nullable && max > min && min <= MaxMandatoryIterationsChecked)
+            {
+                // RepeatMatcher: an iteration after the first min iterations fails if it matches
+                // the empty string (then fewer iterations are tried); .NET accepts such an
+                // iteration (with its captures) and ends the loop.  The remaining input at the
+                // start of each iteration is captured: the iteration is empty if the input that
+                // remains after it is the same.  The first min iterations pop a token instead.
+                int number = ++emptyCheckCount;
+                string rest = "jr" + number.ToString(CultureInfo.InvariantCulture);
+                string mandatory = "jm" + number.ToString(CultureInfo.InvariantCulture);
+                var prefix = new StringBuilder();
+                for (int i = 0; i < (int)min; i++)
+                    prefix.Append("(?<").Append(mandatory).Append(">)");
+                prefix.Append("(?:").Append(reset).Append("(?=(?<").Append(rest).Append(@">[\s\S]*))");
+                output.Insert(atomStart, prefix.ToString());
+                string notEmpty = @"(?!\k<" + rest + @">(?![\s\S]))";
+                if (min > 0)
+                    output.Append("(?(").Append(mandatory).Append(")(?<-").Append(mandatory).Append(">)|").Append(notEmpty).Append(')');
+                else
+                    output.Append(notEmpty);
+            }
             else
                 output.Insert(atomStart, "(?:" + reset);
             output.Append(')');
             output.Append(quantifier);
+            if (min == 0)
+                nullable = true;
         }
+
+        // The most mandatory iterations of a quantifier whose optional iterations are checked for
+        // empty matches (each needs a token in the .NET pattern).
+        private const int MaxMandatoryIterationsChecked = 100;
 
         /// <summary>
         /// Parses {n}, {n,} or {n,m}. Returns <c>false</c> (with the position unspecified) if
@@ -476,6 +525,8 @@ namespace Jurassic.Library
         /// </summary>
         private void ParseAtom()
         {
+            // A group sets this from its disjunction; a backreference can match the empty string.
+            nullable = false;
             char c = Peek();
             switch (c)
             {
@@ -491,6 +542,9 @@ namespace Jurassic.Library
                     return;
                 case '[':
                     ParseCharacterClass();
+
+                    // A class with the v flag can contain the empty string (\q{}).
+                    nullable = unicodeSets;
                     return;
                 case '\\':
                     ParseAtomEscape();
@@ -788,6 +842,7 @@ namespace Jurassic.Library
             for (int i = 0; i < numbers.Count; i++)
                 output.Append(')');
             output.Append(')');
+            nullable = true;
         }
 
         /// <summary>
@@ -1950,13 +2005,22 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// Simple case folding (approximated by the lowercase of the uppercase mapping).
+        /// Simple case folding (the C and S mappings of CaseFolding.txt), computed as the
+        /// lowercase of the uppercase mapping except for the characters where that differs.
         /// </summary>
         private static int Fold(int c)
         {
             // U+0130 and U+0131 only have Turkic (T) or full (F) foldings.
             if (c == 0x130 || c == 0x131)
                 return c;
+
+            // Characters without simple case mappings that have a simple (S) folding.
+            switch (c)
+            {
+                case 0x1FD3: return 0x0390;
+                case 0x1FE3: return 0x03B0;
+                case 0xFB05: return 0xFB06;
+            }
             var rune = new Rune(c);
             return Rune.ToLowerInvariant(Rune.ToUpperInvariant(rune)).Value;
         }

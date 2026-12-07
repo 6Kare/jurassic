@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Jurassic.Library
 {
@@ -291,7 +292,9 @@ namespace Jurassic.Library
             if (!(target is ObjectInstance obj))
                 throw new JavaScriptException(ErrorType.TypeError, "Object.defineProperty called on non-object.");
             key = TypeConverter.ToPropertyKey(key);
-            var defaults = obj.GetOwnPropertyDescriptor(key);
+            // A proxy receives the partial descriptor (its getOwnPropertyDescriptor trap is not
+            // called).
+            var defaults = obj is IProxyInstance ? PropertyDescriptor.Missing : obj.GetOwnPropertyDescriptor(key);
             if (!defaults.Exists)
                 defaults = PropertyDescriptor.Undefined;
             if (!(attributes is ObjectInstance))
@@ -312,14 +315,27 @@ namespace Jurassic.Library
         {
             if (obj is ObjectInstance objectInstance)
             {
-                foreach (var key in properties.OwnKeys)
+                // ObjectDefineProperties: read all the descriptors, then define the properties.
+                var descriptors = new List<KeyValuePair<object, PropertyDescriptor>>();
+                foreach (var key in properties.OwnKeys.ToList())
                 {
-                    var descriptor = properties.GetOwnPropertyDescriptor(key);
-                    if (descriptor.IsEnumerable)
+                    var propertyDescriptor = properties.GetOwnPropertyDescriptor(key);
+                    if (propertyDescriptor.Exists && propertyDescriptor.IsEnumerable)
                     {
                         // Spec says call [[Get]] instead of just using the value from the descriptor.
-                        DefineProperty(objectInstance, key, properties[key]);
+                        if (!(properties[key] is ObjectInstance attributes))
+                            throw new JavaScriptException(ErrorType.TypeError, $"Invalid descriptor for property '{TypeConverter.ToString(key)}'.");
+                        descriptors.Add(new KeyValuePair<object, PropertyDescriptor>(key, PropertyDescriptor.FromObject(attributes, PropertyDescriptor.Undefined)));
                     }
+                }
+                foreach (var pair in descriptors)
+                {
+                    // A proxy receives the partial descriptor; other objects apply it to the
+                    // current property.
+                    var descriptor = pair.Value;
+                    if (!(objectInstance is IProxyInstance))
+                        descriptor = descriptor.MergeWith(objectInstance.GetOwnPropertyDescriptor(pair.Key));
+                    objectInstance.DefineProperty(pair.Key, descriptor, throwOnError: true);
                 }
                 return objectInstance;
             }
@@ -337,6 +353,13 @@ namespace Jurassic.Library
             if (obj is ObjectInstance objectInstance)
             {
                 objectInstance.PreventExtensions(throwOnError: true);
+                if (objectInstance is IProxyInstance)
+                {
+                    // SetIntegrityLevel: the proxy traps see only { configurable: false }.
+                    foreach (var key in objectInstance.OwnKeys.ToList())
+                        objectInstance.DefineProperty(key, PropertyDescriptor.CreateIntegrityDescriptor(nonWritable: false), throwOnError: true);
+                    return obj;
+                }
                 foreach (var key in objectInstance.OwnKeys)
                 {
                     var descriptor = objectInstance.GetOwnPropertyDescriptor(key);
@@ -357,6 +380,18 @@ namespace Jurassic.Library
             if (obj is ObjectInstance objectInstance)
             {
                 objectInstance.PreventExtensions(throwOnError: true);
+                if (objectInstance is IProxyInstance)
+                {
+                    // SetIntegrityLevel: the proxy traps see { configurable: false } for an
+                    // accessor and { configurable: false, writable: false } for a data property.
+                    foreach (var key in objectInstance.OwnKeys.ToList())
+                    {
+                        var current = objectInstance.GetOwnPropertyDescriptor(key);
+                        if (current.Exists)
+                            objectInstance.DefineProperty(key, PropertyDescriptor.CreateIntegrityDescriptor(nonWritable: !current.IsAccessor), throwOnError: true);
+                    }
+                    return obj;
+                }
                 foreach (var key in objectInstance.OwnKeys)
                 {
                     var descriptor = objectInstance.GetOwnPropertyDescriptor(key);

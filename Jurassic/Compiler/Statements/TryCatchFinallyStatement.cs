@@ -277,13 +277,16 @@ namespace Jurassic.Compiler
                     };
 
                 // Emit code for the finally block.  Its completion value is ignored if it
-                // completes normally.
+                // completes normally.  A break or continue out of the finally block completes
+                // the try statement with the value of the finally block, or undefined
+                // (UpdateEmpty(F, undefined)).
                 ILLocalVariable completionValue = null;
                 if (optimizationInfo.EvalResult != null)
                 {
                     completionValue = generator.CreateTemporaryVariable(typeof(object));
                     generator.LoadVariable(optimizationInfo.EvalResult);
                     generator.StoreVariable(completionValue);
+                    ResetCompletionValue(generator, optimizationInfo);
                 }
                 this.FinallyBlock.GenerateCode(generator, optimizationInfo);
                 if (completionValue != null)

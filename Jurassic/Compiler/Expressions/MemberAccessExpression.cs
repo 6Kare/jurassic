@@ -230,7 +230,7 @@ namespace Jurassic.Compiler
             rhs.GenerateCode(generator, optimizationInfo);
             var key = generator.CreateTemporaryVariable(rhs.ResultType);
             generator.StoreVariable(key);
-            EmitConversion.ToObject(generator, PrimitiveType.Any, optimizationInfo);
+            EmitConversion.ToReferenceBase(generator, PrimitiveType.Any, optimizationInfo);
             generator.LoadVariable(key);
             generator.ReleaseTemporaryVariable(key);
         }
@@ -260,10 +260,10 @@ namespace Jurassic.Compiler
             {
                 EmitConversion.ToAny(generator, lhs.ResultType);
                 EmitOptionalCheck(generator, nullLabel);
-                EmitConversion.ToObject(generator, PrimitiveType.Any, optimizationInfo);
+                EmitConversion.ToReferenceBase(generator, PrimitiveType.Any, optimizationInfo);
             }
             else
-                EmitConversion.ToObject(generator, lhs.ResultType, optimizationInfo);
+                EmitConversion.ToReferenceBase(generator, lhs.ResultType, optimizationInfo);
         }
 
         /// <summary>
@@ -274,6 +274,79 @@ namespace Jurassic.Compiler
         internal int GetReferenceSize(OptimizationInfo optimizationInfo)
         {
             return DetermineTypeOfMemberAccess(optimizationInfo, out _) == TypeOfMemberAccess.Static ? 1 : 2;
+        }
+
+        /// <summary>
+        /// Determines whether an assignment to this reference must use
+        /// <see cref="GenerateDeferredReference"/> and <see cref="GenerateDeferredSet"/>: the
+        /// object and the key are converted (ToObject, ToPropertyKey) by PutValue, after the
+        /// value is evaluated, and the conversions are observable unless the object is known
+        /// to be an object and the key is known to be a primitive.
+        /// </summary>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <returns> <c>true</c> if the deferred methods must be used. </returns>
+        internal bool UsesDeferredReference(OptimizationInfo optimizationInfo)
+        {
+            var memberAccessType = DetermineTypeOfMemberAccess(optimizationInfo, out _);
+            if (memberAccessType == TypeOfMemberAccess.Private)
+                return false;
+            if (this.GetOperand(0).ResultType != PrimitiveType.Object)
+                return true;
+            if (memberAccessType != TypeOfMemberAccess.Dynamic)
+                return false;
+            var keyType = this.GetOperand(1).ResultType;
+            return keyType == PrimitiveType.Any || keyType == PrimitiveType.Object;
+        }
+
+        /// <summary>
+        /// Outputs the unconverted values that make up the reference of an assignment target:
+        /// the object, and the property key value unless the key is static.  Use
+        /// <see cref="GenerateDeferredSet"/> to assign to the reference.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        internal void GenerateDeferredReference(ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            var lhs = this.GetOperand(0);
+            lhs.GenerateCode(generator, optimizationInfo);
+            EmitConversion.ToAny(generator, lhs.ResultType);
+            if (DetermineTypeOfMemberAccess(optimizationInfo, out _) != TypeOfMemberAccess.Static)
+                this.GetOperand(1).GenerateCode(generator, optimizationInfo);
+        }
+
+        /// <summary>
+        /// Stores the value on the top of the stack in a reference that was output by
+        /// <see cref="GenerateDeferredReference"/> (PutValue): the object is converted to an
+        /// object and the key to a property key after the value was evaluated.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="valueType"> The primitive type of the value that is on the top of the stack. </param>
+        internal void GenerateDeferredSet(ILGenerator generator, OptimizationInfo optimizationInfo, PrimitiveType valueType)
+        {
+            var memberAccessType = DetermineTypeOfMemberAccess(optimizationInfo, out _);
+            var value = generator.CreateTemporaryVariable(valueType);
+            generator.StoreVariable(value);
+            ILLocalVariable key = null;
+            var keyType = this.GetOperand(1).ResultType;
+            if (memberAccessType != TypeOfMemberAccess.Static)
+            {
+                key = generator.CreateTemporaryVariable(keyType);
+                generator.StoreVariable(key);
+            }
+            EmitConversion.ToReferenceBase(generator, PrimitiveType.Any, optimizationInfo);
+            if (key != null)
+            {
+                generator.LoadVariable(key);
+                generator.ReleaseTemporaryVariable(key);
+                if (memberAccessType == TypeOfMemberAccess.ArrayIndex)
+                    EmitConversion.ToUInt32(generator, keyType);
+                else
+                    EmitConversion.ToPropertyKey(generator, keyType);
+            }
+            generator.LoadVariable(value);
+            generator.ReleaseTemporaryVariable(value);
+            GenerateSet(generator, optimizationInfo, valueType);
         }
 
         /// <summary>

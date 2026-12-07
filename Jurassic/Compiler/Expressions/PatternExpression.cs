@@ -78,6 +78,23 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Makes the names of a var declaration pattern assign to their bindings: a var binding
+        /// is set through ResolveBinding and PutValue (BindingInitialization with an undefined
+        /// environment), so it is resolved before the value is read, e.g. inside a with
+        /// statement.
+        /// </summary>
+        internal void MakeVarBindingTargets()
+        {
+            foreach (var element in this.Elements)
+            {
+                if (element.Target is NameExpression name)
+                    name.IsInitialization = false;
+                else if (element.Target is PatternExpression pattern)
+                    pattern.MakeVarBindingTargets();
+            }
+        }
+
+        /// <summary>
         /// Gets the type that results from evaluating this expression.
         /// </summary>
         public override PrimitiveType ResultType
@@ -213,8 +230,25 @@ namespace Jurassic.Compiler
                 throw new SyntaxErrorException($"The variable '{name.Name}' cannot be modified in strict mode.", optimizationInfo.SourceSpan.StartLine, optimizationInfo.Source.Path, optimizationInfo.FunctionName);
             if (target is PatternExpression pattern)
                 pattern.GenerateSet(generator, optimizationInfo, valueType, stackMayBeNonEmpty);
+            else if (target is MemberAccessExpression memberAccess && memberAccess.UsesDeferredReference(optimizationInfo))
+                memberAccess.GenerateDeferredSet(generator, optimizationInfo, valueType);
             else
                 ((IReferenceExpression)target).GenerateSet(generator, optimizationInfo, valueType);
+        }
+
+        /// <summary>
+        /// Outputs the reference to the target of an element, before its value is evaluated.  The
+        /// object and key of a property reference are converted when the value is assigned.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <param name="target"> The target. </param>
+        protected static void GenerateTargetReference(ILGenerator generator, OptimizationInfo optimizationInfo, Expression target)
+        {
+            if (target is MemberAccessExpression memberAccess && memberAccess.UsesDeferredReference(optimizationInfo))
+                memberAccess.GenerateDeferredReference(generator, optimizationInfo);
+            else
+                ((IReferenceExpression)target).GenerateReference(generator, optimizationInfo);
         }
 
         /// <summary>
@@ -504,7 +538,7 @@ namespace Jurassic.Compiler
                     continue;
                 }
 
-                ((IReferenceExpression)element.Target).GenerateReference(generator, optimizationInfo);
+                GenerateTargetReference(generator, optimizationInfo, element.Target);
                 generator.LoadVariable(iterator);
                 if (element.IsRest)
                 {
@@ -579,7 +613,7 @@ namespace Jurassic.Compiler
                 if (element.IsRest)
                 {
                     // target = CopyRestProperties(engine, value, excludedKeys);
-                    ((IReferenceExpression)element.Target).GenerateReference(generator, optimizationInfo);
+                    GenerateTargetReference(generator, optimizationInfo, element.Target);
                     EmitHelpers.LoadScriptEngine(generator);
                     generator.LoadVariable(value);
                     generator.LoadVariable(excludedKeys);
@@ -605,7 +639,7 @@ namespace Jurassic.Compiler
                 }
 
                 // target = GetPatternValue(engine, value, key);  (or a default value)
-                ((IReferenceExpression)element.Target).GenerateReference(generator, optimizationInfo);
+                GenerateTargetReference(generator, optimizationInfo, element.Target);
                 EmitHelpers.LoadScriptEngine(generator);
                 generator.LoadVariable(value);
                 generator.LoadVariable(key);

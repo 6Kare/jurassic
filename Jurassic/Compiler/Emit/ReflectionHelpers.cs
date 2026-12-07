@@ -18,6 +18,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo TypeConverter_ToNumber;
         internal static MethodInfo TypeConverter_ToBoolean;
         internal static MethodInfo TypeConverter_ToObject;
+        internal static MethodInfo TypeConverter_ToReferenceBase;
         internal static MethodInfo TypeConverter_ToInteger;
         internal static MethodInfo TypeConverter_ToInt32;
         internal static MethodInfo TypeConverter_ToUint32;
@@ -233,6 +234,7 @@ namespace Jurassic.Compiler
             TypeConverter_ToNumber = GetStaticMethod(typeof(TypeConverter), "ToNumber", typeof(object));
             TypeConverter_ToBoolean = GetStaticMethod(typeof(TypeConverter), "ToBoolean", typeof(object));
             TypeConverter_ToObject = GetStaticMethod(typeof(TypeConverter), "ToObject", typeof(ScriptEngine), typeof(object), typeof(int), typeof(string), typeof(string));
+            TypeConverter_ToReferenceBase = GetStaticMethod(typeof(TypeConverter), "ToReferenceBase", typeof(ScriptEngine), typeof(object), typeof(int), typeof(string), typeof(string));
             TypeConverter_ToInteger = GetStaticMethod(typeof(TypeConverter), "ToInteger", typeof(object));
             TypeConverter_ToInt32 = GetStaticMethod(typeof(TypeConverter), "ToInt32", typeof(object));
             TypeConverter_ToUint32 = GetStaticMethod(typeof(TypeConverter), "ToUint32", typeof(object));

@@ -10,6 +10,7 @@ namespace Jurassic.Library
     {
         private string lastInput;
         private System.Text.RegularExpressions.Match lastMatch;
+        private int lastGroupCount;
 
 
         /// <summary>
@@ -112,10 +113,24 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="input"> The string against which a regular expression is matched. </param>
         /// <param name="match"> The regular expression match to base the properties on. </param>
-        internal void SetDeprecatedProperties(string input, System.Text.RegularExpressions.Match match)
+        /// <param name="groupCount"> The number of capturing groups of the regular expression
+        /// (the .NET pattern can have more groups). </param>
+        internal void SetDeprecatedProperties(string input, System.Text.RegularExpressions.Match match, int groupCount)
         {
             this.lastInput = input;
             this.lastMatch = match;
+            this.lastGroupCount = groupCount;
+        }
+
+        /// <summary>
+        /// Gets the value of a capturing group of the last match, or an empty string.
+        /// </summary>
+        /// <param name="number"> The group number. </param>
+        private string GetLastGroupValue(int number)
+        {
+            if (this.lastMatch == null || number > this.lastGroupCount)
+                return string.Empty;
+            return this.lastMatch.Groups[number].Value;
         }
 
         /// <summary>
@@ -147,9 +162,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$1. </returns>
         public string GetGroup1()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 1)
-                return string.Empty;
-            return this.lastMatch.Groups[1].Value;
+            return GetLastGroupValue(1);
         }
 
         /// <summary>
@@ -170,9 +183,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$2. </returns>
         public string GetGroup2()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 2)
-                return string.Empty;
-            return this.lastMatch.Groups[2].Value;
+            return GetLastGroupValue(2);
         }
 
         /// <summary>
@@ -193,9 +204,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$3. </returns>
         public string GetGroup3()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 3)
-                return string.Empty;
-            return this.lastMatch.Groups[3].Value;
+            return GetLastGroupValue(3);
         }
 
         /// <summary>
@@ -216,9 +225,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$4. </returns>
         public string GetGroup4()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 4)
-                return string.Empty;
-            return this.lastMatch.Groups[4].Value;
+            return GetLastGroupValue(4);
         }
 
         /// <summary>
@@ -239,9 +246,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$5. </returns>
         public string GetGroup5()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 5)
-                return string.Empty;
-            return this.lastMatch.Groups[5].Value;
+            return GetLastGroupValue(5);
         }
 
         /// <summary>
@@ -262,9 +267,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$6. </returns>
         public string GetGroup6()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 6)
-                return string.Empty;
-            return this.lastMatch.Groups[6].Value;
+            return GetLastGroupValue(6);
         }
 
         /// <summary>
@@ -285,9 +288,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$7. </returns>
         public string GetGroup7()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 7)
-                return string.Empty;
-            return this.lastMatch.Groups[7].Value;
+            return GetLastGroupValue(7);
         }
 
         /// <summary>
@@ -308,9 +309,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$8. </returns>
         public string GetGroup8()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 8)
-                return string.Empty;
-            return this.lastMatch.Groups[8].Value;
+            return GetLastGroupValue(8);
         }
 
         /// <summary>
@@ -331,9 +330,7 @@ namespace Jurassic.Library
         /// <returns> The value of RegExp.$9. </returns>
         public string GetGroup9()
         {
-            if (this.lastMatch == null || this.lastMatch.Groups.Count < 9)
-                return string.Empty;
-            return this.lastMatch.Groups[9].Value;
+            return GetLastGroupValue(9);
         }
 
         /// <summary>
@@ -379,9 +376,7 @@ namespace Jurassic.Library
         {
             if (this.lastMatch == null)
                 return string.Empty;
-            return this.lastMatch.Groups.Count > 1 ?
-                this.lastMatch.Groups[this.lastMatch.Groups.Count - 1].Value :
-                string.Empty;
+            return this.lastGroupCount > 0 ? GetLastGroupValue(this.lastGroupCount) : string.Empty;
         }
 
         /// <summary>

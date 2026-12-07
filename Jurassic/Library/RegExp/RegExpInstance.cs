@@ -436,7 +436,7 @@ namespace Jurassic.Library
                 SetPropertyValue("lastIndex", match.Index + match.Length, this, throwOnError: true);
 
             // Set the deprecated RegExp properties.
-            this.Engine.RegExp.SetDeprecatedProperties(input, match);
+            this.Engine.RegExp.SetDeprecatedProperties(input, match, this.groupCount);
             return match;
         }
 
@@ -1008,7 +1008,7 @@ namespace Jurassic.Library
                         q = (int)AdvanceStringIndex(inputString, q, unicodeMatching);
                         continue;
                     }
-                    engine.RegExp.SetDeprecatedProperties(inputString, match);
+                    engine.RegExp.SetDeprecatedProperties(inputString, match, splitterInstance.groupCount);
                     e = Math.Min(match.Index + match.Length, size);
                     captures = e == p ? null : splitterInstance.GetCaptures(match);
                 }

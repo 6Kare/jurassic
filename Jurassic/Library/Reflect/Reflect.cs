@@ -83,7 +83,9 @@ namespace Jurassic.Library
             if (target is ObjectInstance targetObjectInstance)
             {
                 propertyKey = TypeConverter.ToPropertyKey(propertyKey);
-                var defaults = targetObjectInstance.GetOwnPropertyDescriptor(propertyKey);
+                // A proxy receives the partial descriptor (its getOwnPropertyDescriptor trap is
+                // not called).
+                var defaults = targetObjectInstance is IProxyInstance ? PropertyDescriptor.Missing : targetObjectInstance.GetOwnPropertyDescriptor(propertyKey);
                 if (!defaults.Exists)
                     defaults = PropertyDescriptor.Undefined;
                 if (!(attributes is ObjectInstance))

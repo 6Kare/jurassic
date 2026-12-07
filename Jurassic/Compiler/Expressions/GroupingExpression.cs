@@ -55,6 +55,9 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         public override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
+            // Parentheses do not change whether the stack is empty.
+            if (optimizationInfo.EmptyStackExpression == this)
+                optimizationInfo.EmptyStackExpression = this.Operand;
             this.Operand.GenerateCode(generator, optimizationInfo);
         }
     }

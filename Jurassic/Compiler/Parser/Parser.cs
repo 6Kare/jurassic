@@ -780,6 +780,8 @@ namespace Jurassic.Compiler
                 if (this.nextToken == PunctuatorToken.LeftBracket || this.nextToken == PunctuatorToken.LeftBrace)
                 {
                     declaration = new VariableDeclaration(keyword, ParseBindingPattern());
+                    if (keyword == KeywordToken.Var)
+                        declaration.Pattern.MakeVarBindingTargets();
                     foreach (var name in declaration.Pattern.BoundNames)
                         DeclareBoundName(keyword, name);
                 }

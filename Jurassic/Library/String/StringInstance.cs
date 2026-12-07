@@ -371,7 +371,24 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "localeCompare", Flags = JSFunctionFlags.HasThisObject)]
         public static int LocaleCompare(string thisObject, string str)
         {
-            return string.Compare(thisObject, str);
+            // Canonically equivalent strings compare as equal.
+            return string.Compare(NormalizeForComparison(thisObject), NormalizeForComparison(str));
+        }
+
+        /// <summary>
+        /// Returns the canonical decomposition (NFD) of a string, or the string unchanged if it
+        /// contains a lone surrogate (which cannot be normalized).
+        /// </summary>
+        private static string NormalizeForComparison(string value)
+        {
+            try
+            {
+                return value.IsNormalized(NormalizationForm.FormD) ? value : value.Normalize(NormalizationForm.FormD);
+            }
+            catch (ArgumentException)
+            {
+                return value;
+            }
         }
 
         /// <summary>
