@@ -230,9 +230,9 @@ namespace Jurassic.Compiler
             // or a comma-delimited list.
             if (this.OperandCount < 2)
             {
-                // No parameters passed.  Create an empty array.
-                generator.LoadInt32(0);
-                generator.NewArray(typeof(object));
+                // No parameters passed: a shared empty array (an array of length zero cannot be
+                // modified).
+                generator.Call(ReflectionHelpers.Array_Empty_Object);
             }
             else
             {

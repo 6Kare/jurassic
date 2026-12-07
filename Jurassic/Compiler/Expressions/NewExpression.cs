@@ -81,9 +81,8 @@ namespace Jurassic.Compiler
             }
             else
             {
-                // Emit an empty array.
-                generator.LoadInt32(0);
-                generator.NewArray(typeof(object));
+                // A shared empty array (an array of length zero cannot be modified).
+                generator.Call(ReflectionHelpers.Array_Empty_Object);
             }
             generator.StoreVariable(argumentsArray);
             generator.LoadVariable(constructorValue);

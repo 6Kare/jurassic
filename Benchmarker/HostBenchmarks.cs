@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Jurassic;
 using Jurassic.Library;
@@ -14,24 +15,28 @@ namespace Benchmarker
     internal sealed class HostBenchmark : Benchmark
     {
         private readonly Func<Action> setup;
+        private readonly bool allThreads;
 
         /// <param name="name"> The name of the benchmark. </param>
         /// <param name="setup"> Prepares an iteration and returns the action to time. </param>
-        public HostBenchmark(string name, Func<Action> setup)
+        /// <param name="allThreads"> <c>true</c> if the action runs code on other threads (the
+        /// allocations of all threads are counted). </param>
+        public HostBenchmark(string name, Func<Action> setup, bool allThreads = false)
             : base("host", name)
         {
             this.setup = setup;
+            this.allThreads = allThreads;
         }
 
-        public override void RunIteration(Action<string, double> record)
+        public override void RunIteration(Action<string, Measurement> record)
         {
             var action = this.setup();
-            record("run", Time(action));
+            record("run", Measure(action, this.allThreads));
         }
     }
 
     /// <summary>
-    /// The benchmarks of the host API (the ways an application such as Emakin uses the engine).
+    /// The benchmarks of the host API (the ways a host application uses the engine).
     /// </summary>
     internal static class HostBenchmarks
     {
@@ -135,6 +140,25 @@ namespace Benchmarker
                 };
             });
 
+            // Objects with [JSFunction] methods created in each engine, as a host that
+            // creates an engine per request does: includes PopulateFunctions and the binders.
+            yield return new HostBenchmark("host-object-per-engine-x50", () =>
+            {
+                var script = CompiledScript.Compile(new StringScriptSource(@"
+                    var r = api.add(1, 2) + api.concat('a', 'b').length + api.count([1, 2, 3]) +
+                        api.scale(2) + api.flag(true) + api.max(1, 5, 3) + api.text().length;
+                    if (r !== 23) throw new Error('wrong result: ' + r);"));
+                return () =>
+                {
+                    for (int i = 0; i < 50; i++)
+                    {
+                        var engine = new ScriptEngine();
+                        engine.SetGlobalValue("api", new ApiObject(engine));
+                        script.Execute(engine);
+                    }
+                };
+            });
+
             // .NET classes exposed to scripts.
             yield return new HostBenchmark("clr-object-instance-methods", () =>
             {
@@ -229,6 +253,45 @@ namespace Benchmarker
                 };
             });
 
+            // Multicore scaling: the same work in an engine per thread, on 1 to 8 threads at
+            // once (each thread does the same amount of work, so ideal scaling keeps the time
+            // constant).
+            foreach (int threads in new[] { 1, 2, 4, 8 })
+            {
+                yield return new HostBenchmark(threads == 1 ? "parallel-1-thread" : $"parallel-{threads}-threads", () =>
+                {
+                    var script = ParallelScript.Value;
+                    return () =>
+                    {
+                        using var start = new Barrier(threads);
+                        var workers = new Thread[threads];
+                        Exception failure = null;
+                        for (int t = 0; t < threads; t++)
+                        {
+                            workers[t] = new Thread(() =>
+                            {
+                                try
+                                {
+                                    var engine = new ScriptEngine();
+                                    start.SignalAndWait();
+                                    for (int r = 0; r < 3; r++)
+                                        script.Execute(engine);
+                                }
+                                catch (Exception ex)
+                                {
+                                    failure = ex;
+                                }
+                            });
+                            workers[t].Start();
+                        }
+                        foreach (var worker in workers)
+                            worker.Join();
+                        if (failure != null)
+                            throw failure;
+                    };
+                }, allThreads: true);
+            }
+
             // Modules: a chain of 100 modules loaded, linked and evaluated in a new engine.
             yield return new HostBenchmark("module-chain-100", () =>
             {
@@ -250,6 +313,21 @@ namespace Benchmarker
                 };
             });
         }
+
+        // The work of the parallel benchmarks: closures, objects, method calls, Math.random.
+        private static readonly Lazy<CompiledScript> ParallelScript = new Lazy<CompiledScript>(() =>
+            CompiledScript.Compile(new StringScriptSource(@"
+                (function () {
+                    function makeCounter(start) { let n = start; return { inc: () => ++n, get: () => n }; }
+                    class Point { constructor(x) { this.x = x; } twice() { return this.x * 2; } }
+                    let s = 0;
+                    for (let i = 0; i < 20000; i++) {
+                        const counter = makeCounter(i);
+                        counter.inc();
+                        s += counter.get() + new Point(i).twice() + Math.floor(Math.random() * 0);
+                    }
+                    if (s !== 599990000) throw new Error('wrong result: ' + s);
+                })();")));
 
         private static string CreateJson()
         {
@@ -290,6 +368,45 @@ namespace Benchmarker
             {
                 return a + b;
             }
+        }
+
+        /// <summary>
+        /// An object with several [JSFunction] methods of different signatures.
+        /// </summary>
+        private sealed class ApiObject : ObjectInstance
+        {
+            public ApiObject(ScriptEngine engine)
+                : base(engine)
+            {
+                this.PopulateFunctions();
+            }
+
+            [JSFunction(Name = "add")]
+            public static double Add(double a, double b) => a + b;
+
+            [JSFunction(Name = "concat")]
+            public static string Concat(string a, string b) => a + b;
+
+            [JSFunction(Name = "count")]
+            public static int Count(ArrayInstance array) => (int)array.Length;
+
+            [JSFunction(Name = "scale")]
+            public double Scale(double factor) => factor * 2;
+
+            [JSFunction(Name = "flag")]
+            public static int Flag(bool value) => value ? 1 : 0;
+
+            [JSFunction(Name = "max")]
+            public static double Max(params double[] values)
+            {
+                double result = double.NegativeInfinity;
+                foreach (var value in values)
+                    result = Math.Max(result, value);
+                return result;
+            }
+
+            [JSFunction(Name = "text")]
+            public string Text() => "hello";
         }
 
         public sealed class Point

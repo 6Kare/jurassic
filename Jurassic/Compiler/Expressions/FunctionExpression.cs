@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Jurassic.Compiler
 {
@@ -93,6 +94,7 @@ namespace Jurassic.Compiler
             this.context.GenerateCode();
             this.context.GeneratedMethod.FunctionLength = this.context.ExpectedArgumentCount;
             this.context.GeneratedMethod.SourceText = this.context.SourceText;
+            this.context.GeneratedMethod.ArgumentNames = Array.AsReadOnly(this.Arguments.Select(a => a.Name).ToArray());
 
             // Add the generated method to the nested function list.
             if (optimizationInfo.NestedFunctions == null)
@@ -143,16 +145,9 @@ namespace Jurassic.Compiler
                     generator.CallStatic(ReflectionHelpers.String_Concat_String_String);
             }
 
-            // argumentNames
-            generator.LoadInt32(this.Arguments.Count);
-            generator.NewArray(typeof(string));
-            for (int i = 0; i < this.Arguments.Count; i++)
-            {
-                generator.Duplicate();
-                generator.LoadInt32(i);
-                generator.LoadString(this.Arguments[i].Name);
-                generator.StoreArrayElement(typeof(string));
-            }
+            // argumentNames: null, the function takes them from the generated method (they are
+            // the same for every function object created here).
+            generator.LoadNull();
 
             // scope
             Scope.GenerateReference(generator, optimizationInfo);

@@ -28,14 +28,14 @@ namespace Benchmarker
             this.code = code;
         }
 
-        public override void RunIteration(Action<string, double> record)
+        public override void RunIteration(Action<string, Measurement> record)
         {
             CompiledScript compiled = null;
-            record("compile", Time(() => compiled = CompiledScript.Compile(new StringScriptSource(this.code, this.path))));
+            record("compile", Measure(() => compiled = CompiledScript.Compile(new StringScriptSource(this.code, this.path))));
             var engine = new ScriptEngine();
-            record("first", Time(() => Execute(compiled, engine)));
+            record("first", Measure(() => Execute(compiled, engine)));
             engine = new ScriptEngine();
-            record("run", Time(() => Execute(compiled, engine)));
+            record("run", Measure(() => Execute(compiled, engine)));
         }
 
         private static void Execute(CompiledScript compiled, ScriptEngine engine)

@@ -107,7 +107,6 @@ namespace Jurassic.Library
         internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, FunctionMethodGenerator.FunctionDelegate body, bool strictMode)
             : base(prototype)
         {
-            this.ArgumentsText = string.Join(", ", argumentNames);
             this.ArgumentNames = argumentNames;
             this.BodyText = bodyText;
             this.generatedMethod = new GeneratedMethod(body, null);
@@ -134,8 +133,7 @@ namespace Jurassic.Library
         internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container, bool isMethod = false)
             : base(prototype)
         {
-            this.ArgumentsText = string.Join(", ", argumentNames);
-            this.ArgumentNames = argumentNames;
+            this.ArgumentNames = argumentNames = argumentNames ?? generatedMethod.ArgumentNames;
             this.BodyText = bodyText;
             this.generatedMethod = generatedMethod;
             this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
@@ -171,8 +169,7 @@ namespace Jurassic.Library
         internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ExecutionContext lexicalContext, bool hasExpressionBody, bool isAsync = false)
             : base(prototype)
         {
-            this.ArgumentsText = string.Join(", ", argumentNames);
-            this.ArgumentNames = argumentNames;
+            this.ArgumentNames = argumentNames = argumentNames ?? generatedMethod.ArgumentNames;
             this.BodyText = bodyText;
             this.generatedMethod = generatedMethod;
             this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
@@ -198,8 +195,7 @@ namespace Jurassic.Library
         internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container, bool isGenerator, bool isAsync)
             : base(prototype)
         {
-            this.ArgumentsText = string.Join(", ", argumentNames);
-            this.ArgumentNames = argumentNames;
+            this.ArgumentNames = argumentNames = argumentNames ?? generatedMethod.ArgumentNames;
             this.BodyText = bodyText;
             this.generatedMethod = generatedMethod;
             this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
@@ -273,9 +269,11 @@ namespace Jurassic.Library
         /// </summary>
         public string ArgumentsText
         {
-            get;
-            private set;
+            // Computed when first needed (it is only used by toString).
+            get => this.argumentsText ??= string.Join(", ", this.ArgumentNames);
+            private set => this.argumentsText = value;
         }
+        private string argumentsText;
 
         /// <summary>
         /// Gets a list containing the names of the function arguments, in order of definition.

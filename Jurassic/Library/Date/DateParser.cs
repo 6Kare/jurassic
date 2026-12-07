@@ -152,18 +152,6 @@ namespace Jurassic.Library
         /// <returns> The time value, or NaN if the string is not a valid date. </returns>
         private static double ParseUnstructured(string input)
         {
-            // Initialize the lookup tables, if necessary.
-            if (dayOfWeekNames == null)
-            {
-                var temp1 = PopulateDayOfWeekNames();
-                var temp2 = PopulateMonthNames();
-                var temp3 = PopulateTimeZones();
-                System.Threading.Thread.MemoryBarrier();
-                dayOfWeekNames = temp1;
-                monthNames = temp2;
-                timeZoneNames = temp3;
-            }
-
             // split the string into bite-sized pieces.
             var words = input.Split(new char[] { ' ', ',' }, StringSplitOptions.RemoveEmptyEntries);
 
@@ -199,12 +187,12 @@ namespace Jurassic.Library
                         offsetInMinutes -= timeZoneOffset;
                     }
                 }
-                else if (monthNames.TryGetValue(word, out numericValue) == true)
+                else if (LookupTables.MonthNames.TryGetValue(word, out numericValue) == true)
                 {
                     // If the word is a month name, guess the word is a month.
                     month = numericValue;
                 }
-                else if (timeZoneNames.TryGetValue(word, out numericValue) == true)
+                else if (LookupTables.TimeZoneNames.TryGetValue(word, out numericValue) == true)
                 {
                     // If the word is a time zone name, the word is a zone.
                     utc = true;
@@ -289,7 +277,7 @@ namespace Jurassic.Library
                     if (components.Length >= 3 && int.TryParse(components[2], out second) == false)
                         return double.NaN;
                 }
-                else if (dayOfWeekNames.Contains(word) == true)
+                else if (LookupTables.DayOfWeekNames.Contains(word) == true)
                 {
                     // Day of week name is ignored.
                 }
@@ -447,8 +435,19 @@ namespace Jurassic.Library
             }
         }
 
-        // A dictionary containing the names of all the days of the week.
-        private static HashSet<string> dayOfWeekNames;
+        // The lookup tables of ParseUnstructured, created when first used (the runtime
+        // initializes a static class once, safely for all threads).
+        private static class LookupTables
+        {
+            // The names of all the days of the week.
+            public static readonly HashSet<string> DayOfWeekNames = PopulateDayOfWeekNames();
+
+            // The names of all the months and a mapping to the number of the month (1-12).
+            public static readonly Dictionary<string, int> MonthNames = PopulateMonthNames();
+
+            // The time zone names.
+            public static readonly Dictionary<string, int> TimeZoneNames = PopulateTimeZones();
+        }
 
         /// <summary>
         /// Constructs a HashSet containing the names of days of the week.
@@ -470,10 +469,6 @@ namespace Jurassic.Library
             return result;
         }
 
-        // A dictionary containing the names of all the months and a mapping to the number of the
-        // month (1-12).
-        private static Dictionary<string, int> monthNames;
-
         /// <summary>
         /// Constructs a dictionary containing the names of all the months and a mapping to the
         /// number of the month (1-12).
@@ -494,9 +489,6 @@ namespace Jurassic.Library
 
             return monthNames;
         }
-
-        // A dictionary containing the time zone names.
-        private static Dictionary<string, int> timeZoneNames;
 
         /// <summary>
         /// Constructs a dictionary containing the names of all the time zones and a mapping to the

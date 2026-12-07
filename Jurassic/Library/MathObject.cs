@@ -273,9 +273,6 @@ namespace Jurassic.Library
             return Math.Pow(@base, exponent);
         }
 
-        private static object randomNumberGeneratorLock = new object();
-        private static Random randomNumberGenerator;
-
         /// <summary>
         /// Returns a pseudorandom number between 0 and 1.
         /// </summary>
@@ -286,12 +283,8 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "random")]
         public static double Random()
         {
-            lock (randomNumberGeneratorLock)
-            {
-                if (randomNumberGenerator == null)
-                    randomNumberGenerator = new Random();
-                return randomNumberGenerator.NextDouble();
-            }
+            // Random.Shared is thread-safe without a lock (a generator per thread).
+            return System.Random.Shared.NextDouble();
         }
 
         /// <summary>

@@ -72,9 +72,10 @@ namespace Benchmarker
             }
 
             Console.WriteLine($"First engine: {coldEngineMs:n1} ms, first script: {coldScriptMs:n1} ms");
-            Console.WriteLine($"{benchmarks.Count} benchmarks, {warmup} warm-up and {iterations} measured iterations each; median times in ms.");
+            Console.WriteLine($"{benchmarks.Count} benchmarks, {warmup} warm-up and {iterations} measured iterations each; median times in ms,");
+            Console.WriteLine("median allocations of the run phase in KB and its gen0/gen1/gen2 collections.");
             Console.WriteLine();
-            Console.WriteLine($"{"benchmark",-44} {"compile",9} {"first",9} {"run",9}");
+            Console.WriteLine($"{"benchmark",-44} {"compile",9} {"first",9} {"run",9} {"run KB",11} {"run GCs",9}");
 
             var results = new List<(Benchmark Benchmark, Dictionary<string, PhaseResult> Phases, string Error)>();
             int failures = 0;
@@ -89,13 +90,13 @@ namespace Benchmarker
                         GC.Collect();
                         GC.WaitForPendingFinalizers();
                         bool measured = i >= warmup;
-                        benchmark.RunIteration((phase, ms) =>
+                        benchmark.RunIteration((phase, measurement) =>
                         {
                             if (!measured)
                                 return;
                             if (!phases.TryGetValue(phase, out var result))
                                 phases.Add(phase, result = new PhaseResult());
-                            result.Samples.Add(ms);
+                            result.Add(measurement);
                         });
                     }
                 }
@@ -108,7 +109,12 @@ namespace Benchmarker
                 if (error != null)
                     Console.WriteLine($"{benchmark.FullName,-44} FAILED {error}");
                 else
-                    Console.WriteLine($"{benchmark.FullName,-44} {Format(phases, "compile"),9} {Format(phases, "first"),9} {Format(phases, "run"),9}");
+                {
+                    phases.TryGetValue("run", out var run);
+                    string kb = run == null ? "" : (run.AllocatedBytes / 1024.0).ToString("n0");
+                    string gcs = run == null ? "" : $"{run.Gen0}/{run.Gen1}/{run.Gen2}";
+                    Console.WriteLine($"{benchmark.FullName,-44} {Format(phases, "compile"),9} {Format(phases, "first"),9} {Format(phases, "run"),9} {kb,11} {gcs,9}");
+                }
             }
 
             // Totals per suite (sums of the medians).
@@ -116,7 +122,11 @@ namespace Benchmarker
             foreach (var group in results.Where(r => r.Error == null).GroupBy(r => r.Benchmark.Suite))
             {
                 double Sum(string phase) => group.Sum(r => r.Phases.TryGetValue(phase, out var p) ? p.Median : 0);
-                Console.WriteLine($"{"total " + group.Key,-44} {Sum("compile"),9:n1} {Sum("first"),9:n1} {Sum("run"),9:n1}");
+                double runKB = group.Sum(r => r.Phases.TryGetValue("run", out var p) ? p.AllocatedBytes / 1024.0 : 0);
+                long runGen0 = group.Sum(r => r.Phases.TryGetValue("run", out var p) ? p.Gen0 : 0);
+                long runGen1 = group.Sum(r => r.Phases.TryGetValue("run", out var p) ? p.Gen1 : 0);
+                long runGen2 = group.Sum(r => r.Phases.TryGetValue("run", out var p) ? p.Gen2 : 0);
+                Console.WriteLine($"{"total " + group.Key,-44} {Sum("compile"),9:n1} {Sum("first"),9:n1} {Sum("run"),9:n1} {runKB,11:n0} {$"{runGen0}/{runGen1}/{runGen2}",9}");
             }
             if (failures > 0)
                 Console.WriteLine($"{failures} benchmark(s) failed.");
@@ -125,7 +135,7 @@ namespace Benchmarker
             {
                 var report = new
                 {
-                    schema = 2,
+                    schema = 3,
                     runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
                     os = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
                     timestamp = DateTimeOffset.UtcNow,
@@ -145,6 +155,10 @@ namespace Benchmarker
                             mean = p.Value.Mean,
                             stdDev = p.Value.StandardDeviation,
                             samples = p.Value.Samples,
+                            allocatedBytes = p.Value.AllocatedBytes,
+                            gen0 = p.Value.Gen0,
+                            gen1 = p.Value.Gen1,
+                            gen2 = p.Value.Gen2,
                         }),
                     }).ToArray(),
                 };

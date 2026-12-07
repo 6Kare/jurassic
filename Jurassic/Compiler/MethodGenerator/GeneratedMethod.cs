@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 
 namespace Jurassic.Compiler
@@ -60,6 +61,16 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets the names of the parameters of the function with this body (shared by
+        /// all the function objects created from it, so it is read-only), or <c>null</c>.
+        /// </summary>
+        public IList<string> ArgumentNames
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
         /// Gets or sets the disassembled IL code for the method.
         /// </summary>
         public string DisassembledIL
@@ -70,7 +81,9 @@ namespace Jurassic.Compiler
 
 
 
-        private static Dictionary<long, WeakReference> generatedMethodCache;
+        // Read without a lock (a function object is created from it each time a function
+        // expression or declaration is evaluated); written under cacheLock.
+        private static readonly ConcurrentDictionary<long, WeakReference> generatedMethodCache = new ConcurrentDictionary<long, WeakReference>();
         private static object cacheLock = new object();
         private static long generatedMethodID;
         private const int compactGeneratedCacheCount = 100;
@@ -82,18 +95,13 @@ namespace Jurassic.Compiler
         /// <returns> A <c>GeneratedMethodInfo</c> instance. </returns>
         public static GeneratedMethod Load(long id)
         {
-            lock (cacheLock)
-            {
-                if (generatedMethodCache == null)
-                    throw new InvalidOperationException("Internal error: no generated method cache available.");
-                WeakReference generatedMethodReference;
-                if (generatedMethodCache.TryGetValue(id, out generatedMethodReference) == false)
-                    throw new InvalidOperationException(string.Format("Internal error: generated method {0} was garbage collected.", id));
-                var generatedMethod = (GeneratedMethod)generatedMethodReference.Target;
-                if (generatedMethod == null)
-                    throw new InvalidOperationException(string.Format("Internal error: generated method {0} was garbage collected.", id));
-                return generatedMethod;
-            }
+            WeakReference generatedMethodReference;
+            if (generatedMethodCache.TryGetValue(id, out generatedMethodReference) == false)
+                throw new InvalidOperationException(string.Format("Internal error: generated method {0} was garbage collected.", id));
+            var generatedMethod = (GeneratedMethod)generatedMethodReference.Target;
+            if (generatedMethod == null)
+                throw new InvalidOperationException(string.Format("Internal error: generated method {0} was garbage collected.", id));
+            return generatedMethod;
         }
 
         /// <summary>
@@ -107,14 +115,10 @@ namespace Jurassic.Compiler
                 throw new ArgumentNullException(nameof(generatedMethod));
             lock (cacheLock)
             {
-                // Create a cache (if it hasn't already been created).
-                if (generatedMethodCache == null)
-                    generatedMethodCache = new Dictionary<long, WeakReference>();
-
                 // Create a weak reference to the generated method and add it to the cache.
                 long id = generatedMethodID;
                 var weakReference = new WeakReference(generatedMethod);
-                generatedMethodCache.Add(id, weakReference);
+                generatedMethodCache[id] = weakReference;
 
                 // Increment the ID for next time.
                 generatedMethodID++;
@@ -128,8 +132,8 @@ namespace Jurassic.Compiler
                     foreach (var pair in generatedMethodCache)
                         if (pair.Value.Target == null)
                             expiredIDs.Add(pair.Key);
-                    foreach (int expiredID in expiredIDs)
-                        generatedMethodCache.Remove(expiredID);
+                    foreach (long expiredID in expiredIDs)
+                        generatedMethodCache.TryRemove(expiredID, out _);
                 }
 
                 // Return the ID that was allocated.

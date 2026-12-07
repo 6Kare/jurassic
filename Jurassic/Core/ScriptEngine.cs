@@ -1594,7 +1594,7 @@ namespace Jurassic
         //     STACK TRACE SUPPORT
         //_________________________________________________________________________________________
 
-        private class StackFrame
+        private struct StackFrame
         {
             public string Path;
             public string Function;
@@ -1608,7 +1608,10 @@ namespace Jurassic
             NewOperator,
         }
 
-        private Stack<StackFrame> stackFrames = new Stack<StackFrame>();
+        // The javascript call stack: the frames are structs in an array that grows as needed,
+        // so that a function call does not allocate.
+        private StackFrame[] stackFrames = new StackFrame[16];
+        private int stackFrameCount;
 
         /// <summary>
         /// Creates a stack trace.
@@ -1626,16 +1629,18 @@ namespace Jurassic
                 result.Append(": ");
                 result.Append(message);
             }
-            StackFrame[] stackFrameArray = this.stackFrames.ToArray();
+            // The frames, from the innermost to the outermost.
+            var stackFrameArray = this.stackFrames;
+            int top = this.stackFrameCount - 1;
             if (path != null || function != null || line != 0)
             {
-                CallType callType = stackFrameArray.Length > 0 ? stackFrameArray[0].CallType : CallType.MethodCall;
+                CallType callType = top >= 0 ? stackFrameArray[top].CallType : CallType.MethodCall;
                 AppendStackFrame(result, path, function, line, callType);
             }
-            for (int i = 0; i < stackFrameArray.Length; i++)
+            for (int i = top; i >= 0; i--)
             {
                 var frame = stackFrameArray[i];
-                CallType callType = stackFrameArray.Length > i + 1 ? stackFrameArray[i + 1].CallType : CallType.MethodCall;
+                CallType callType = i > 0 ? stackFrameArray[i - 1].CallType : CallType.MethodCall;
                 AppendStackFrame(result, frame.Path, frame.Function, frame.Line, callType);
             }
             return result.ToString();
@@ -1696,9 +1701,17 @@ namespace Jurassic
         internal void PushStackFrame(string path, string function, int line, CallType callType)
         {
             // Check the allowed recursion depth.
-            if (this.RecursionDepthLimit > 0 && this.stackFrames.Count >= this.RecursionDepthLimit)
+            int count = this.stackFrameCount;
+            if (this.RecursionDepthLimit > 0 && count >= this.RecursionDepthLimit)
                 throw new StackOverflowException("The allowed recursion depth of the script engine has been exceeded.");
-            this.stackFrames.Push(new StackFrame() { Path = path, Function = function, Line = line, CallType = callType });
+            if (count == this.stackFrames.Length)
+                System.Array.Resize(ref this.stackFrames, count * 2);
+            ref var frame = ref this.stackFrames[count];
+            frame.Path = path;
+            frame.Function = function;
+            frame.Line = line;
+            frame.CallType = callType;
+            this.stackFrameCount = count + 1;
         }
 
         /// <summary>
@@ -1706,7 +1719,8 @@ namespace Jurassic
         /// </summary>
         internal void PopStackFrame()
         {
-            this.stackFrames.Pop();
+            // The references are cleared so that the strings can be collected.
+            this.stackFrames[--this.stackFrameCount] = default;
         }
 
         /// <summary>
