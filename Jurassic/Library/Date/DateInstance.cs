@@ -93,6 +93,10 @@ namespace Jurassic.Library
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
             result.InitializeProperties(properties);
+
+            // Date.prototype[Symbol.toPrimitive] is not writable.
+            var toPrimitive = result.GetOwnPropertyDescriptor(Symbol.ToPrimitive);
+            result.DefineProperty(Symbol.ToPrimitive, new PropertyDescriptor(toPrimitive.Value, PropertyAttributes.Configurable), throwOnError: true);
             return result;
         }
 
@@ -331,7 +335,6 @@ namespace Jurassic.Library
         /// <param name="year"> The 4 digit year. </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setFullYear", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetFullYear(double year)
         {
             return SetDateComponents(DateComponent.Year, DateTimeKind.Local, year);
@@ -344,7 +347,6 @@ namespace Jurassic.Library
         /// <param name="month"> The month (0-11). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setFullYear", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetFullYear(double year, double month)
         {
             return SetDateComponents(DateComponent.Year, DateTimeKind.Local, year, month);
@@ -358,7 +360,6 @@ namespace Jurassic.Library
         /// <param name="day"> The day of the month (1-31). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setFullYear", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetFullYear(double year, double month, double day)
         {
             return SetDateComponents(DateComponent.Year, DateTimeKind.Local, year, month, day);
@@ -370,7 +371,6 @@ namespace Jurassic.Library
         /// <param name="year"> The year.  Numbers less than 100 will be assumed to be  </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Deprecated = true, Name = "setYear", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetYear(double year)
         {
             return SetDateComponents(DateComponent.Year, DateTimeKind.Local, year >= 0 && year < 100 ? year + 1900 : year);
@@ -382,7 +382,6 @@ namespace Jurassic.Library
         /// <param name="month"> The month (0-11). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setMonth", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetMonth(double month)
         {
             return SetDateComponents(DateComponent.Month, DateTimeKind.Local, month);
@@ -395,7 +394,6 @@ namespace Jurassic.Library
         /// <param name="day"> The day of the month (1-31). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setMonth", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetMonth(double month, double day)
         {
             return SetDateComponents(DateComponent.Month, DateTimeKind.Local, month, day);
@@ -407,7 +405,6 @@ namespace Jurassic.Library
         /// <param name="day"> The day of the month (1-31). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setDate", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetDate(double day)
         {
             return SetDateComponents(DateComponent.Day, DateTimeKind.Local, day);
@@ -419,7 +416,6 @@ namespace Jurassic.Library
         /// <param name="hour"> The number of hours since midnight (0-23). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setHours", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetHours(double hour)
         {
             return SetDateComponents(DateComponent.Hour, DateTimeKind.Local, hour);
@@ -432,7 +428,6 @@ namespace Jurassic.Library
         /// <param name="minute"> The number of minutes since the hour (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setHours", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetHours(double hour, double minute)
         {
             return SetDateComponents(DateComponent.Hour, DateTimeKind.Local, hour, minute);
@@ -446,7 +441,6 @@ namespace Jurassic.Library
         /// <param name="second"> The number of seconds since the minute (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setHours", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetHours(double hour, double minute, double second)
         {
             return SetDateComponents(DateComponent.Hour, DateTimeKind.Local, hour, minute, second);
@@ -461,7 +455,6 @@ namespace Jurassic.Library
         /// <param name="millisecond"> The number of milliseconds since the second (0-999). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setHours", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetHours(double hour, double minute, double second, double millisecond)
         {
             return SetDateComponents(DateComponent.Hour, DateTimeKind.Local, hour, minute, second, millisecond);
@@ -473,7 +466,6 @@ namespace Jurassic.Library
         /// <param name="minute"> The number of minutes since the hour (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setMinutes", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetMinutes(double minute)
         {
             return SetDateComponents(DateComponent.Minute, DateTimeKind.Local, minute);
@@ -486,7 +478,6 @@ namespace Jurassic.Library
         /// <param name="second"> The number of seconds since the minute (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setMinutes", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetMinutes(double minute, double second)
         {
             return SetDateComponents(DateComponent.Minute, DateTimeKind.Local, minute, second);
@@ -500,7 +491,6 @@ namespace Jurassic.Library
         /// <param name="millisecond"> The number of milliseconds since the second (0-999). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setMinutes", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetMinutes(double minute, double second, double millisecond)
         {
             return SetDateComponents(DateComponent.Minute, DateTimeKind.Local, minute, second, millisecond);
@@ -512,7 +502,6 @@ namespace Jurassic.Library
         /// <param name="second"> The number of seconds since the minute (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setSeconds", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetSeconds(double second)
         {
             return SetDateComponents(DateComponent.Second, DateTimeKind.Local, second);
@@ -525,7 +514,6 @@ namespace Jurassic.Library
         /// <param name="millisecond"> The number of milliseconds since the second (0-999). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setSeconds", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetSeconds(double second, double millisecond)
         {
             return SetDateComponents(DateComponent.Second, DateTimeKind.Local, second, millisecond);
@@ -537,7 +525,6 @@ namespace Jurassic.Library
         /// <param name="millisecond"> The number of milliseconds since the second (0-999). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setMilliseconds", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetMilliseconds(double millisecond)
         {
             return SetDateComponents(DateComponent.Millisecond, DateTimeKind.Local, millisecond);
@@ -549,7 +536,6 @@ namespace Jurassic.Library
         /// <param name="year"> The 4 digit year. </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCFullYear", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCFullYear(double year)
         {
             return SetDateComponents(DateComponent.Year, DateTimeKind.Utc, year);
@@ -562,7 +548,6 @@ namespace Jurassic.Library
         /// <param name="month"> The month (0-11). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCFullYear", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCFullYear(double year, double month)
         {
             return SetDateComponents(DateComponent.Year, DateTimeKind.Utc, year, month);
@@ -576,7 +561,6 @@ namespace Jurassic.Library
         /// <param name="day"> The day of the month (1-31). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCFullYear", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCFullYear(double year, double month, double day)
         {
             return SetDateComponents(DateComponent.Year, DateTimeKind.Utc, year, month, day);
@@ -588,7 +572,6 @@ namespace Jurassic.Library
         /// <param name="month"> The month (0-11). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCMonth", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCMonth(double month)
         {
             return SetDateComponents(DateComponent.Month, DateTimeKind.Utc, month);
@@ -601,7 +584,6 @@ namespace Jurassic.Library
         /// <param name="day"> The day of the month (1-31). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCMonth", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCMonth(double month, double day)
         {
             return SetDateComponents(DateComponent.Month, DateTimeKind.Utc, month, day);
@@ -613,7 +595,6 @@ namespace Jurassic.Library
         /// <param name="day"> The day of the month (1-31). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCDate", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCDate(double day)
         {
             return SetDateComponents(DateComponent.Day, DateTimeKind.Utc, day);
@@ -625,7 +606,6 @@ namespace Jurassic.Library
         /// <param name="hour"> The number of hours since midnight (0-23). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCHours", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCHours(double hour)
         {
             return SetDateComponents(DateComponent.Hour, DateTimeKind.Utc, hour);
@@ -638,7 +618,6 @@ namespace Jurassic.Library
         /// <param name="minute"> The number of minutes since the hour (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCHours", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCHours(double hour, double minute)
         {
             return SetDateComponents(DateComponent.Hour, DateTimeKind.Utc, hour, minute);
@@ -652,7 +631,6 @@ namespace Jurassic.Library
         /// <param name="second"> The number of seconds since the minute (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCHours", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCHours(double hour, double minute, double second)
         {
             return SetDateComponents(DateComponent.Hour, DateTimeKind.Utc, hour, minute, second);
@@ -667,7 +645,6 @@ namespace Jurassic.Library
         /// <param name="millisecond"> The number of milliseconds since the second (0-999). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCHours", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCHours(double hour, double minute, double second, double millisecond)
         {
             return SetDateComponents(DateComponent.Hour, DateTimeKind.Utc, hour, minute, second, millisecond);
@@ -679,7 +656,6 @@ namespace Jurassic.Library
         /// <param name="minute"> The number of minutes since the hour (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCMinutes", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCMinutes(double minute)
         {
             return SetDateComponents(DateComponent.Minute, DateTimeKind.Utc, minute);
@@ -692,7 +668,6 @@ namespace Jurassic.Library
         /// <param name="second"> The number of seconds since the minute (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCMinutes", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCMinutes(double minute, double second)
         {
             return SetDateComponents(DateComponent.Minute, DateTimeKind.Utc, minute, second);
@@ -706,7 +681,6 @@ namespace Jurassic.Library
         /// <param name="millisecond"> The number of milliseconds since the second (0-999). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCMinutes", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCMinutes(double minute, double second, double millisecond)
         {
             return SetDateComponents(DateComponent.Minute, DateTimeKind.Utc, minute, second, millisecond);
@@ -718,7 +692,6 @@ namespace Jurassic.Library
         /// <param name="second"> The number of seconds since the minute (0-59). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCSeconds", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCSeconds(double second)
         {
             return SetDateComponents(DateComponent.Second, DateTimeKind.Utc, second);
@@ -731,7 +704,6 @@ namespace Jurassic.Library
         /// <param name="millisecond"> The number of milliseconds since the second (0-999). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCSeconds", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCSeconds(double second, double millisecond)
         {
             return SetDateComponents(DateComponent.Second, DateTimeKind.Utc, second, millisecond);
@@ -743,11 +715,133 @@ namespace Jurassic.Library
         /// <param name="millisecond"> The number of milliseconds since the second (0-999). </param>
         /// <returns> The number of milliseconds elapsed since January 1, 1970, 00:00:00 UTC for
         /// the new date. </returns>
-        [JSInternalFunction(Name = "setUTCMilliseconds", Flags = JSFunctionFlags.MutatesThisObject)]
         public double SetUTCMilliseconds(double millisecond)
         {
             return SetDateComponents(DateComponent.Millisecond, DateTimeKind.Utc, millisecond);
         }
+
+        //     JAVASCRIPT SETTERS
+        //_________________________________________________________________________________________
+
+        // The JavaScript setters read the date value before the arguments are converted to
+        // numbers (which can run user code), and only convert the arguments that are present.
+
+        [JSInternalFunction(Name = "setFullYear", Flags = JSFunctionFlags.MutatesThisObject, Length = 3)]
+        private double SetFullYearJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Year, DateTimeKind.Local, 3, args);
+        }
+
+        [JSInternalFunction(Name = "setMonth", Flags = JSFunctionFlags.MutatesThisObject, Length = 2)]
+        private double SetMonthJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Month, DateTimeKind.Local, 2, args);
+        }
+
+        [JSInternalFunction(Name = "setDate", Flags = JSFunctionFlags.MutatesThisObject, Length = 1)]
+        private double SetDateJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Day, DateTimeKind.Local, 1, args);
+        }
+
+        [JSInternalFunction(Name = "setHours", Flags = JSFunctionFlags.MutatesThisObject, Length = 4)]
+        private double SetHoursJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Hour, DateTimeKind.Local, 4, args);
+        }
+
+        [JSInternalFunction(Name = "setMinutes", Flags = JSFunctionFlags.MutatesThisObject, Length = 3)]
+        private double SetMinutesJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Minute, DateTimeKind.Local, 3, args);
+        }
+
+        [JSInternalFunction(Name = "setSeconds", Flags = JSFunctionFlags.MutatesThisObject, Length = 2)]
+        private double SetSecondsJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Second, DateTimeKind.Local, 2, args);
+        }
+
+        [JSInternalFunction(Name = "setMilliseconds", Flags = JSFunctionFlags.MutatesThisObject, Length = 1)]
+        private double SetMillisecondsJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Millisecond, DateTimeKind.Local, 1, args);
+        }
+
+        [JSInternalFunction(Name = "setUTCFullYear", Flags = JSFunctionFlags.MutatesThisObject, Length = 3)]
+        private double SetUTCFullYearJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Year, DateTimeKind.Utc, 3, args);
+        }
+
+        [JSInternalFunction(Name = "setUTCMonth", Flags = JSFunctionFlags.MutatesThisObject, Length = 2)]
+        private double SetUTCMonthJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Month, DateTimeKind.Utc, 2, args);
+        }
+
+        [JSInternalFunction(Name = "setUTCDate", Flags = JSFunctionFlags.MutatesThisObject, Length = 1)]
+        private double SetUTCDateJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Day, DateTimeKind.Utc, 1, args);
+        }
+
+        [JSInternalFunction(Name = "setUTCHours", Flags = JSFunctionFlags.MutatesThisObject, Length = 4)]
+        private double SetUTCHoursJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Hour, DateTimeKind.Utc, 4, args);
+        }
+
+        [JSInternalFunction(Name = "setUTCMinutes", Flags = JSFunctionFlags.MutatesThisObject, Length = 3)]
+        private double SetUTCMinutesJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Minute, DateTimeKind.Utc, 3, args);
+        }
+
+        [JSInternalFunction(Name = "setUTCSeconds", Flags = JSFunctionFlags.MutatesThisObject, Length = 2)]
+        private double SetUTCSecondsJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Second, DateTimeKind.Utc, 2, args);
+        }
+
+        [JSInternalFunction(Name = "setUTCMilliseconds", Flags = JSFunctionFlags.MutatesThisObject, Length = 1)]
+        private double SetUTCMillisecondsJS(params object[] args)
+        {
+            return SetDateComponents(DateComponent.Millisecond, DateTimeKind.Utc, 1, args);
+        }
+
+        [JSInternalFunction(Deprecated = true, Name = "setYear", Flags = JSFunctionFlags.MutatesThisObject, Length = 1)]
+        private double SetYearJS(object year)
+        {
+            var dateValue = this.value;
+            double y = TypeConverter.ToNumber(year);
+            this.value = dateValue;
+            if (double.IsNaN(y))
+            {
+                this.value = InvalidDate;
+                return double.NaN;
+            }
+            y = double.IsInfinity(y) ? y : Math.Truncate(y);
+            return SetDateComponents(DateComponent.Year, DateTimeKind.Local, y >= 0 && y <= 99 ? y + 1900 : y);
+        }
+
+        /// <summary>
+        /// Converts the present arguments to numbers, then sets the date components starting
+        /// with <paramref name="firstComponent"/> using the date value read before the conversion.
+        /// </summary>
+        private double SetDateComponents(DateComponent firstComponent, DateTimeKind localOrUniversal, int maxCount, object[] args)
+        {
+            var dateValue = this.value;
+            int count = Math.Max(1, Math.Min(args.Length, maxCount));
+            var componentValues = new double[count];
+            for (int i = 0; i < count; i++)
+                componentValues[i] = TypeConverter.ToNumber(i < args.Length ? args[i] : Undefined.Value);
+            if (dateValue == InvalidDate && firstComponent != DateComponent.Year)
+                return double.NaN;
+            this.value = dateValue;
+            return SetDateComponents(firstComponent, localOrUniversal, componentValues);
+        }
+
 
         /// <summary>
         /// Sets the date and time value of ths date.
@@ -857,9 +951,9 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "toString", Flags = JSFunctionFlags.HasThisObject)]
         public static string ToString(object thisRef)
         {
-            // As of ES6, this method is generic.
+            // As of ES2018, the this value must be a Date.
             if ((thisRef is DateInstance) == false)
-                return "Invalid Date";
+                throw new JavaScriptException(ErrorType.TypeError, "Date.prototype.toString called on an object that is not a Date.");
 
             var instance = (DateInstance)thisRef;
             if (instance.value == InvalidDate)
@@ -916,14 +1010,17 @@ namespace Jurassic.Library
         /// <param name="hint"> Specifies the conversion behaviour.  Must be "default", "string" or "number". </param>
         /// <returns></returns>
         [JSInternalFunction(Name = "@@toPrimitive", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject, RequiredArgumentCount = 1)]
-        private static object ToPrimitive(ScriptEngine engine, ObjectInstance thisObj, string hint)
+        private static object ToPrimitive(ScriptEngine engine, object thisObj, object hint)
         {
-            // This behaviour differs from the standard behaviour only in that the "default" hint
-            // results in a conversion to a string, not a number.
-            if (hint == "default" || hint == "string")
-                return thisObj.GetPrimitiveValuePreES6(PrimitiveTypeHint.String);
-            if (hint == "number")
-                return thisObj.GetPrimitiveValuePreES6(PrimitiveTypeHint.Number);
+            if (!(thisObj is ObjectInstance obj))
+                throw new JavaScriptException(ErrorType.TypeError, "Date.prototype[Symbol.toPrimitive] called on a non-object.");
+
+            // The "default" hint results in a conversion to a string, not a number.
+            var hintString = hint is string || hint is ConcatenatedString ? hint.ToString() : null;
+            if (hintString == "default" || hintString == "string")
+                return obj.GetPrimitiveValuePreES6(PrimitiveTypeHint.String);
+            if (hintString == "number")
+                return obj.GetPrimitiveValuePreES6(PrimitiveTypeHint.Number);
             throw new JavaScriptException(ErrorType.TypeError, "Invalid type hint.");
         }
 
@@ -1057,6 +1154,14 @@ namespace Jurassic.Library
         /// the new date. </returns>
         private double SetDateComponents(DateComponent firstComponent, DateTimeKind localOrUniversal, params double[] componentValues)
         {
+            // An invalid date stays invalid, except that setting the year starts from +0.
+            if (this.value == InvalidDate)
+            {
+                if (firstComponent != DateComponent.Year)
+                    return double.NaN;
+                this.value = new DateTime(1970, 1, 1, 0, 0, 0, localOrUniversal);
+            }
+
             // Convert the date to local or universal time.
             switch (localOrUniversal)
             {

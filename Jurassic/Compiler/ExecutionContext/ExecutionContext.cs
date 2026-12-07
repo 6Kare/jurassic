@@ -71,8 +71,50 @@ namespace Jurassic.Compiler
         /// <returns> A new execution context instance. </returns>
         internal static ExecutionContext CreateDerivedContext(ScriptEngine engine, RuntimeScope parentScope, UserDefinedFunction executingFunction, FunctionInstance newTarget, ObjectInstance functionContainer)
         {
-            return new ExecutionContext(engine, parentScope, BindingStatus.Uninitialized, null, executingFunction, newTarget, functionContainer);
+            return new ExecutionContext(engine, parentScope, BindingStatus.Uninitialized, null, executingFunction, newTarget, functionContainer)
+            {
+                IsDerivedConstructor = true
+            };
         }
+
+        /// <summary>
+        /// Creates an execution context for direct eval code. The 'this' value, 'super' and
+        /// 'new.target' come from the code that called eval().
+        /// </summary>
+        /// <param name="engine"> A script engine. </param>
+        /// <param name="parentScope"> The scope that was active when eval() was called. </param>
+        /// <param name="callerContext"> The execution context of the code that called eval(). </param>
+        /// <returns> A new execution context instance. </returns>
+        internal static ExecutionContext CreateDirectEvalContext(ScriptEngine engine, RuntimeScope parentScope, ExecutionContext callerContext)
+        {
+            if (callerContext == null)
+                throw new ArgumentNullException(nameof(callerContext));
+            return new ExecutionContext(engine, parentScope, BindingStatus.Lexical, null, null, callerContext.NewTarget, callerContext.FunctionContainer)
+            {
+                lexicalContext = callerContext
+            };
+        }
+
+        /// <summary>
+        /// Gets the execution context that provides the 'this' value: the context of the
+        /// enclosing non-arrow function (or the global code), for arrow functions and direct
+        /// eval code.
+        /// </summary>
+        internal ExecutionContext ThisContext
+        {
+            get
+            {
+                var context = this;
+                while (context.ThisBindingStatus == BindingStatus.Lexical)
+                    context = context.lexicalContext;
+                return context;
+            }
+        }
+
+        /// <summary>
+        /// Indicates whether this is the context of a derived class constructor.
+        /// </summary>
+        internal bool IsDerivedConstructor { get; private set; }
 
         /// <summary>
         /// Creates an execution context for a call to an arrow function. The 'this' value,
@@ -188,8 +230,22 @@ namespace Jurassic.Compiler
                 // An arrow function uses the home object of the enclosing function.
                 if (ThisBindingStatus == BindingStatus.Lexical)
                     return lexicalContext.SuperValue;
+
+                // A super property reference gets the 'this' value first, which throws in a
+                // derived constructor before super() is called.
+                if (ThisBindingStatus == BindingStatus.Uninitialized)
+                    throw new JavaScriptException(ErrorType.ReferenceError, "Must call super constructor in derived class before accessing 'this'.");
                 return (HomeObject ?? FunctionContainer)?.Prototype;
             }
+        }
+
+        /// <summary>
+        /// The base of a super property reference: <see cref="SuperValue"/>, or null if the
+        /// home object has no prototype (accessing a property of it throws a TypeError).
+        /// </summary>
+        internal object SuperBase
+        {
+            get { return (object)SuperValue ?? Null.Value; }
         }
 
         /// <summary>

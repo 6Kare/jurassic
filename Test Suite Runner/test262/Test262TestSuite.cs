@@ -548,6 +548,16 @@ namespace Jurassic.TestSuiteRunner
             ((ObjectInstance)engine.GetGlobalValue("$262"))["evalScript"] = new ClrStubFunction(engine, "evalScript", 1,
                 (e, thisObj, args) => e.Evaluate(TypeConverter.ToString(args.Length > 0 ? args[0] : Undefined.Value)));
 
+            // detachArrayBuffer detaches an ArrayBuffer (DetachArrayBuffer).
+            ((ObjectInstance)engine.GetGlobalValue("$262"))["detachArrayBuffer"] = new ClrStubFunction(engine, "detachArrayBuffer", 1,
+                (e, thisObj, args) =>
+                {
+                    if (!(args.Length > 0 && args[0] is ArrayBufferInstance buffer))
+                        throw new JavaScriptException(ErrorType.TypeError, "Not an ArrayBuffer.");
+                    buffer.Detach();
+                    return Null.Value;
+                });
+
             try
             {
                 engine.Execute(request.Script);

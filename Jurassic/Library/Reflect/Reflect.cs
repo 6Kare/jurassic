@@ -38,9 +38,11 @@ namespace Jurassic.Library
         /// <param name="argumentsList"> An array-like object specifying the arguments with which target should be called. </param>
         /// <returns> The result of calling the given target function with the specified this value and arguments. </returns>
         [JSInternalFunction(Name = "apply")]
-        public static object Apply(FunctionInstance target, object thisArgument, ObjectInstance argumentsList)
+        public static object Apply(FunctionInstance target, object thisArgument, object argumentsList)
         {
-            return target.CallLateBound(thisArgument, TypeUtilities.CreateListFromArrayLike(argumentsList));
+            if (!(argumentsList is ObjectInstance argumentsObject))
+                throw new JavaScriptException(ErrorType.TypeError, "Reflect.apply: the arguments list is not an object.");
+            return target.CallLateBound(thisArgument, TypeUtilities.CreateListFromArrayLike(argumentsObject));
         }
 
         /// <summary>
@@ -51,11 +53,20 @@ namespace Jurassic.Library
         /// <param name="newTarget"> The constructor whose prototype should be used. See also the new.target operator. If newTarget is not present, its value defaults to target. </param>
         /// <returns> A new instance of target (or newTarget, if present), initialized by target as a constructor with the given argumentsList. </returns>
         [JSInternalFunction(Name = "construct", Length = 2)]
-        public static object Construct(FunctionInstance target, ObjectInstance argumentsList, FunctionInstance newTarget = null)
+        public static object Construct(object target, object argumentsList, params object[] newTarget)
         {
-            if (newTarget == null)
-                newTarget = target;
-            return target.ConstructLateBound(newTarget, TypeUtilities.CreateListFromArrayLike(argumentsList));
+            if (!(target is FunctionInstance targetFunction) || !targetFunction.IsConstructor)
+                throw new JavaScriptException(ErrorType.TypeError, "Reflect.construct: the target is not a constructor.");
+            var newTargetFunction = targetFunction;
+            if (newTarget.Length > 0)
+            {
+                newTargetFunction = newTarget[0] as FunctionInstance;
+                if (newTargetFunction == null || !newTargetFunction.IsConstructor)
+                    throw new JavaScriptException(ErrorType.TypeError, "Reflect.construct: new.target is not a constructor.");
+            }
+            if (!(argumentsList is ObjectInstance argumentsObject))
+                throw new JavaScriptException(ErrorType.TypeError, "Reflect.construct: the arguments list is not an object.");
+            return targetFunction.ConstructLateBound(newTargetFunction, TypeUtilities.CreateListFromArrayLike(argumentsObject));
         }
 
         /// <summary>
@@ -242,14 +253,13 @@ namespace Jurassic.Library
         /// <param name="receiver"> The value of this provided for the call to target if a setter is encountered. </param>
         /// <returns> A Boolean indicating whether or not setting the property was successful. </returns>
         [JSInternalFunction(Name = "set", Length = 3)]
-        public static bool Set(object target, object propertyKey, object value, object receiver = null)
+        public static bool Set(object target, object propertyKey, object value, params object[] receiver)
         {
             if (target is ObjectInstance targetObjectInstance)
             {
                 propertyKey = TypeConverter.ToPropertyKey(propertyKey);
-                if (receiver == null)
-                    receiver = targetObjectInstance;
-                return targetObjectInstance.SetPropertyValue(propertyKey, value, receiver, throwOnError: false);
+                object receiverValue = receiver.Length > 0 ? receiver[0] ?? Undefined.Value : targetObjectInstance;
+                return targetObjectInstance.SetPropertyValue(propertyKey, value, receiverValue, throwOnError: false);
             }
             throw new JavaScriptException(ErrorType.TypeError, "Reflect.set called on non-object.");
         }

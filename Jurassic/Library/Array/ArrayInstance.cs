@@ -108,7 +108,8 @@ namespace Jurassic.Library
         /// <param name="constructor"> A reference to the constructor that owns the prototype. </param>
         internal static ObjectInstance CreatePrototype(ScriptEngine engine, ArrayConstructor constructor)
         {
-            var result = engine.Object.Construct();
+            // Array.prototype is itself an (empty) array.
+            var result = new ArrayInstance(engine.Object.InstancePrototype, 0, 0);
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
 
@@ -139,7 +140,9 @@ namespace Jurassic.Library
             unscopables["values"] = true;
             properties.Add(new PropertyNameAndValue(Symbol.Unscopables, unscopables, PropertyAttributes.Configurable));
 
-            result.InitializeProperties(properties);
+            // The array already has its length property.
+            foreach (var property in properties)
+                result.FastSetProperty(property.Key, property.Value, property.Attributes, overwriteAttributes: true);
             return result;
         }
 
@@ -480,8 +483,15 @@ namespace Jurassic.Library
         private bool SetInheritedElement(uint index, object value, object thisValue, bool throwOnError, out bool result)
         {
             result = true;
-            for (var prototype = this.Prototype; prototype != null && !(prototype is IProxyInstance); prototype = prototype.Prototype)
+            for (var prototype = this.Prototype; prototype != null; prototype = prototype.Prototype)
             {
+                // Proxies and typed arrays handle [[Set]] themselves, with this array as the
+                // receiver.
+                if (prototype is IProxyInstance || prototype is TypedArrayInstance)
+                {
+                    result = prototype.SetPropertyValue(index, value, thisValue, throwOnError);
+                    return true;
+                }
                 if (!prototype.MayHaveIndexedProperties)
                     continue;
                 var descriptor = prototype.GetOwnPropertyDescriptor(index);
@@ -607,6 +617,8 @@ namespace Jurassic.Library
         /// occurred; <c>true</c> otherwise. </returns>
         public override bool SetPropertyValue(uint index, object value, object thisValue, bool throwOnError)
         {
+            if (thisValue != null && thisValue != this)
+                return SetPropertyValueWithReceiver(index.ToString(), value, thisValue, throwOnError);
             value = value ?? Undefined.Value;
 
             // Fast path: overwrite an existing ordinary element.
@@ -2029,20 +2041,40 @@ namespace Jurassic.Library
         /// </summary>
         /// <returns> An array iterator object that contains the key/value pairs for each index in
         /// the array. </returns>
-        [JSInternalFunction(Name = "entries")]
         public ObjectInstance Entries()
         {
-            return new ArrayIterator(Engine.ArrayIteratorPrototype, this, ArrayIterator.Kind.KeyAndValue);
+            return Entries(this);
+        }
+
+        /// <summary>
+        /// Returns a new array iterator object that contains the key/value pairs for each index in
+        /// the array-like object.
+        /// </summary>
+        /// <param name="thisObj"> The array-like object. </param>
+        [JSInternalFunction(Name = "entries", Flags = JSFunctionFlags.HasThisObject)]
+        public static ObjectInstance Entries(ObjectInstance thisObj)
+        {
+            return new ArrayIterator(thisObj.Engine.ArrayIteratorPrototype, thisObj, ArrayIterator.Kind.KeyAndValue);
         }
 
         /// <summary>
         /// Returns a new array iterator object that contains the keys for each index in the array.
         /// </summary>
         /// <returns> An array iterator object that contains the keys for each index in the array. </returns>
-        [JSInternalFunction(Name = "keys")]
         public ObjectInstance Keys()
         {
-            return new ArrayIterator(Engine.ArrayIteratorPrototype, this, ArrayIterator.Kind.Key);
+            return Keys(this);
+        }
+
+        /// <summary>
+        /// Returns a new array iterator object that contains the keys for each index in the
+        /// array-like object.
+        /// </summary>
+        /// <param name="thisObj"> The array-like object. </param>
+        [JSInternalFunction(Name = "keys", Flags = JSFunctionFlags.HasThisObject)]
+        public static ObjectInstance Keys(ObjectInstance thisObj)
+        {
+            return new ArrayIterator(thisObj.Engine.ArrayIteratorPrototype, thisObj, ArrayIterator.Kind.Key);
         }
 
         /// <summary>
@@ -2051,10 +2083,20 @@ namespace Jurassic.Library
         /// </summary>
         /// <returns> An array iterator object that contains the values for each index in the
         /// array. </returns>
-        [JSInternalFunction(Name = "values")]
         public ObjectInstance Values()
         {
-            return new ArrayIterator(Engine.ArrayIteratorPrototype, this, ArrayIterator.Kind.Value);
+            return Values(this);
+        }
+
+        /// <summary>
+        /// Returns a new array iterator object that contains the values for each index in the
+        /// array-like object.
+        /// </summary>
+        /// <param name="thisObj"> The array-like object. </param>
+        [JSInternalFunction(Name = "values", Flags = JSFunctionFlags.HasThisObject)]
+        public static ObjectInstance Values(ObjectInstance thisObj)
+        {
+            return new ArrayIterator(thisObj.Engine.ArrayIteratorPrototype, thisObj, ArrayIterator.Kind.Value);
         }
 
         /// <summary>
@@ -2391,7 +2433,7 @@ namespace Jurassic.Library
         /// <param name="obj"> The array-like object. </param>
         /// <param name="index"> The array index. </param>
         /// <returns> The value of the element, or <c>undefined</c> if the element does not exist. </returns>
-        private static object GetElement(ObjectInstance obj, double index)
+        internal static object GetElement(ObjectInstance obj, double index)
         {
             object value = obj is ArrayInstance && index < uint.MaxValue ? obj.GetPropertyValue((uint)index) : obj.GetPropertyValue(IndexToKey(index));
             return value ?? Undefined.Value;
@@ -2403,7 +2445,7 @@ namespace Jurassic.Library
         /// <param name="obj"> The object to define the property on. </param>
         /// <param name="index"> The array index. </param>
         /// <param name="value"> The value of the new property. </param>
-        private static void CreateDataPropertyOrThrow(ObjectInstance obj, double index, object value)
+        internal static void CreateDataPropertyOrThrow(ObjectInstance obj, double index, object value)
         {
             if (obj is ArrayInstance array && !array.hasSpecialElements && index < uint.MaxValue && array.IsExtensible)
             {
@@ -2447,7 +2489,7 @@ namespace Jurassic.Library
         /// <param name="engine"> The script engine. </param>
         /// <param name="length"> The length of the new array. </param>
         /// <returns> A new array with the given length. </returns>
-        private static ArrayInstance ArrayCreate(ScriptEngine engine, double length)
+        internal static ArrayInstance ArrayCreate(ScriptEngine engine, double length)
         {
             if (length > uint.MaxValue)
                 throw new JavaScriptException(ErrorType.RangeError, "Invalid array length.");

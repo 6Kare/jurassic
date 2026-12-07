@@ -57,13 +57,13 @@ namespace UnitTests
                 RegExp.prototype.exec.call(obj, 'foobarbaz')[0] === 'baz' && obj.lastIndex === 9 && obj instanceof F;"));
 
             // The first parameter must be a constructor.
-            Assert.AreEqual("TypeError: undefined cannot be converted to an object", EvaluateExceptionMessage("Reflect.construct(Math)"));
+            Assert.AreEqual("TypeError: Reflect.construct: the target is not a constructor.", EvaluateExceptionMessage("Reflect.construct(Math)"));
             
             // The second parameter must be an object.
-            Assert.AreEqual("TypeError: undefined cannot be converted to an object", EvaluateExceptionMessage("Reflect.construct(Number)"));
+            Assert.AreEqual("TypeError: Reflect.construct: the arguments list is not an object.", EvaluateExceptionMessage("Reflect.construct(Number)"));
             
             // The third parameter must be undefined or a constructor.
-            Assert.AreEqual("TypeError: Incorrect argument type.", EvaluateExceptionMessage("Reflect.construct(Number, [5], Math)"));
+            Assert.AreEqual("TypeError: Reflect.construct: new.target is not a constructor.", EvaluateExceptionMessage("Reflect.construct(Number, [5], Math)"));
             
             // length
             Assert.AreEqual(2, Evaluate("Reflect.construct.length"));

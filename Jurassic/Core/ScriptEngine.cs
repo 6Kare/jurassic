@@ -65,6 +65,7 @@ namespace Jurassic
         private TypedArrayConstructor float64ArrayConstructor;
         private TypedArrayConstructor bigInt64ArrayConstructor;
         private TypedArrayConstructor bigUint64ArrayConstructor;
+        private TypedArrayConstructor float16ArrayConstructor;
 
         // Prototypes
         private ObjectInstance baseIteratorPrototype;
@@ -116,7 +117,7 @@ namespace Jurassic
             BigIntInstance.InitializePrototypeProperties(baseBigInt, this.bigIntConstructor);
             this.promiseConstructor = new PromiseConstructor(baseFunction);
             this.proxyConstructor = new ProxyConstructor(baseFunction);
-            this.reflectObject = new ReflectObject(baseFunction);
+            this.reflectObject = new ReflectObject(baseObject);
             this.regExpConstructor = new RegExpConstructor(baseFunction);
             this.setConstructor = new SetConstructor(baseFunction);
             this.stringConstructor = new StringConstructor(baseFunction);
@@ -148,6 +149,7 @@ namespace Jurassic
             this.float64ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.Float64Array);
             this.bigInt64ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.BigInt64Array);
             this.bigUint64ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.BigUint64Array);
+            this.float16ArrayConstructor = new TypedArrayConstructor(typedArrayConstructor, TypedArrayType.Float16Array);
 
             // Initialize the prototypes for the base of the prototype chain.
             ObjectInstance.InitializePrototypeProperties(baseObject, this.objectConstructor);
@@ -196,6 +198,7 @@ namespace Jurassic
             globalProperties.Add(new PropertyNameAndValue("Float64Array", this.float64ArrayConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("BigInt64Array", this.bigInt64ArrayConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("BigUint64Array", this.bigUint64ArrayConstructor, PropertyAttributes.NonEnumerable));
+            globalProperties.Add(new PropertyNameAndValue("Float16Array", this.float16ArrayConstructor, PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("parseFloat", numberConstructor["parseFloat"], PropertyAttributes.NonEnumerable));
             globalProperties.Add(new PropertyNameAndValue("parseInt", numberConstructor["parseInt"], PropertyAttributes.NonEnumerable));
             this.globalObject.InitializeProperties(globalProperties);
@@ -310,6 +313,16 @@ namespace Jurassic
         /// objects.
         /// </summary>
         internal FunctionInstance ThrowTypeError
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
+        /// The Function.prototype[Symbol.hasInstance] function, which the instanceof operator
+        /// does not need to call.
+        /// </summary>
+        internal FunctionInstance FunctionPrototypeHasInstance
         {
             get;
             set;
@@ -831,6 +844,39 @@ namespace Jurassic
         public TypedArrayConstructor BigUint64Array
         {
             get { return this.bigUint64ArrayConstructor; }
+        }
+
+        /// <summary>
+        /// Gets the built-in Float16Array object.
+        /// </summary>
+        public TypedArrayConstructor Float16Array
+        {
+            get { return this.float16ArrayConstructor; }
+        }
+
+        /// <summary>
+        /// Gets the built-in constructor for the given typed array type.
+        /// </summary>
+        /// <param name="type"> The typed array type. </param>
+        /// <returns> The constructor, e.g. Int8Array. </returns>
+        internal TypedArrayConstructor GetTypedArrayConstructor(TypedArrayType type)
+        {
+            switch (type)
+            {
+                case TypedArrayType.Int8Array: return this.int8ArrayConstructor;
+                case TypedArrayType.Uint8Array: return this.uint8ArrayConstructor;
+                case TypedArrayType.Uint8ClampedArray: return this.uint8ClampedArrayConstructor;
+                case TypedArrayType.Int16Array: return this.int16ArrayConstructor;
+                case TypedArrayType.Uint16Array: return this.uint16ArrayConstructor;
+                case TypedArrayType.Int32Array: return this.int32ArrayConstructor;
+                case TypedArrayType.Uint32Array: return this.uint32ArrayConstructor;
+                case TypedArrayType.Float32Array: return this.float32ArrayConstructor;
+                case TypedArrayType.Float64Array: return this.float64ArrayConstructor;
+                case TypedArrayType.BigInt64Array: return this.bigInt64ArrayConstructor;
+                case TypedArrayType.BigUint64Array: return this.bigUint64ArrayConstructor;
+                case TypedArrayType.Float16Array: return this.float16ArrayConstructor;
+                default: throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
+            }
         }
 
 
@@ -1413,6 +1459,26 @@ namespace Jurassic
         /// there were no executed statements. </returns>
         internal object Eval(string code, RuntimeScope scope, object thisObject, bool strictMode)
         {
+            return Eval(code, scope, thisObject, null, strictMode);
+        }
+
+        /// <summary>
+        /// Evaluates the given javascript source code for a direct call to eval().
+        /// </summary>
+        /// <param name="code"> The source code to evaluate. </param>
+        /// <param name="scope"> The containing scope. </param>
+        /// <param name="callerContext"> The execution context of the code that called eval(). </param>
+        /// <param name="strictMode"> Indicates whether the eval statement is being called from
+        /// strict mode code. </param>
+        /// <returns> The value of the last statement that was executed, or <c>undefined</c> if
+        /// there were no executed statements. </returns>
+        internal object Eval(string code, RuntimeScope scope, ExecutionContext callerContext, bool strictMode)
+        {
+            return Eval(code, scope, null, callerContext, strictMode);
+        }
+
+        private object Eval(string code, RuntimeScope scope, object thisObject, ExecutionContext callerContext, bool strictMode)
+        {
             // Check if the cache contains the eval already.
             //var key = new EvalCacheKey() { Code = code, Scope = scope, StrictMode = strictMode };
             //WeakReference cachedEvalGenRef;
@@ -1435,6 +1501,7 @@ namespace Jurassic
                 options,
                 GlobalOrEvalMethodGenerator.GeneratorContext.Eval);
             evalGen.EvalCallerScope = scope;
+            evalGen.EvalCallerContext = callerContext;
 
             // Make sure the eval cache doesn't get too big.  TODO: add some sort of LRU strategy?
             //if (evalCache.Count > 100)

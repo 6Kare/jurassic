@@ -44,6 +44,7 @@ namespace Jurassic.Library
         {
             var result = ObjectInstance.CreateRawObject(engine.BaseIteratorPrototype);
             var properties = GetDeclarativeProperties(engine);
+            properties.Add(new PropertyNameAndValue(Symbol.ToStringTag, "Array Iterator", PropertyAttributes.Configurable));
             result.InitializeProperties(properties);
             return result;
         }
@@ -54,9 +55,9 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
-        /// The tag value that is used by the base implementation of toString().
+        /// The tag value that is used by the base implementation of toString().  The
+        /// script-visible @@toStringTag is a data property of the prototype.
         /// </summary>
-        [JSProperty(Name = "@@toStringTag")]
         public string ToStringTag
         {
             get { return "Array Iterator"; }
@@ -74,19 +75,26 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "next")]
         public ObjectInstance Next()
         {
-            // Determine the length of the array-like object.
-            int length;
-            if (this.iteratedObject is TypedArrayInstance)
-                length = ((TypedArrayInstance)this.iteratedObject).Length;
-            else
-                length = TypeConverter.ToInt32(this.iteratedObject["length"]);
+            // Read the index before the length (getting the length can run script that calls
+            // next() again).  Once the iteration is done, the iterator stays done.
+            int index = this.nextIndex;
+            double length = 0;
+            if (this.iteratedObject is TypedArrayInstance typedArray)
+            {
+                if (typedArray.IsOutOfBounds)
+                    throw new JavaScriptException(ErrorType.TypeError, "The typed array is detached or out of bounds.");
+                length = typedArray.CurrentLength;
+            }
+            else if (this.iteratedObject != null)
+                length = ArrayInstance.GetLengthOfArrayLike(this.iteratedObject);
 
             object value;
             bool done = false;
 
-            if (this.nextIndex >= length)
+            if (index >= length)
             {
                 // We've reached the end of the list.
+                this.iteratedObject = null;
                 value = Undefined.Value;
                 done = true;
             }
@@ -96,15 +104,15 @@ namespace Jurassic.Library
                 switch (this.kind)
                 {
                     case Kind.Key:
-                        value = this.nextIndex;
+                        value = index;
                         break;
 
                     case Kind.Value:
-                        value = this.iteratedObject[this.nextIndex];
+                        value = this.iteratedObject[index];
                         break;
 
                     case Kind.KeyAndValue:
-                        value = Engine.Array.Construct(this.nextIndex, this.iteratedObject[this.nextIndex]);
+                        value = Engine.Array.Construct(index, this.iteratedObject[index]);
                         break;
 
                     default:
@@ -112,7 +120,7 @@ namespace Jurassic.Library
                 }
 
                 // Move to the next element.
-                this.nextIndex++;
+                this.nextIndex = index + 1;
             }
 
 

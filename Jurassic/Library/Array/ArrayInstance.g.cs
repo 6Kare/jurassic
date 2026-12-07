@@ -416,26 +416,23 @@ namespace Jurassic.Library
 
 		private static object __STUB__Entries(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is ArrayInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'entries' is not generic.");
-			return ((ArrayInstance)thisObj).Entries();
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			return Entries(TypeConverter.ToObject(engine, thisObj));
 		}
 
 		private static object __STUB__Keys(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is ArrayInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'keys' is not generic.");
-			return ((ArrayInstance)thisObj).Keys();
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			return Keys(TypeConverter.ToObject(engine, thisObj));
 		}
 
 		private static object __STUB__Values(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is ArrayInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'values' is not generic.");
-			return ((ArrayInstance)thisObj).Values();
+			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
+				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
+			return Values(TypeConverter.ToObject(engine, thisObj));
 		}
 
 		private static object __STUB__Includes(ScriptEngine engine, object thisObj, object[] args)

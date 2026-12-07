@@ -8,6 +8,14 @@ namespace Jurassic.Library
     /// </summary>
     public partial class SetConstructor : ClrStubFunction
     {
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
+
         //     INITIALIZATION
         //_________________________________________________________________________________________
 
@@ -19,8 +27,9 @@ namespace Jurassic.Library
             : base(prototype, __STUB__Construct, __STUB__Call)
         {
             // Initialize the constructor properties.
-            var properties = GetDeclarativeProperties(Engine);
+            var properties = new List<PropertyNameAndValue>();
             InitializeConstructorProperties(properties, "Set", 0, SetInstance.CreatePrototype(Engine, this));
+            properties.Add(CreateSpeciesProperty(Engine));
             InitializeProperties(properties);
         }
 
@@ -31,8 +40,8 @@ namespace Jurassic.Library
 
         /// <summary>
         /// A reference to the constructor function that is used to create derived objects.
+        /// The script-visible get [Symbol.species] accessor returns the this value, whatever it is.
         /// </summary>
-        [JSProperty(Name = "@@species")]
         public FunctionInstance Species
         {
             get { return this; }
@@ -59,29 +68,23 @@ namespace Jurassic.Library
         /// <param name="iterable"> If an iterable object is passed, all of its elements will be
         /// added to the new Set. <c>null</c> is treated as undefined. </param>
         /// <returns> A new set instance. </returns>
-        [JSConstructorFunction]
         public SetInstance Construct(object iterable)
         {
-            // Create a new set.
-            var result = new SetInstance(this.InstancePrototype);
+            return Construct(this, iterable);
+        }
 
-            // If iterable is not null or undefined, then iterate through the values and add them to the set.
-            if (iterable != Undefined.Value && iterable != Null.Value)
-            {
-                var iterator = TypeUtilities.RequireIterator(Engine, iterable);
-
-                // Get a reference to the add function.
-                var addFunc = result["add"] as FunctionInstance;
-                if (addFunc == null)
-                    throw new JavaScriptException(ErrorType.TypeError, "Missing 'add' function.");
-
-                // Call the add function for each value.
-                foreach (var value in TypeUtilities.Iterate(Engine, iterator))
-                {
-                    addFunc.Call(result, value);
-                }
-            }
-
+        /// <summary>
+        /// Creates a new Set, with the prototype of new.target, and adds the values of the
+        /// iterable by calling its add() method.
+        /// </summary>
+        /// <param name="newTarget"> The value of new.target. </param>
+        /// <param name="iterable"> The values to add (undefined or null for none). </param>
+        /// <returns> The new Set. </returns>
+        [JSConstructorFunction]
+        private SetInstance Construct(FunctionInstance newTarget, object iterable)
+        {
+            var result = new SetInstance(newTarget["prototype"] as ObjectInstance ?? this.InstancePrototype);
+            IteratorRecord.AddEntriesFromIterable(Engine, result, iterable, "add", keyValuePairs: false);
             return result;
         }
     }

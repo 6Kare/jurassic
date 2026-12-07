@@ -28,13 +28,36 @@ namespace Jurassic.Library
 
 
 
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
+
+
+
         //     JAVASCRIPT INTERNAL FUNCTIONS
         //_________________________________________________________________________________________
 
         /// <summary>
+        /// Implements new Object(value): a subclass gets a new object with the prototype of
+        /// new.target, otherwise the value is converted to an object.
+        /// </summary>
+        /// <param name="newTarget"> The value of new.target. </param>
+        /// <param name="value"> The value to convert. </param>
+        [JSConstructorFunction]
+        private ObjectInstance Construct(FunctionInstance newTarget, object value)
+        {
+            if (newTarget != this)
+                return ObjectInstance.CreateRawObject(newTarget["prototype"] as ObjectInstance ?? this.InstancePrototype);
+            return Construct(value);
+        }
+
+        /// <summary>
         /// Creates a new Object instance.
         /// </summary>
-        [JSConstructorFunction]
         public ObjectInstance Construct()
         {
             return ObjectInstance.CreateRawObject(this.InstancePrototype);
@@ -44,7 +67,6 @@ namespace Jurassic.Library
         /// Converts the given argument to an object.
         /// </summary>
         /// <param name="obj"> The value to convert. </param>
-        [JSConstructorFunction]
         public ObjectInstance Construct(object obj)
         {
             if (obj == null || obj == Undefined.Value || obj == Null.Value)

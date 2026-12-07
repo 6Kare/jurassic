@@ -38,6 +38,12 @@ namespace Jurassic.Compiler
         internal RuntimeScope EvalCallerScope { get; set; }
 
         /// <summary>
+        /// For direct eval code: the execution context of the code that called eval(), which
+        /// provides 'this', 'super' and 'new.target'.  Can be <c>null</c>.
+        /// </summary>
+        internal ExecutionContext EvalCallerContext { get; set; }
+
+        /// <summary>
         /// Gets a name for the generated method.
         /// </summary>
         /// <returns> A name for the generated method. </returns>
@@ -88,6 +94,22 @@ namespace Jurassic.Compiler
                 var parser = new Parser(lexer, this.Options, Scope.CreateGlobalOrEvalScope(parserContext), parserContext);
                 if (this.EvalCallerScope != null)
                     parser.EvalPrivateNameResolver = this.EvalCallerScope.HasPrivateName;
+                if (this.EvalCallerContext != null)
+                {
+                    // new.target, super and 'arguments' depend on the enclosing function.
+                    var functionContext = this.EvalCallerContext.ThisContext;
+                    var function = functionContext.ExecutingFunction;
+                    if (function != null)
+                    {
+                        if (functionContext.IsDerivedConstructor)
+                            parser.EvalEnclosingContext = CodeContext.DerivedConstructor;
+                        else if (functionContext.FunctionContainer != null || functionContext.HomeObject != null)
+                            parser.EvalEnclosingContext = CodeContext.ClassFunction;
+                        else
+                            parser.EvalEnclosingContext = CodeContext.Function;
+                        parser.EvalArgumentsNotAllowed = function.IsClassElementInitializer;
+                    }
+                }
                 
                 this.AbstractSyntaxTree = parser.Parse();
                 this.StrictMode = parser.StrictMode;
@@ -141,7 +163,9 @@ namespace Jurassic.Compiler
                 GenerateCode();
 
             // Package up all the runtime state.
-            var context = ExecutionContext.CreateGlobalOrEvalContext(engine, parentScope, thisObject);
+            var context = this.EvalCallerContext != null ?
+                ExecutionContext.CreateDirectEvalContext(engine, parentScope, this.EvalCallerContext) :
+                ExecutionContext.CreateGlobalOrEvalContext(engine, parentScope, thisObject);
 
             // Execute the compiled delegate and store the result.
             object result = ((GlobalCodeDelegate)this.GeneratedMethod.GeneratedDelegate)(context);

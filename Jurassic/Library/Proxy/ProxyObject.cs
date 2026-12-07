@@ -464,9 +464,13 @@ namespace Jurassic.Library
             var trap = handler.GetMethod("set");
             if (trap == null)
                 return target.SetPropertyValue(key, value, thisValue, throwOnError);
-            var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key, value, thisValue));
+            var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key, value, thisValue ?? this));
             if (!result)
+            {
+                if (throwOnError)
+                    throw new JavaScriptException(ErrorType.TypeError, $"'set' on proxy: trap returned falsish for property '{TypeConverter.ToString(key)}'.");
                 return false;
+            }
 
             // Validate.
             var targetDescriptor = target.GetOwnPropertyDescriptor(key);

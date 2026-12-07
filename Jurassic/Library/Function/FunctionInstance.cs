@@ -55,7 +55,21 @@
             var thrower = new PropertyAccessorValue(engine.ThrowTypeError, engine.ThrowTypeError);
             properties.Add(new PropertyNameAndValue("caller", thrower, PropertyAttributes.IsAccessorProperty | PropertyAttributes.Configurable));
             properties.Add(new PropertyNameAndValue("arguments", thrower, PropertyAttributes.IsAccessorProperty | PropertyAttributes.Configurable));
+
+            // Function.prototype[Symbol.hasInstance] is not writable or configurable.
+            engine.FunctionPrototypeHasInstance = new ClrStubFunction(engine, "[Symbol.hasInstance]", 1, HasInstanceStub);
+            properties.Add(new PropertyNameAndValue(Symbol.HasInstance, engine.FunctionPrototypeHasInstance, PropertyAttributes.Sealed));
             obj.InitializeProperties(properties);
+        }
+
+        /// <summary>
+        /// Implements Function.prototype[Symbol.hasInstance] (OrdinaryHasInstance).
+        /// </summary>
+        private static object HasInstanceStub(ScriptEngine engine, object thisObj, object[] args)
+        {
+            if (thisObj is FunctionInstance function)
+                return function.HasInstance(args.Length > 0 ? args[0] : Undefined.Value);
+            return false;
         }
 
 

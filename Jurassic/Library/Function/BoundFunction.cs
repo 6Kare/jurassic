@@ -31,10 +31,33 @@ namespace Jurassic.Library
             this.BoundArguments = boundArguments;
 
             // Add function properties.
-            this.FastSetProperty("length", Math.Max(targetFunction.Length - boundArguments.Length, 0), PropertyAttributes.Configurable);
-            this.FastSetProperty("name", targetFunction.Name, PropertyAttributes.Configurable);
-            this.FastSetProperty("prototype", this.Engine.Object.Construct(), PropertyAttributes.Writable);
-            this.InstancePrototype.FastSetProperty("constructor", this, PropertyAttributes.NonEnumerable);
+            this.FastSetProperty("length", GetBoundLength(targetFunction, boundArguments.Length), PropertyAttributes.Configurable);
+            var targetName = targetFunction["name"];
+            this.FastSetProperty("name", "bound " + (targetName is string || targetName is ConcatenatedString ? targetName.ToString() : ""), PropertyAttributes.Configurable);
+        }
+
+
+
+        /// <summary>
+        /// Computes the length of a bound function: the length of the target (if it is a
+        /// number) minus the number of bound arguments, or zero.
+        /// </summary>
+        private static object GetBoundLength(FunctionInstance targetFunction, int boundArgumentCount)
+        {
+            if (!targetFunction.GetOwnPropertyDescriptor("length").Exists)
+                return 0;
+            var targetLength = targetFunction["length"];
+            if (!TypeUtilities.IsNumeric(targetLength))
+                return 0;
+            double length = TypeConverter.ToNumber(targetLength);
+            if (double.IsPositiveInfinity(length))
+                return double.PositiveInfinity;
+            if (double.IsNegativeInfinity(length) || double.IsNaN(length))
+                return 0;
+            length = Math.Max(Math.Truncate(length) - boundArgumentCount, 0);
+            if (length <= int.MaxValue)
+                return (int)length;
+            return length;
         }
 
 
@@ -73,6 +96,15 @@ namespace Jurassic.Library
 
         //     OVERRIDES
         //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Indicates whether the 'new' operator can be used on this function: a bound function
+        /// is a constructor if its target is one.
+        /// </summary>
+        public override bool IsConstructor
+        {
+            get { return this.TargetFunction.IsConstructor; }
+        }
 
         /// <summary>
         /// Determines whether the given object inherits from this function.  More precisely, it
@@ -135,7 +167,10 @@ namespace Jurassic.Library
                 }
             }
 
-            // Call the target function.
+            // Call the target function.  If new.target is the bound function, it is replaced by
+            // the target function.
+            if (newTarget == this)
+                newTarget = this.TargetFunction;
             return this.TargetFunction.ConstructLateBound(newTarget, resultingArgumentValues);
         }
 

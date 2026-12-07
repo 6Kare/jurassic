@@ -149,19 +149,14 @@ namespace Jurassic.Compiler
             if (this.IsOptional)
                 EmitOptionalCheck(generator, nullLabel);
 
-            // Check the object really is a function - if not, throw an exception.
+            // Whether the value is a function is checked after the arguments are evaluated, so
+            // keep a copy of it.
+            var targetFunction = generator.CreateTemporaryVariable(typeof(object));
             generator.Duplicate();
-            generator.IsInstance(typeof(FunctionInstance));
-            var endOfTypeCheck = generator.CreateLabel();
-            generator.BranchIfTrue(endOfTypeCheck);
-
-            // Throw an nicely formatted exception.
-            generator.Pop();
-            EmitHelpers.EmitThrow(generator, ErrorType.TypeError, string.Format("'{0}' is not a function", this.Target.ToString()), optimizationInfo);
-            generator.DefineLabelPosition(endOfTypeCheck);
+            generator.StoreVariable(targetFunction);
+            generator.ReinterpretCast(typeof(FunctionInstance));
 
             // Pass in the path, function name and line.
-            generator.ReinterpretCast(typeof(FunctionInstance));
             generator.LoadStringOrNull(optimizationInfo.Source.Path);
             generator.LoadStringOrNull(optimizationInfo.FunctionName);
             generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
@@ -194,6 +189,15 @@ namespace Jurassic.Compiler
 
             // Emit an array containing the function arguments.
             GenerateArgumentsArray(generator, optimizationInfo);
+
+            // Check the object really is a function - if not, throw an exception.
+            generator.LoadVariable(targetFunction);
+            generator.ReleaseTemporaryVariable(targetFunction);
+            generator.IsInstance(typeof(FunctionInstance));
+            var endOfTypeCheck = generator.CreateLabel();
+            generator.BranchIfTrue(endOfTypeCheck);
+            EmitHelpers.EmitThrow(generator, ErrorType.TypeError, string.Format("'{0}' is not a function", this.Target.ToString()), optimizationInfo);
+            generator.DefineLabelPosition(endOfTypeCheck);
 
             // Call FunctionInstance.CallLateBound(thisValue, argumentValues)
             generator.Call(ReflectionHelpers.FunctionInstance_CallWithStackTrace);
@@ -230,10 +234,9 @@ namespace Jurassic.Compiler
                     // Multiple parameters were passed to the function.
                     arguments = ((ListExpression)argumentsOperand).Items;
                 }
-                else if (argumentsOperand is TemplateLiteralExpression)
+                else if (argumentsOperand is TemplateLiteralExpression templateLiteral && templateLiteral.IsTagged)
                 {
                     // Tagged template literal.
-                    var templateLiteral = (TemplateLiteralExpression)argumentsOperand;
                     GenerateTemplateArgumentsArray(generator, optimizationInfo, templateLiteral);
                     return;
                 }
@@ -372,14 +375,14 @@ namespace Jurassic.Compiler
             // scope
             Scope.GenerateReference(generator, optimizationInfo);
 
-            // thisObject
-            EmitHelpers.LoadThis(generator);
+            // callerContext
+            EmitHelpers.LoadExecutionContext(generator);
 
             // strictMode
             generator.LoadBoolean(optimizationInfo.StrictMode);
 
-            // Call Global.Eval(engine, code, scope, thisValue, strictMode)
-            generator.Call(ReflectionHelpers.Global_Eval);
+            // Call Global.DirectEval(engine, code, scope, callerContext, strictMode)
+            generator.Call(ReflectionHelpers.Global_DirectEval);
         }
 
         /// <summary>
@@ -392,7 +395,7 @@ namespace Jurassic.Compiler
             var argumentsOperand = this.GetRawOperand(1);
             if (argumentsOperand is ListExpression list)
                 return list.Items;
-            if (argumentsOperand is TemplateLiteralExpression)
+            if (argumentsOperand is TemplateLiteralExpression templateLiteral && templateLiteral.IsTagged)
                 return null;
             return new Expression[] { argumentsOperand };
         }
@@ -467,7 +470,7 @@ namespace Jurassic.Compiler
             // "super?.()" and optional chains in tagged templates ("a?.b`x`") are not allowed.
             if (this.IsOptional && this.Target is SuperExpression)
                 throw new SyntaxErrorException("Unexpected token '?.' after 'super'.", lineNumber, sourcePath);
-            if (this.OperandCount > 1 && GetRawOperand(1) is TemplateLiteralExpression && IsOptionalChain(GetRawOperand(0)) && !(GetRawOperand(0) is GroupingExpression))
+            if (this.OperandCount > 1 && GetRawOperand(1) is TemplateLiteralExpression templateLiteral && templateLiteral.IsTagged && IsOptionalChain(GetRawOperand(0)) && !(GetRawOperand(0) is GroupingExpression))
                 throw new SyntaxErrorException("Tagged template cannot be used in optional chain.", lineNumber, sourcePath);
 
             // Super calls are valid only in derived constructors.

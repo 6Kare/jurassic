@@ -9,6 +9,13 @@ namespace Jurassic.Library
     /// </summary>
     public partial class DataViewConstructor : ClrStubFunction
     {
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
 
         //     INITIALIZATION
         //_________________________________________________________________________________________
@@ -22,7 +29,7 @@ namespace Jurassic.Library
         {
             // Initialize the constructor properties.
             var properties = new List<PropertyNameAndValue>(3);
-            InitializeConstructorProperties(properties, "DataView", 3, DataViewInstance.CreatePrototype(Engine, this));
+            InitializeConstructorProperties(properties, "DataView", 1, DataViewInstance.CreatePrototype(Engine, this));
             InitializeProperties(properties);
         }
 
@@ -52,17 +59,52 @@ namespace Jurassic.Library
         /// <param name="byteLength"> The number of elements in the byte array. If unspecified,
         /// length of the view will match the buffer's length. </param>
         /// <returns> A new DataView object of the specified size. </returns>
-        [JSConstructorFunction]
         public DataViewInstance Construct(ArrayBufferInstance buffer = null, int byteOffset = 0, int? byteLength = null)
         {
-            if (buffer == null)
+            return Construct(this, (object)buffer ?? Undefined.Value, byteOffset, byteLength.HasValue ? (object)byteLength.Value : Undefined.Value);
+        }
+
+        /// <summary>
+        /// Creates a new DataView, with the prototype of new.target.
+        /// </summary>
+        /// <param name="newTarget"> The value of new.target. </param>
+        /// <param name="buffer"> The ArrayBuffer to view. </param>
+        /// <param name="byteOffset"> The offset, in bytes, of the view. </param>
+        /// <param name="byteLength"> The length of the view, in bytes.  If undefined, the view
+        /// extends to the end of the buffer (and tracks the length of a resizable buffer). </param>
+        /// <returns> A new DataView object. </returns>
+        [JSConstructorFunction]
+        private DataViewInstance Construct(FunctionInstance newTarget, object buffer, object byteOffset, object byteLength)
+        {
+            if (!(buffer is ArrayBufferInstance arrayBuffer))
                 throw new JavaScriptException(ErrorType.TypeError, "First argument to DataView constructor must be an ArrayBuffer.");
-            if (byteOffset >= buffer.ByteLength)
+            double offset = ArrayBufferInstance.ToIndex(byteOffset, "DataView offset");
+            if (arrayBuffer.IsDetached)
+                throw new JavaScriptException(ErrorType.TypeError, "The buffer is detached.");
+            int bufferByteLength = arrayBuffer.ByteLength;
+            if (offset > bufferByteLength)
                 throw new JavaScriptException(ErrorType.RangeError, "Start offset is outside the bounds of the buffer.");
-            int byteLengthValue = byteLength ?? buffer.ByteLength - byteOffset;
-            if (byteOffset + byteLengthValue > buffer.ByteLength)
-                throw new JavaScriptException(ErrorType.RangeError, "Invalid data view length.");
-            return new DataViewInstance(this.InstancePrototype, buffer, byteOffset, byteLengthValue);
+            bool hasLength = byteLength != Undefined.Value;
+            double viewByteLength;
+            if (!hasLength)
+                viewByteLength = arrayBuffer.IsFixedLength ? bufferByteLength - offset : -1;
+            else
+            {
+                viewByteLength = ArrayBufferInstance.ToIndex(byteLength, "DataView length");
+                if (offset + viewByteLength > bufferByteLength)
+                    throw new JavaScriptException(ErrorType.RangeError, "Invalid DataView length.");
+            }
+
+            // Getting the prototype can run script that detaches or resizes the buffer.
+            var prototype = newTarget["prototype"] as ObjectInstance ?? this.InstancePrototype;
+            if (arrayBuffer.IsDetached)
+                throw new JavaScriptException(ErrorType.TypeError, "The buffer is detached.");
+            bufferByteLength = arrayBuffer.ByteLength;
+            if (offset > bufferByteLength)
+                throw new JavaScriptException(ErrorType.RangeError, "Start offset is outside the bounds of the buffer.");
+            if (hasLength && offset + viewByteLength > bufferByteLength)
+                throw new JavaScriptException(ErrorType.RangeError, "Invalid DataView length.");
+            return new DataViewInstance(prototype, arrayBuffer, (int)offset, (int)viewByteLength);
         }
     }
 }

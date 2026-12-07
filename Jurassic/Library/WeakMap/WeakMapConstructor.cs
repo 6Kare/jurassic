@@ -9,6 +9,14 @@ namespace Jurassic.Library
     /// </summary>
     public partial class WeakMapConstructor : ClrStubFunction
     {
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
+
 
         //     INITIALIZATION
         //_________________________________________________________________________________________
@@ -48,32 +56,23 @@ namespace Jurassic.Library
         /// pairs (2-element Arrays). Each key-value pair is added to the new WeakMap. <c>null</c>
         /// is treated as undefined. </param>
         /// <returns> A new WeakMap object, either empty or initialised with the given values. </returns>
-        [JSConstructorFunction]
         public WeakMapInstance Construct(object iterable)
         {
-            // Create a new set.
-            var result = new WeakMapInstance(this.InstancePrototype);
+            return Construct(this, iterable);
+        }
 
-            // If iterable is not null or undefined, then iterate through the values and add them to the set.
-            if (iterable != Undefined.Value && iterable != Null.Value)
-            {
-                var iterator = TypeUtilities.RequireIterator(Engine, iterable);
-
-                // Get a reference to the set function.
-                var setFunc = result["set"] as FunctionInstance;
-                if (setFunc == null)
-                    throw new JavaScriptException(ErrorType.TypeError, "Missing 'set' function");
-
-                // Call the set function for each value.
-                foreach (var value in TypeUtilities.Iterate(Engine, iterator))
-                {
-                    var obj = value as ObjectInstance;
-                    if (obj == null)
-                        throw new JavaScriptException(ErrorType.TypeError, $"Expected iterator return value to be an object, but was {value}");
-                    setFunc.Call(result, obj[0], obj[1]);
-                }
-            }
-
+        /// <summary>
+        /// Creates a new WeakMap, with the prototype of new.target, and adds the values of the
+        /// iterable by calling its set() method.
+        /// </summary>
+        /// <param name="newTarget"> The value of new.target. </param>
+        /// <param name="iterable"> The values to add (undefined or null for none). </param>
+        /// <returns> The new WeakMap. </returns>
+        [JSConstructorFunction]
+        private WeakMapInstance Construct(FunctionInstance newTarget, object iterable)
+        {
+            var result = new WeakMapInstance(newTarget["prototype"] as ObjectInstance ?? this.InstancePrototype);
+            IteratorRecord.AddEntriesFromIterable(Engine, result, iterable, "set", keyValuePairs: true);
             return result;
         }
 

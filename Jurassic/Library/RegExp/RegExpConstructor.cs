@@ -12,6 +12,16 @@ namespace Jurassic.Library
         private System.Text.RegularExpressions.Match lastMatch;
 
 
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
+
+
+
         //     INITIALIZATION
         //_________________________________________________________________________________________
 
@@ -26,6 +36,7 @@ namespace Jurassic.Library
             var properties = GetDeclarativeProperties(Engine);
             InitializeConstructorProperties(properties, "RegExp", 2, RegExpInstance.CreatePrototype(Engine, this));
             AddDeprecatedProperties(properties);
+            properties.Add(CreateSpeciesProperty(Engine));
             InitializeProperties(properties);
         }
 
@@ -35,8 +46,8 @@ namespace Jurassic.Library
 
         /// <summary>
         /// A reference to the constructor function that is used to create derived objects.
+        /// The script-visible get [Symbol.species] accessor returns the this value, whatever it is.
         /// </summary>
-        [JSProperty(Name = "@@species")]
         public FunctionInstance Species
         {
             get { return this; }
@@ -504,6 +515,64 @@ namespace Jurassic.Library
                 return RegExpInstance.Create(prototype, pattern, flags);
             }
             return RegExpInstance.Create(prototype, patternOrRegExp, flags);
+        }
+
+        /// <summary>
+        /// Escapes the characters of a string that have a meaning in a regular expression
+        /// (RegExp.escape, ES2025).
+        /// </summary>
+        /// <param name="value"> The string to escape. </param>
+        /// <returns> A string that matches the given string when used as a pattern. </returns>
+        [JSInternalFunction(Name = "escape")]
+        public static string Escape(object value)
+        {
+            if (!(value is string || value is ConcatenatedString))
+                throw new JavaScriptException(ErrorType.TypeError, "RegExp.escape requires a string.");
+            string input = TypeConverter.ToString(value);
+            var result = new System.Text.StringBuilder(input.Length * 2);
+            for (int i = 0; i < input.Length; i++)
+            {
+                int c = input[i];
+                if (char.IsHighSurrogate(input[i]) && i + 1 < input.Length && char.IsLowSurrogate(input[i + 1]))
+                {
+                    result.Append(input, i, 2);
+                    i++;
+                    continue;
+                }
+
+                // An initial digit or ASCII letter is escaped, so that the result can follow
+                // \0, \1 or \c.
+                if (result.Length == 0 && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+                {
+                    result.Append("\\x").Append(c.ToString("x2"));
+                    continue;
+                }
+                if ("^$\\.*+?()[]{}|/".IndexOf((char)c) >= 0)
+                {
+                    result.Append('\\').Append((char)c);
+                    continue;
+                }
+                switch (c)
+                {
+                    case '\t': result.Append("\\t"); continue;
+                    case '\n': result.Append("\\n"); continue;
+                    case '\v': result.Append("\\v"); continue;
+                    case '\f': result.Append("\\f"); continue;
+                    case '\r': result.Append("\\r"); continue;
+                }
+                if (",-=<>#&!%:;@~'`\"".IndexOf((char)c) >= 0 || c == 0xFEFF || c == 0x2028 || c == 0x2029 ||
+                    char.GetUnicodeCategory((char)c) == System.Globalization.UnicodeCategory.SpaceSeparator ||
+                    char.IsSurrogate((char)c))
+                {
+                    if (c <= 0xFF)
+                        result.Append("\\x").Append(c.ToString("x2"));
+                    else
+                        result.Append("\\u").Append(c.ToString("x4"));
+                    continue;
+                }
+                result.Append((char)c);
+            }
+            return result.ToString();
         }
 
         /// <summary>

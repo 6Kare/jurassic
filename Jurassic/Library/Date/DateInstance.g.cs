@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(69)
+			return new List<PropertyNameAndValue>(51)
 			{
 				new PropertyNameAndValue("getFullYear", new ClrStubFunction(engine, "getFullYear", 0, __STUB__GetFullYear), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getYear", new ClrStubFunction(engine, "getYear", 0, __STUB__GetYear), PropertyAttributes.NonEnumerable),
@@ -33,21 +33,21 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("getUTCMinutes", new ClrStubFunction(engine, "getUTCMinutes", 0, __STUB__GetUTCMinutes), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getUTCSeconds", new ClrStubFunction(engine, "getUTCSeconds", 0, __STUB__GetUTCSeconds), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getUTCMilliseconds", new ClrStubFunction(engine, "getUTCMilliseconds", 0, __STUB__GetUTCMilliseconds), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setFullYear", new ClrStubFunction(engine, "setFullYear", 3, __STUB__SetFullYear), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setYear", new ClrStubFunction(engine, "setYear", 1, __STUB__SetYear), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setMonth", new ClrStubFunction(engine, "setMonth", 2, __STUB__SetMonth), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setDate", new ClrStubFunction(engine, "setDate", 1, __STUB__SetDate), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setHours", new ClrStubFunction(engine, "setHours", 4, __STUB__SetHours), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setMinutes", new ClrStubFunction(engine, "setMinutes", 3, __STUB__SetMinutes), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setSeconds", new ClrStubFunction(engine, "setSeconds", 2, __STUB__SetSeconds), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setMilliseconds", new ClrStubFunction(engine, "setMilliseconds", 1, __STUB__SetMilliseconds), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setUTCFullYear", new ClrStubFunction(engine, "setUTCFullYear", 3, __STUB__SetUTCFullYear), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setUTCMonth", new ClrStubFunction(engine, "setUTCMonth", 2, __STUB__SetUTCMonth), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setUTCDate", new ClrStubFunction(engine, "setUTCDate", 1, __STUB__SetUTCDate), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setUTCHours", new ClrStubFunction(engine, "setUTCHours", 4, __STUB__SetUTCHours), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setUTCMinutes", new ClrStubFunction(engine, "setUTCMinutes", 3, __STUB__SetUTCMinutes), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setUTCSeconds", new ClrStubFunction(engine, "setUTCSeconds", 2, __STUB__SetUTCSeconds), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("setUTCMilliseconds", new ClrStubFunction(engine, "setUTCMilliseconds", 1, __STUB__SetUTCMilliseconds), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setFullYear", new ClrStubFunction(engine, "setFullYear", 3, __STUB__SetFullYearJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setMonth", new ClrStubFunction(engine, "setMonth", 2, __STUB__SetMonthJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setDate", new ClrStubFunction(engine, "setDate", 1, __STUB__SetDateJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setHours", new ClrStubFunction(engine, "setHours", 4, __STUB__SetHoursJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setMinutes", new ClrStubFunction(engine, "setMinutes", 3, __STUB__SetMinutesJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setSeconds", new ClrStubFunction(engine, "setSeconds", 2, __STUB__SetSecondsJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setMilliseconds", new ClrStubFunction(engine, "setMilliseconds", 1, __STUB__SetMillisecondsJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setUTCFullYear", new ClrStubFunction(engine, "setUTCFullYear", 3, __STUB__SetUTCFullYearJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setUTCMonth", new ClrStubFunction(engine, "setUTCMonth", 2, __STUB__SetUTCMonthJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setUTCDate", new ClrStubFunction(engine, "setUTCDate", 1, __STUB__SetUTCDateJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setUTCHours", new ClrStubFunction(engine, "setUTCHours", 4, __STUB__SetUTCHoursJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setUTCMinutes", new ClrStubFunction(engine, "setUTCMinutes", 3, __STUB__SetUTCMinutesJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setUTCSeconds", new ClrStubFunction(engine, "setUTCSeconds", 2, __STUB__SetUTCSecondsJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setUTCMilliseconds", new ClrStubFunction(engine, "setUTCMilliseconds", 1, __STUB__SetUTCMillisecondsJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("setYear", new ClrStubFunction(engine, "setYear", 1, __STUB__SetYearJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("setTime", new ClrStubFunction(engine, "setTime", 1, __STUB__SetTime), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toDateString", new ClrStubFunction(engine, "toDateString", 0, __STUB__ToDateString), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toGMTString", new ClrStubFunction(engine, "toGMTString", 0, __STUB__ToGMTString), PropertyAttributes.NonEnumerable),
@@ -216,7 +216,7 @@ namespace Jurassic.Library
 			return ((DateInstance)thisObj).GetUTCMilliseconds();
 		}
 
-		private static object __STUB__SetFullYear(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetFullYearJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -224,31 +224,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetFullYear(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetFullYear(TypeConverter.ToNumber(args[0]));
-				case 2:
-					return ((DateInstance)thisObj).SetFullYear(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+					return ((DateInstance)thisObj).SetFullYearJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetFullYear(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToNumber(args[2]));
+					return ((DateInstance)thisObj).SetFullYearJS(args);
 			}
 		}
 
-		private static object __STUB__SetYear(ScriptEngine engine, object thisObj, object[] args)
-		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is DateInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'setYear' is not generic.");
-			switch (args.Length)
-			{
-				case 0:
-					return ((DateInstance)thisObj).SetYear(double.NaN);
-				default:
-					return ((DateInstance)thisObj).SetYear(TypeConverter.ToNumber(args[0]));
-			}
-		}
-
-		private static object __STUB__SetMonth(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetMonthJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -256,15 +238,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetMonth(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetMonth(TypeConverter.ToNumber(args[0]));
+					return ((DateInstance)thisObj).SetMonthJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetMonth(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+					return ((DateInstance)thisObj).SetMonthJS(args);
 			}
 		}
 
-		private static object __STUB__SetDate(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetDateJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -272,13 +252,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetDate(double.NaN);
+					return ((DateInstance)thisObj).SetDateJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetDate(TypeConverter.ToNumber(args[0]));
+					return ((DateInstance)thisObj).SetDateJS(args);
 			}
 		}
 
-		private static object __STUB__SetHours(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetHoursJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -286,19 +266,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetHours(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetHours(TypeConverter.ToNumber(args[0]));
-				case 2:
-					return ((DateInstance)thisObj).SetHours(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
-				case 3:
-					return ((DateInstance)thisObj).SetHours(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToNumber(args[2]));
+					return ((DateInstance)thisObj).SetHoursJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetHours(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToNumber(args[2]), TypeConverter.ToNumber(args[3]));
+					return ((DateInstance)thisObj).SetHoursJS(args);
 			}
 		}
 
-		private static object __STUB__SetMinutes(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetMinutesJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -306,17 +280,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetMinutes(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetMinutes(TypeConverter.ToNumber(args[0]));
-				case 2:
-					return ((DateInstance)thisObj).SetMinutes(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+					return ((DateInstance)thisObj).SetMinutesJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetMinutes(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToNumber(args[2]));
+					return ((DateInstance)thisObj).SetMinutesJS(args);
 			}
 		}
 
-		private static object __STUB__SetSeconds(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetSecondsJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -324,15 +294,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetSeconds(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetSeconds(TypeConverter.ToNumber(args[0]));
+					return ((DateInstance)thisObj).SetSecondsJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetSeconds(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+					return ((DateInstance)thisObj).SetSecondsJS(args);
 			}
 		}
 
-		private static object __STUB__SetMilliseconds(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetMillisecondsJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -340,13 +308,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetMilliseconds(double.NaN);
+					return ((DateInstance)thisObj).SetMillisecondsJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetMilliseconds(TypeConverter.ToNumber(args[0]));
+					return ((DateInstance)thisObj).SetMillisecondsJS(args);
 			}
 		}
 
-		private static object __STUB__SetUTCFullYear(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetUTCFullYearJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -354,17 +322,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetUTCFullYear(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetUTCFullYear(TypeConverter.ToNumber(args[0]));
-				case 2:
-					return ((DateInstance)thisObj).SetUTCFullYear(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+					return ((DateInstance)thisObj).SetUTCFullYearJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetUTCFullYear(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToNumber(args[2]));
+					return ((DateInstance)thisObj).SetUTCFullYearJS(args);
 			}
 		}
 
-		private static object __STUB__SetUTCMonth(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetUTCMonthJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -372,15 +336,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetUTCMonth(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetUTCMonth(TypeConverter.ToNumber(args[0]));
+					return ((DateInstance)thisObj).SetUTCMonthJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetUTCMonth(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+					return ((DateInstance)thisObj).SetUTCMonthJS(args);
 			}
 		}
 
-		private static object __STUB__SetUTCDate(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetUTCDateJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -388,13 +350,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetUTCDate(double.NaN);
+					return ((DateInstance)thisObj).SetUTCDateJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetUTCDate(TypeConverter.ToNumber(args[0]));
+					return ((DateInstance)thisObj).SetUTCDateJS(args);
 			}
 		}
 
-		private static object __STUB__SetUTCHours(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetUTCHoursJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -402,19 +364,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetUTCHours(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetUTCHours(TypeConverter.ToNumber(args[0]));
-				case 2:
-					return ((DateInstance)thisObj).SetUTCHours(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
-				case 3:
-					return ((DateInstance)thisObj).SetUTCHours(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToNumber(args[2]));
+					return ((DateInstance)thisObj).SetUTCHoursJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetUTCHours(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToNumber(args[2]), TypeConverter.ToNumber(args[3]));
+					return ((DateInstance)thisObj).SetUTCHoursJS(args);
 			}
 		}
 
-		private static object __STUB__SetUTCMinutes(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetUTCMinutesJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -422,17 +378,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetUTCMinutes(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetUTCMinutes(TypeConverter.ToNumber(args[0]));
-				case 2:
-					return ((DateInstance)thisObj).SetUTCMinutes(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+					return ((DateInstance)thisObj).SetUTCMinutesJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetUTCMinutes(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]), TypeConverter.ToNumber(args[2]));
+					return ((DateInstance)thisObj).SetUTCMinutesJS(args);
 			}
 		}
 
-		private static object __STUB__SetUTCSeconds(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetUTCSecondsJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -440,15 +392,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetUTCSeconds(double.NaN);
-				case 1:
-					return ((DateInstance)thisObj).SetUTCSeconds(TypeConverter.ToNumber(args[0]));
+					return ((DateInstance)thisObj).SetUTCSecondsJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetUTCSeconds(TypeConverter.ToNumber(args[0]), TypeConverter.ToNumber(args[1]));
+					return ((DateInstance)thisObj).SetUTCSecondsJS(args);
 			}
 		}
 
-		private static object __STUB__SetUTCMilliseconds(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SetUTCMillisecondsJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is DateInstance))
@@ -456,9 +406,23 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DateInstance)thisObj).SetUTCMilliseconds(double.NaN);
+					return ((DateInstance)thisObj).SetUTCMillisecondsJS(new object[0]);
 				default:
-					return ((DateInstance)thisObj).SetUTCMilliseconds(TypeConverter.ToNumber(args[0]));
+					return ((DateInstance)thisObj).SetUTCMillisecondsJS(args);
+			}
+		}
+
+		private static object __STUB__SetYearJS(ScriptEngine engine, object thisObj, object[] args)
+		{
+			thisObj = TypeConverter.ToObject(engine, thisObj);
+			if (!(thisObj is DateInstance))
+				throw new JavaScriptException(ErrorType.TypeError, "The method 'setYear' is not generic.");
+			switch (args.Length)
+			{
+				case 0:
+					return ((DateInstance)thisObj).SetYearJS(Undefined.Value);
+				default:
+					return ((DateInstance)thisObj).SetYearJS(args[0]);
 			}
 		}
 
@@ -568,14 +532,12 @@ namespace Jurassic.Library
 
 		private static object __STUB__ToPrimitive(ScriptEngine engine, object thisObj, object[] args)
 		{
-			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
-				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
 					throw new JavaScriptException(ErrorType.TypeError, "Required argument 'hint' was not specified.");
 				default:
-					return ToPrimitive(engine, TypeConverter.ToObject(engine, thisObj), TypeConverter.ToString(args[0]));
+					return ToPrimitive(engine, thisObj, args[0]);
 			}
 		}
 	}

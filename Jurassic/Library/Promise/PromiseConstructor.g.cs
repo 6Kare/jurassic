@@ -14,7 +14,6 @@ namespace Jurassic.Library
 		{
 			return new List<PropertyNameAndValue>(12)
 			{
-				new PropertyNameAndValue(Symbol.Species, new PropertyDescriptor(new ClrStubFunction(engine, "get [Symbol.species]", 0, __GETTER__Species), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("reject", new ClrStubFunction(engine, "reject", 1, __STUB__Reject), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("resolve", new ClrStubFunction(engine, "resolve", 1, __STUB__Resolve), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("race", new ClrStubFunction(engine, "race", 1, __STUB__Race), PropertyAttributes.NonEnumerable),
@@ -43,14 +42,6 @@ namespace Jurassic.Library
 				default:
 					return ((PromiseConstructor)thisObj).Construct(TypeConverter.ToObject<FunctionInstance>(engine, args[0]));
 			}
-		}
-
-		private static object __GETTER__Species(ScriptEngine engine, object thisObj, object[] args)
-		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is PromiseConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'get [Symbol.species]' is not generic.");
-			return ((PromiseConstructor)thisObj).Species;
 		}
 
 		private static object __STUB__Reject(ScriptEngine engine, object thisObj, object[] args)

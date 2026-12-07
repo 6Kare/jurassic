@@ -321,7 +321,7 @@ namespace Jurassic.Library
             if (thisObject == Null.Value || thisObject == Undefined.Value)
                 throw new JavaScriptException(ErrorType.TypeError, "String.prototype.match called on null or undefined.");
 
-            if (substrOrRegExp != Null.Value && substrOrRegExp != Undefined.Value)
+            if (substrOrRegExp is ObjectInstance)
             {
                 // Get the [Symbol.match] property value.
                 var matchFunctionObj = TypeConverter.ToObject(engine, substrOrRegExp)[Symbol.Match];
@@ -417,7 +417,7 @@ namespace Jurassic.Library
             if (thisObject == Null.Value || thisObject == Undefined.Value)
                 throw new JavaScriptException(ErrorType.TypeError, "String.prototype.replace called on null or undefined.");
 
-            if (substrOrRegExp != Null.Value && substrOrRegExp != Undefined.Value)
+            if (substrOrRegExp is ObjectInstance)
             {
                 // Get the [Symbol.replace] property value.
                 var matchFunctionObj = TypeConverter.ToObject(engine, substrOrRegExp)[Symbol.Replace];
@@ -501,7 +501,7 @@ namespace Jurassic.Library
             if (thisObject == Null.Value || thisObject == Undefined.Value)
                 throw new JavaScriptException(ErrorType.TypeError, "String.prototype.search called on null or undefined.");
 
-            if (substrOrRegExp != Null.Value && substrOrRegExp != Undefined.Value)
+            if (substrOrRegExp is ObjectInstance)
             {
                 // Get the [Symbol.search] property value.
                 var matchFunctionObj = TypeConverter.ToObject(engine, substrOrRegExp)[Symbol.Search];
@@ -562,7 +562,7 @@ namespace Jurassic.Library
             if (thisObject == Null.Value || thisObject == Undefined.Value)
                 throw new JavaScriptException(ErrorType.TypeError, "String.prototype.split called on null or undefined.");
 
-            if (separator != Null.Value && separator != Undefined.Value)
+            if (separator is ObjectInstance)
             {
                 // Get the [Symbol.split] property value.
                 var matchFunctionObj = TypeConverter.ToObject(engine, separator)[Symbol.Split];
@@ -1113,7 +1113,7 @@ namespace Jurassic.Library
         {
             if (thisObject == Null.Value || thisObject == Undefined.Value)
                 throw new JavaScriptException(ErrorType.TypeError, "String.prototype.replaceAll called on null or undefined.");
-            if (searchValue != Null.Value && searchValue != Undefined.Value)
+            if (searchValue is ObjectInstance)
             {
                 if (IsRegExp(searchValue))
                 {
@@ -1292,7 +1292,7 @@ namespace Jurassic.Library
         {
             if (thisObject == Null.Value || thisObject == Undefined.Value)
                 throw new JavaScriptException(ErrorType.TypeError, "String.prototype.matchAll called on null or undefined.");
-            if (regexp != Null.Value && regexp != Undefined.Value)
+            if (regexp is ObjectInstance)
             {
                 if (IsRegExp(regexp))
                 {

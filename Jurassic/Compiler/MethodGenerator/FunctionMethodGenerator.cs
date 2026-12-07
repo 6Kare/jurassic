@@ -118,11 +118,13 @@ namespace Jurassic.Compiler
         /// <param name="scriptPath"> The URL or file system path that the script was sourced from. </param>
         /// <param name="span"> The extent of the function in the source code. </param>
         /// <param name="options"> Options that influence the compiler. </param>
+        /// <param name="isMethod"> <c>true</c> for a method, getter or setter (see <see cref="IsMethod"/>). </param>
         public FunctionMethodGenerator(PropertyName name, FunctionDeclarationType declarationType,
             IList<FunctionArgument> arguments, string bodyText, Statement body, Scope baseScope,
-            string scriptPath, SourceCodeSpan span, CompilerOptions options)
+            string scriptPath, SourceCodeSpan span, CompilerOptions options, bool isMethod = false)
             : base(new DummyScriptSource(scriptPath), options)
         {
+            this.IsMethod = isMethod;
             this.Name = name;
             this.DeclarationType = declarationType;
             this.Arguments = arguments;
@@ -217,6 +219,13 @@ namespace Jurassic.Compiler
         /// suspend at await expressions.
         /// </summary>
         public bool IsAsync { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the function is a method, getter or setter
+        /// of an object literal or class (but not a class constructor): it is not a constructor
+        /// and has no "prototype" property.
+        /// </summary>
+        public bool IsMethod { get; set; }
 
         /// <summary>
         /// Gets a comma-separated list of arguments.
@@ -323,8 +332,9 @@ namespace Jurassic.Compiler
         {
             if (this.StrictMode == true)
             {
-                // If the function body is strict mode, then the function name cannot be 'eval' or 'arguments'.
-                if (Name.HasStaticName && (Name.StaticName == "arguments" || Name.StaticName == "eval"))
+                // If the function body is strict mode, then the function name cannot be 'eval' or
+                // 'arguments' (a method name is not a binding).
+                if (!IsMethod && Name.HasStaticName && (Name.StaticName == "arguments" || Name.StaticName == "eval"))
                     throw new SyntaxErrorException(string.Format("Functions cannot be named '{0}' in strict mode.", Name.StaticName), lineNumber, sourcePath);
 
                 // If the function body is strict mode, then the argument names cannot be 'eval' or 'arguments'.
@@ -458,11 +468,12 @@ namespace Jurassic.Compiler
 
             // Transfer the function name into the scope.
             if (this.Kind != FunctionKind.Arrow && Name.HasStaticName && !Name.IsGetter && !Name.IsSetter &&
+                this.BaseScope.IsFunctionNameBinding(Name.StaticName) &&
                 this.Arguments.SelectMany(a => a.BoundNames).Contains(Name.StaticName) == false &&
                 optimizationInfo.MethodOptimizationHints.HasVariable(Name.StaticName))
             {
                 EmitHelpers.LoadFunction(generator);
-                var functionName = new NameExpression(this.BaseScope, Name.StaticName);
+                var functionName = new NameExpression(this.BaseScope, Name.StaticName) { IsInitialization = true };
                 functionName.GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
             }
 

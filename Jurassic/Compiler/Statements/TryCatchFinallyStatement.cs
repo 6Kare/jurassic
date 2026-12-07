@@ -74,6 +74,7 @@ namespace Jurassic.Compiler
             // Generate code for the start of the statement.
             var statementLocals = new StatementLocals() { NonDefaultSourceSpanBehavior = true };
             GenerateStartOfStatement(generator, optimizationInfo, statementLocals);
+            ResetCompletionValue(generator, optimizationInfo);
 
             // A suspendable function cannot resume inside a finally block, so if the finally
             // block contains a yield or await, it runs after the try/catch block instead.
@@ -265,8 +266,22 @@ namespace Jurassic.Compiler
                         branches.Add(label);
                     };
 
-                // Emit code for the finally block.
+                // Emit code for the finally block.  Its completion value is ignored if it
+                // completes normally.
+                ILLocalVariable completionValue = null;
+                if (optimizationInfo.EvalResult != null)
+                {
+                    completionValue = generator.CreateTemporaryVariable(typeof(object));
+                    generator.LoadVariable(optimizationInfo.EvalResult);
+                    generator.StoreVariable(completionValue);
+                }
                 this.FinallyBlock.GenerateCode(generator, optimizationInfo);
+                if (completionValue != null)
+                {
+                    generator.LoadVariable(completionValue);
+                    generator.StoreVariable(optimizationInfo.EvalResult);
+                    generator.ReleaseTemporaryVariable(completionValue);
+                }
 
                 suspendable?.ExitHandler();
 

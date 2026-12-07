@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(47)
+			return new List<PropertyNameAndValue>(48)
 			{
 				new PropertyNameAndValue("E", E, PropertyAttributes.Sealed),
 				new PropertyNameAndValue("LN2", LN2, PropertyAttributes.Sealed),
@@ -55,6 +55,7 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("sign", new ClrStubFunction(engine, "sign", 1, __STUB__Sign), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("imul", new ClrStubFunction(engine, "imul", 2, __STUB__IMul), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("fround", new ClrStubFunction(engine, "fround", 1, __STUB__Fround), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("f16round", new ClrStubFunction(engine, "f16round", 1, __STUB__F16round), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("clz32", new ClrStubFunction(engine, "clz32", 1, __STUB__Clz32), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("cbrt", new ClrStubFunction(engine, "cbrt", 1, __STUB__Cbrt), PropertyAttributes.NonEnumerable),
 			};
@@ -420,6 +421,17 @@ namespace Jurassic.Library
 					return Fround(double.NaN);
 				default:
 					return Fround(TypeConverter.ToNumber(args[0]));
+			}
+		}
+
+		private static object __STUB__F16round(ScriptEngine engine, object thisObj, object[] args)
+		{
+			switch (args.Length)
+			{
+				case 0:
+					return F16round(double.NaN);
+				default:
+					return F16round(TypeConverter.ToNumber(args[0]));
 			}
 		}
 

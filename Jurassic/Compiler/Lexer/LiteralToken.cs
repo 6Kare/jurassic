@@ -70,6 +70,8 @@ namespace Jurassic.Compiler
                 return (string)this.Value;
             if (this.Value is BigIntValue)
                 return this.Value.ToString();
+            if (this.Value is double || this.Value is int)
+                return TypeConverter.ToString(this.Value);  // e.g. 0.0000001 is "1e-7".
             return Text;
         }
     }

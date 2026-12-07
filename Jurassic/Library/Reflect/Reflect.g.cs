@@ -37,11 +37,11 @@ namespace Jurassic.Library
 				case 0:
 					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
 				case 1:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Apply(TypeConverter.ToObject<FunctionInstance>(engine, args[0]), Undefined.Value, Undefined.Value);
 				case 2:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Apply(TypeConverter.ToObject<FunctionInstance>(engine, args[0]), args[1], Undefined.Value);
 				default:
-					return Apply(TypeConverter.ToObject<FunctionInstance>(engine, args[0]), args[1], TypeConverter.ToObject(engine, args[2]));
+					return Apply(TypeConverter.ToObject<FunctionInstance>(engine, args[0]), args[1], args[2]);
 			}
 		}
 
@@ -50,13 +50,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Construct(Undefined.Value, Undefined.Value, new object[0]);
 				case 1:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return Construct(args[0], Undefined.Value, new object[0]);
 				case 2:
-					return Construct(TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeConverter.ToObject(engine, args[1]), null);
+					return Construct(args[0], args[1], new object[0]);
 				default:
-					return Construct(TypeConverter.ToObject<FunctionInstance>(engine, args[0]), TypeConverter.ToObject(engine, args[1]), TypeUtilities.IsUndefined(args[2]) ? null : TypeConverter.ToObject<FunctionInstance>(engine, args[2]));
+					return Construct(args[0], args[1], TypeUtilities.SliceArray(args, 2));
 			}
 		}
 
@@ -178,15 +178,15 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return Set(Undefined.Value, Undefined.Value, Undefined.Value, null);
+					return Set(Undefined.Value, Undefined.Value, Undefined.Value, new object[0]);
 				case 1:
-					return Set(args[0], Undefined.Value, Undefined.Value, null);
+					return Set(args[0], Undefined.Value, Undefined.Value, new object[0]);
 				case 2:
-					return Set(args[0], args[1], Undefined.Value, null);
+					return Set(args[0], args[1], Undefined.Value, new object[0]);
 				case 3:
-					return Set(args[0], args[1], args[2], null);
+					return Set(args[0], args[1], args[2], new object[0]);
 				default:
-					return Set(args[0], args[1], args[2], TypeUtilities.IsUndefined(args[3]) ? null : args[3]);
+					return Set(args[0], args[1], args[2], TypeUtilities.SliceArray(args, 3));
 			}
 		}
 

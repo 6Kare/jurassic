@@ -83,6 +83,22 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// For eval and global code: sets the completion value to undefined, for statements whose
+        /// completion value is undefined unless their body produces a value (if, loops, switch,
+        /// try and with statements: UpdateEmpty(result, undefined)).
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        protected static void ResetCompletionValue(ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            if (optimizationInfo.EvalResult != null)
+            {
+                EmitHelpers.EmitUndefined(generator);
+                generator.StoreVariable(optimizationInfo.EvalResult);
+            }
+        }
+
+        /// <summary>
         /// Generates CIL for the start of every statement.
         /// </summary>
         /// <param name="generator"> The generator to output the CIL to. </param>

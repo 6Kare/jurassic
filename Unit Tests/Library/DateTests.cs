@@ -687,7 +687,7 @@ namespace UnitTests
             Assert.AreEqual("Sat Apr 24 2010 23:59:57 " + GetTimezoneString(DateTime.Parse("24 Apr 2010 23:59:57")), Evaluate("new Date('24 Apr 2010 23:59:57').toString()"));
             Assert.AreEqual("Invalid Date", Evaluate("new Date(NaN).toString()"));
             Assert.AreEqual(0, Evaluate("new Date().toString.length"));
-            Assert.AreEqual("Invalid Date", Evaluate("new Date().toString.call(5)"));
+            Assert.AreEqual("TypeError", EvaluateExceptionType("new Date().toString.call(5)"));
         }
 
         [TestMethod]

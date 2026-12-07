@@ -109,9 +109,9 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.SyntaxError, ex.Message);
             }
 
+            // Case-insensitive matching is done by the translation (.NET's case equivalences
+            // differ from JavaScript's).
             var options = RegexOptions.CultureInvariant;
-            if (parsedFlags.IgnoreCase)
-                options |= RegexOptions.IgnoreCase;
             try
             {
                 this.value = new Regex(translation.Pattern, options);

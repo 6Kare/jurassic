@@ -50,7 +50,7 @@ namespace UnitTests
             Assert.AreEqual(2, Evaluate("Object.getOwnPropertyDescriptor(new Int8Array([1, 2]), '1').value"));
             Assert.AreEqual(true, Evaluate("Object.getOwnPropertyDescriptor(new Int8Array([1, 2]), '1').writable"));
             Assert.AreEqual(true, Evaluate("Object.getOwnPropertyDescriptor(new Int8Array([1, 2]), '1').enumerable"));
-            Assert.AreEqual(false, Evaluate("Object.getOwnPropertyDescriptor(new Int8Array([1, 2]), '1').configurable"));
+            Assert.AreEqual(true, Evaluate("Object.getOwnPropertyDescriptor(new Int8Array([1, 2]), '1').configurable"));
 
             // delete
             Assert.AreEqual(false, Evaluate("delete new Int8Array([1, 2])[1]"));

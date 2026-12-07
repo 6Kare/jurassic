@@ -24,6 +24,9 @@ namespace Jurassic.Library
         private readonly bool isGenerator;
         private readonly bool isAsync;
 
+        // Indicates this is a method, getter or setter: it is not a constructor.
+        private readonly bool isMethod;
+
 
 
         //     INITIALIZATION
@@ -121,8 +124,10 @@ namespace Jurassic.Library
         /// <param name="generatedMethod"> A delegate which represents the body of the function plus any dependencies. </param>
         /// <param name="strictMode"> <c>true</c> if the function body is strict mode; <c>false</c> otherwise. </param>
         /// <param name="container"> A reference to the containing class prototype or object literal (or <c>null</c>). </param>
+        /// <param name="isMethod"> <c>true</c> for a method, getter or setter, which is not a
+        /// constructor and has no "prototype" property. </param>
         /// <remarks> This is used by functions declared in JavaScript code (including getters and setters). </remarks>
-        internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
+        internal UserDefinedFunction(ObjectInstance prototype, string name, IList<string> argumentNames, RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container, bool isMethod = false)
             : base(prototype)
         {
             this.ArgumentsText = string.Join(", ", argumentNames);
@@ -133,7 +138,17 @@ namespace Jurassic.Library
             this.ParentScope = parentScope;
             this.StrictMode = strictMode;
             this.Container = container;
-            InitProperties(name, GetLength(generatedMethod, argumentNames));
+            this.isMethod = isMethod;
+            if (isMethod)
+            {
+                InitializeProperties(new List<PropertyNameAndValue>()
+                {
+                    new PropertyNameAndValue("length", GetLength(generatedMethod, argumentNames), PropertyAttributes.Configurable),
+                    new PropertyNameAndValue("name", name, PropertyAttributes.Configurable),
+                });
+            }
+            else
+                InitProperties(name, GetLength(generatedMethod, argumentNames));
         }
 
         /// <summary>
@@ -327,6 +342,12 @@ namespace Jurassic.Library
         /// </summary>
         internal ObjectInstance Container { get; private set; }
 
+        /// <summary>
+        /// Indicates whether this function is a class field initializer or static block, in
+        /// which direct eval code cannot use 'arguments'.
+        /// </summary>
+        internal bool IsClassElementInitializer { get; set; }
+
 
 
         //     OVERRIDES
@@ -466,7 +487,7 @@ namespace Jurassic.Library
         /// </summary>
         public override bool IsConstructor
         {
-            get { return this.lexicalContext == null && !this.isGenerator && !this.isAsync; }
+            get { return this.lexicalContext == null && !this.isGenerator && !this.isAsync && !this.isMethod; }
         }
     }
 }

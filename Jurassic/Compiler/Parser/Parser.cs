@@ -176,6 +176,38 @@ namespace Jurassic.Compiler
         internal Func<string, bool> EvalPrivateNameResolver { get; set; }
 
         /// <summary>
+        /// For direct eval code called from a function: the context of the enclosing (non-arrow)
+        /// function, which determines whether new.target, super properties and super calls are
+        /// allowed.  <c>null</c> if the eval is not inside a function.
+        /// </summary>
+        internal CodeContext? EvalEnclosingContext { get; set; }
+
+        /// <summary>
+        /// For direct eval code called from a class field initializer or static block: the
+        /// identifier 'arguments' is not allowed.
+        /// </summary>
+        internal bool EvalArgumentsNotAllowed
+        {
+            set { this.argumentsNotAllowed = value; }
+        }
+
+        /// <summary>
+        /// Gets the context that determines whether new.target and super are allowed: the
+        /// context of the enclosing function, for direct eval code.
+        /// </summary>
+        private CodeContext? SuperAndNewTargetContext
+        {
+            get
+            {
+                if (IsInFunctionContext)
+                    return this.context;
+                if (this.context == CodeContext.Eval)
+                    return this.EvalEnclosingContext;
+                return null;
+            }
+        }
+
+        /// <summary>
         /// The top-level scope.
         /// </summary>
         public Scope BaseScope
@@ -567,6 +599,15 @@ namespace Jurassic.Compiler
                     throw new SyntaxErrorException("Function declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
                 this.generatorDeclarationNotAllowed = true;
                 this.functionDeclarationIsIfStatementBody = true;
+
+                // The function declaration is treated as if it were in a block (Annex B.3.4).
+                var blockScope = Scope.CreateBlockScope(this.currentScope);
+                using (CreateScopeContext(blockScope))
+                {
+                    var block = new BlockStatement(new List<string>(this.labelsForCurrentStatement), blockScope);
+                    block.Statements.Add(ParseStatementNoNewContext());
+                    return block;
+                }
             }
             if (!addingToExistingBlock && this.nextToken == IdentifierToken.Async && GetAsyncFunctionAhead() == AsyncFunctionAhead.Function)
                 throw new SyntaxErrorException("Async function declarations are not allowed in a single-statement context.", this.LineNumber, this.SourcePath);
@@ -1716,6 +1757,20 @@ namespace Jurassic.Compiler
             else
                 CheckDeclaration(this.currentScope.TryDeclareVarName(functionName), functionName);
 
+            if (this.currentScope.IsBlock)
+            {
+                // A function declared in a block is bound in the block.  In non-strict code, a
+                // plain function is also copied to a var binding when the declaration is
+                // evaluated (Annex B.3.3).
+                this.currentScope.DeclareBlockFunction(functionName, expression);
+                if (!this.StrictMode && !isGenerator && !isAsync)
+                {
+                    this.currentScope.DeclareAnnexBFunctionVar(functionName);
+                    return new BlockFunctionDeclarationStatement(this.labelsForCurrentStatement, this.currentScope, functionName);
+                }
+                return new EmptyStatement(this.labelsForCurrentStatement);
+            }
+
             // Add the function to the top-level scope.
             this.currentScope.DeclareVariable(KeywordToken.Var, functionName, hoistedFunction: expression);
 
@@ -1740,8 +1795,10 @@ namespace Jurassic.Compiler
             this.Expect(PunctuatorToken.LeftParenthesis);
 
             // Create a new scope and assign variables within the function body to the scope.
-            var functionName = !name.IsGetter && !name.IsSetter && name.HasStaticName &&
-                codeContext != CodeContext.Constructor && codeContext != CodeContext.DerivedConstructor ? name.StaticName : null;
+            // Only a function expression has a binding for its own name (a declaration's name is
+            // bound in the enclosing scope, and a method's name is not bound).
+            var functionName = functionType == FunctionDeclarationType.Expression && codeContext == CodeContext.Function &&
+                name.HasStaticName && name.StaticName.Length > 0 ? name.StaticName : null;
             var scope = Scope.CreateFunctionScope(functionName, null);
 
             // Replace scope and methodOptimizationHints.
@@ -1757,15 +1814,28 @@ namespace Jurassic.Compiler
             var originalIsAsync = this.isAsync;
             var originalArgumentsNotAllowed = this.argumentsNotAllowed;
             var originalIsStaticBlock = this.isStaticBlock;
+            var originalContext = this.context;
+            var originalNewTargetNotAllowed = this.newTargetNotAllowed;
             this.isGenerator = false;
             this.isAsync = false;
             this.argumentsNotAllowed = false;
             this.isStaticBlock = false;
-            var arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis, allowTrailingComma: !name.IsSetter);
-            this.isGenerator = originalIsGenerator;
-            this.isAsync = originalIsAsync;
-            this.argumentsNotAllowed = originalArgumentsNotAllowed;
-            this.isStaticBlock = originalIsStaticBlock;
+            this.context = codeContext;     // For super and new.target in default values.
+            this.newTargetNotAllowed = false;
+            List<FunctionArgument> arguments;
+            try
+            {
+                arguments = ParseFunctionArguments(PunctuatorToken.RightParenthesis, allowTrailingComma: !name.IsSetter);
+            }
+            finally
+            {
+                this.isGenerator = originalIsGenerator;
+                this.isAsync = originalIsAsync;
+                this.argumentsNotAllowed = originalArgumentsNotAllowed;
+                this.isStaticBlock = originalIsStaticBlock;
+                this.context = originalContext;
+                this.newTargetNotAllowed = originalNewTargetNotAllowed;
+            }
 
             // Restore scope and methodOptimizationHints.
             this.methodOptimizationHints = originalMethodOptimizationHints;
@@ -1842,7 +1912,8 @@ namespace Jurassic.Compiler
             options.ForceStrictMode = functionParser.StrictMode;
             var context = new FunctionMethodGenerator(name, functionType, arguments,
                 bodyTextBuilder.ToString(0, bodyTextBuilder.Length - 1), body, scope,
-                this.SourcePath, new SourceCodeSpan(startPosition, endPosition), options);
+                this.SourcePath, new SourceCodeSpan(startPosition, endPosition), options,
+                isMethod: codeContext == CodeContext.ObjectLiteralFunction || codeContext == CodeContext.ClassFunction);
             context.MethodOptimizationHints = functionParser.methodOptimizationHints;
             if (isGenerator)
                 context.Kind = FunctionKind.Generator;
@@ -2371,7 +2442,7 @@ namespace Jurassic.Compiler
                             Consume();
                             if (this.nextToken is IdentifierToken identifierToken && identifierToken.Name == "target")
                             {
-                                if (!IsInFunctionContext || this.newTargetNotAllowed)
+                                if (SuperAndNewTargetContext == null || this.newTargetNotAllowed)
                                     throw new SyntaxErrorException("new.target expression is not allowed here.", this.LineNumber, this.SourcePath);
                                 Consume();
                                 if (root == unboundOperator)
@@ -2587,7 +2658,9 @@ namespace Jurassic.Compiler
                             // Read the rest of the template literal, and add the strings and
                             // values as a TemplateLiteralExpression, which will turned into
                             // function arguments by the FunctionCallExpression.
-                            newExpression.Push(ParseTemplateLiteral());
+                            var templateLiteral = ParseTemplateLiteral();
+                            templateLiteral.IsTagged = true;
+                            newExpression.Push(templateLiteral);
 
                             // Make sure no more operands are added to the operator.  It stays the
                             // unbound operator, so that a following operator, e.g. ".a" in
@@ -2615,7 +2688,7 @@ namespace Jurassic.Compiler
                 throw new SyntaxErrorException(string.Format("Expected an expression but found {0} instead", Token.ToText(this.nextToken)), this.LineNumber, this.SourcePath);
 
             // Check the AST is valid.
-            root.CheckValidity(this.context, this.LineNumber, this.SourcePath);
+            root.CheckValidity(this.context == CodeContext.Eval ? this.EvalEnclosingContext ?? this.context : this.context, this.LineNumber, this.SourcePath);
 
             // A literal is the next valid expression token.
             this.expressionState = ParserExpressionState.Literal;
@@ -3349,10 +3422,10 @@ namespace Jurassic.Compiler
 
             // An arrow function inherits the context of the enclosing code (for super and
             // new.target), but can always contain return statements.
-            var codeContext = IsInFunctionContext ? this.context : CodeContext.Function;
+            var codeContext = SuperAndNewTargetContext ?? CodeContext.Function;
 
             // new.target is only allowed if there is an enclosing non-arrow function.
-            bool newTargetNotAllowed = this.newTargetNotAllowed || !IsInFunctionContext;
+            bool newTargetNotAllowed = this.newTargetNotAllowed || SuperAndNewTargetContext == null;
 
             var bodyTextBuilder = new System.Text.StringBuilder();
             var originalBodyTextBuilder = this.lexer.InputCaptureStringBuilder;
@@ -3452,7 +3525,7 @@ namespace Jurassic.Compiler
         /// Parses a template literal (e.g. `Bought ${count} items`).
         /// </summary>
         /// <returns> An expression that represents the template literal. </returns>
-        private Expression ParseTemplateLiteral()
+        private TemplateLiteralExpression ParseTemplateLiteral()
         {
             Debug.Assert(this.nextToken is TemplateLiteralToken);
 
@@ -3495,6 +3568,11 @@ namespace Jurassic.Compiler
             // Record the start of the function.
             var startPosition = this.PositionAfterWhitespace;
 
+            // All parts of a class are strict mode code, including the name.  (The name is the
+            // token after "class", so strict mode is set before reading "class".)
+            var originalStrictMode = this.StrictMode;
+            this.StrictMode = true;
+
             // Consume the function keyword.
             this.Expect(KeywordToken.Class);
 
@@ -3502,16 +3580,8 @@ namespace Jurassic.Compiler
             var className = this.ExpectIdentifier();
             ValidateVariableName(className);
 
-            // Parse the extends bit.
-            Expression extends = null;
-            if (this.nextToken == KeywordToken.Extends)
-            {
-                this.Consume();
-                extends = ParseExpression(PunctuatorToken.LeftBrace);
-            }
-
-            // Parse the class body.
-            var classExpression = ParseClassBody(className, extends, startPosition);
+            // Parse the heritage and the class body.
+            var classExpression = ParseClassBody(className, startPosition, originalStrictMode);
 
             // Consume the end token.
             this.Consume();
@@ -3522,6 +3592,9 @@ namespace Jurassic.Compiler
             var result = new ExpressionStatement(this.labelsForCurrentStatement,
                 new AssignmentExpression(this.currentScope, className, classExpression, isInitialization: true));
             result.SourceSpan = new SourceCodeSpan(startPosition, this.PositionBeforeWhitespace);
+
+            // A class declaration has an empty completion value.
+            result.ContributesToEvalResult = false;
             return result;
         }
 
@@ -3534,6 +3607,10 @@ namespace Jurassic.Compiler
             // Record the start of the function.
             var startPosition = this.PositionAfterWhitespace;
 
+            // All parts of a class are strict mode code, including the name.
+            var originalStrictMode = this.StrictMode;
+            this.StrictMode = true;
+
             // Consume the function keyword.
             this.Expect(KeywordToken.Class);
 
@@ -3545,40 +3622,43 @@ namespace Jurassic.Compiler
                 ValidateVariableName(className);
             }
 
-            // Parse the extends bit.
-            Expression extends = null;
-            if (this.nextToken == KeywordToken.Extends)
-            {
-                this.Consume();
-                extends = ParseExpression(PunctuatorToken.LeftBrace);
-            }
-
-            // Parse the rest of the class.
-            return ParseClassBody(className, extends, startPosition);
+            // Parse the heritage and the rest of the class.
+            return ParseClassBody(className, startPosition, originalStrictMode);
         }
 
         /// <summary>
         /// Parses the body of a class declaration or a class expression.
         /// </summary>
         /// <param name="className"> The name of the class (can be empty). </param>
-        /// <param name="extends"> The base class, or <c>null</c> if this class doesn't inherit
-        /// from another class. </param>
         /// <param name="startPosition"> The position of the start of the function. </param>
+        /// <param name="originalStrictMode"> The strict mode of the code that contains the class
+        /// (the class itself is strict mode code). </param>
         /// <returns> A class expression. </returns>
-        private ClassExpression ParseClassBody(string className, Expression extends, SourceCodePosition startPosition)
+        private ClassExpression ParseClassBody(string className, SourceCodePosition startPosition, bool originalStrictMode)
         {
-            // The contents of the class should all be considered to be strict mode.
-            var originalStrictMode = StrictMode;
-            this.StrictMode = true;
+            // Create a new scope to store the class name, if one was supplied, and the private
+            // names.  The class name is an immutable binding, which is uninitialized while the
+            // heritage is evaluated.
+            var scope = Scope.CreateBlockScope(this.currentScope);
+            if (className != null)
+                scope.DeclareVariable(KeywordToken.Const, className);
+
+            // Parse the extends bit: a left-hand-side expression.
+            Expression extends = null;
+            if (this.nextToken == KeywordToken.Extends)
+            {
+                using (CreateScopeContext(scope))
+                {
+                    this.Consume();
+                    extends = ParseExpression(PunctuatorToken.LeftBrace);
+                }
+                if (extends is FunctionExpression heritageFunction && heritageFunction.IsArrow)
+                    throw new SyntaxErrorException("Unexpected arrow function after 'extends'.", this.LineNumber, this.SourcePath);
+            }
 
             // Read the left brace.
             this.Expect(PunctuatorToken.LeftBrace);
 
-            // Create a new scope to store the class name, if one was supplied, and the private
-            // names.
-            var scope = Scope.CreateBlockScope(this.currentScope);
-            if (className != null)
-                scope.DeclareVariable(KeywordToken.Let, className);
             var privateNames = new PrivateNameScope(this.privateNameScope);
             this.privateNameScope = privateNames;
             using (CreateScopeContext(scope))

@@ -30,7 +30,7 @@ namespace UnitTests
             Assert.AreEqual("DataView", Evaluate("DataView.prototype[Symbol.toStringTag]"));
 
             // length
-            Assert.AreEqual(3, Evaluate("DataView.length"));
+            Assert.AreEqual(1, Evaluate("DataView.length"));
         }
 
         [TestMethod]
@@ -56,7 +56,7 @@ namespace UnitTests
             Assert.AreEqual(0, Evaluate("new DataView(new ArrayBuffer(1)).getInt8(0)"));
 
             // Error conditions.
-            Assert.AreEqual("TypeError", EvaluateExceptionType("new DataView(new ArrayBuffer(1)).getInt8()"));
+            Assert.AreEqual(0, Evaluate("new DataView(new ArrayBuffer(1)).getInt8()"));
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(0)).getInt8(0)"));
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(0)).getInt8(-1)"));
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(1)).getInt8(1234567890123)"));
@@ -74,8 +74,8 @@ namespace UnitTests
             Assert.AreEqual(-128, Evaluate("buffer.setInt8(1, 128); buffer.getInt8(1)"));
 
             // Error conditions.
-            Assert.AreEqual("TypeError", EvaluateExceptionType("buffer.setInt8()"));
-            Assert.AreEqual("TypeError", EvaluateExceptionType("buffer.setInt8(2)"));
+            Assert.AreEqual(Undefined.Value, Evaluate("buffer.setInt8()"));
+            Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setInt8(2)"));
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setInt8(2, 2)"));
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setInt8(-1, 9)"));
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setInt8(1234567890123, 0)"));
@@ -91,7 +91,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(1)).getInt16(0)"));
 
             // length
-            Assert.AreEqual(2, Evaluate("DataView.prototype.getInt16.length"));
+            Assert.AreEqual(1, Evaluate("DataView.prototype.getInt16.length"));
         }
 
         [TestMethod]
@@ -123,7 +123,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setInt16(9, 2)"));
 
             // length
-            Assert.AreEqual(3, Evaluate("DataView.prototype.setInt16.length"));
+            Assert.AreEqual(2, Evaluate("DataView.prototype.setInt16.length"));
         }
 
         [TestMethod]
@@ -133,7 +133,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(3)).getInt32(0)"));
 
             // length
-            Assert.AreEqual(2, Evaluate("DataView.prototype.getInt32.length"));
+            Assert.AreEqual(1, Evaluate("DataView.prototype.getInt32.length"));
         }
 
         [TestMethod]
@@ -174,7 +174,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setInt32(15, 2)"));
 
             // length
-            Assert.AreEqual(3, Evaluate("DataView.prototype.setInt32.length"));
+            Assert.AreEqual(2, Evaluate("DataView.prototype.setInt32.length"));
         }
 
         [TestMethod]
@@ -207,7 +207,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(1)).getUint16(0)"));
 
             // length
-            Assert.AreEqual(2, Evaluate("DataView.prototype.getUint16.length"));
+            Assert.AreEqual(1, Evaluate("DataView.prototype.getUint16.length"));
         }
 
         [TestMethod]
@@ -239,7 +239,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setUint16(9, 2)"));
 
             // length
-            Assert.AreEqual(3, Evaluate("DataView.prototype.setUint16.length"));
+            Assert.AreEqual(2, Evaluate("DataView.prototype.setUint16.length"));
         }
 
         [TestMethod]
@@ -249,7 +249,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(3)).getUint32(0)"));
 
             // length
-            Assert.AreEqual(2, Evaluate("DataView.prototype.getUint32.length"));
+            Assert.AreEqual(1, Evaluate("DataView.prototype.getUint32.length"));
         }
 
         [TestMethod]
@@ -290,7 +290,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setUint32(15, 2)"));
 
             // length
-            Assert.AreEqual(3, Evaluate("DataView.prototype.setUint32.length"));
+            Assert.AreEqual(2, Evaluate("DataView.prototype.setUint32.length"));
         }
 
         [TestMethod]
@@ -300,7 +300,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(3)).getFloat32(0)"));
 
             // length
-            Assert.AreEqual(2, Evaluate("DataView.prototype.getFloat32.length"));
+            Assert.AreEqual(1, Evaluate("DataView.prototype.getFloat32.length"));
         }
 
         [TestMethod]
@@ -327,7 +327,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setFloat32(5, 1.23)"));
 
             // length
-            Assert.AreEqual(3, Evaluate("DataView.prototype.setFloat32.length"));
+            Assert.AreEqual(2, Evaluate("DataView.prototype.setFloat32.length"));
         }
 
         [TestMethod]
@@ -337,7 +337,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("new DataView(new ArrayBuffer(7)).getFloat64(0)"));
 
             // length
-            Assert.AreEqual(2, Evaluate("DataView.prototype.getFloat64.length"));
+            Assert.AreEqual(1, Evaluate("DataView.prototype.getFloat64.length"));
         }
 
         [TestMethod]
@@ -372,7 +372,7 @@ namespace UnitTests
             Assert.AreEqual("RangeError", EvaluateExceptionType("buffer.setFloat64(9, 1.23)"));
 
             // length
-            Assert.AreEqual(3, Evaluate("DataView.prototype.setFloat64.length"));
+            Assert.AreEqual(2, Evaluate("DataView.prototype.setFloat64.length"));
         }
     }
 }

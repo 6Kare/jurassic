@@ -12,6 +12,14 @@ namespace Jurassic.Library
         // The element type, or null for the abstract %TypedArray% constructor.
         private TypedArrayType? type;
 
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
+
 
         //     INITIALIZATION
         //_________________________________________________________________________________________
@@ -30,9 +38,7 @@ namespace Jurassic.Library
             InitializeConstructorProperties(properties, "TypedArray", 0, TypedArrayInstance.CreatePrototype(Engine, this, declarativeProperties));
 
             // get %TypedArray% [ @@species ] returns the this value, whatever it is.
-            properties.Add(new PropertyNameAndValue(Symbol.Species, new PropertyDescriptor(
-                new ClrStubFunction(Engine, "get [Symbol.species]", 0, (engine, thisObj, args) => thisObj),
-                null, PropertyAttributes.Configurable)));
+            properties.Add(CreateSpeciesProperty(Engine));
             InitializeProperties(properties);
         }
 
@@ -86,29 +92,7 @@ namespace Jurassic.Library
         /// </summary>
         private int BytesPerElement
         {
-            get
-            {
-                switch (ElementType)
-                {
-                    case TypedArrayType.Int8Array:
-                    case TypedArrayType.Uint8Array:
-                    case TypedArrayType.Uint8ClampedArray:
-                        return 1;
-                    case TypedArrayType.Int16Array:
-                    case TypedArrayType.Uint16Array:
-                        return 2;
-                    case TypedArrayType.Int32Array:
-                    case TypedArrayType.Uint32Array:
-                    case TypedArrayType.Float32Array:
-                        return 4;
-                    case TypedArrayType.Float64Array:
-                    case TypedArrayType.BigInt64Array:
-                    case TypedArrayType.BigUint64Array:
-                        return 8;
-                    default:
-                        throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
-                }
-            }
+            get { return TypedArrayElements.ElementSize(ElementType); }
         }
 
 
@@ -125,13 +109,32 @@ namespace Jurassic.Library
         {
             if (source == null)
                 throw new ArgumentNullException(nameof(source));
-            var result = new TypedArrayInstance(this.InstancePrototype, ElementType,
-                Engine.ArrayBuffer.Construct(source.Length * BytesPerElement), 0, source.Length);
+            var result = Allocate(this, source.Length);
             for (int i = 0; i < source.Length; i ++)
-            {
                 result[i] = source[i];
-            }
             return result;
+        }
+
+        /// <summary>
+        /// Creates a typed array of this type with a new buffer (AllocateTypedArray).
+        /// </summary>
+        /// <param name="newTarget"> The constructor to get the prototype from. </param>
+        /// <param name="length"> The length, in elements. </param>
+        /// <returns> The new typed array. </returns>
+        private TypedArrayInstance Allocate(FunctionInstance newTarget, double length)
+        {
+            var type = ElementType;
+            var prototype = newTarget["prototype"] as ObjectInstance ?? this.InstancePrototype;
+            var buffer = AllocateBuffer(length);
+            return new TypedArrayInstance(prototype, type, buffer, 0, (int)length);
+        }
+
+        /// <summary>
+        /// Allocates an ArrayBuffer for the given number of elements (AllocateTypedArrayBuffer).
+        /// </summary>
+        private ArrayBufferInstance AllocateBuffer(double length)
+        {
+            return ArrayBufferInstance.Allocate(Engine, Engine.ArrayBuffer, length * BytesPerElement, null);
         }
 
 
@@ -169,10 +172,9 @@ namespace Jurassic.Library
         /// Creates a new (empty) typed array instance.
         /// </summary>
         /// <returns> A new typed array instance. </returns>
-        [JSConstructorFunction]
         public TypedArrayInstance Construct()
         {
-            return new TypedArrayInstance(this.InstancePrototype, ElementType, Engine.ArrayBuffer.Construct(0), 0, 0);
+            return Construct(this, Undefined.Value, Undefined.Value, Undefined.Value);
         }
 
         /// <summary>
@@ -186,67 +188,107 @@ namespace Jurassic.Library
         /// <param name="length"> The length (in elements) of the typed array.  Ignored unless the
         /// first parameter is a array buffer. </param>
         /// <returns> A new typed array instance. </returns>
-        [JSConstructorFunction]
         public TypedArrayInstance Construct(object arg, int byteOffset = 0, int? length = null)
         {
-            
-            // new Int8Array(typedArray);
-            // new Int8Array(object);
-            // new Int8Array(buffer[, byteOffset[, length]]);
-            if (arg is TypedArrayInstance)
-            {
-                // new %TypedArray%(typedArray);
-                var typedArray = (TypedArrayInstance)arg;
-                if (TypedArrayInstance.IsBigIntType(typedArray.Type) != TypedArrayInstance.IsBigIntType(ElementType))
-                    throw new JavaScriptException(ErrorType.TypeError, "Cannot mix BigInt and other types, use explicit conversions.");
+            return Construct(this, arg, byteOffset, length.HasValue ? (object)length.Value : Undefined.Value);
+        }
 
-                // Copy the items one by one.
-                var result = new TypedArrayInstance(this.InstancePrototype, ElementType,
-                    Engine.ArrayBuffer.Construct(typedArray.Length * BytesPerElement), 0, typedArray.Length);
-                for (int i = 0; i < typedArray.Length; i++)
-                {
-                    result[i] = typedArray[i];
-                }
+        /// <summary>
+        /// Creates a new typed array, with the prototype of new.target.
+        /// </summary>
+        /// <param name="newTarget"> The value of new.target. </param>
+        /// <param name="arg"> Either the length of the new array, a typed array, a buffer, or an
+        /// iterable or array-like object. </param>
+        /// <param name="byteOffset"> The offset into the buffer, if the first argument is a
+        /// buffer. </param>
+        /// <param name="length"> The length (in elements) of the typed array, if the first
+        /// argument is a buffer. </param>
+        /// <returns> A new typed array instance. </returns>
+        [JSConstructorFunction]
+        private TypedArrayInstance Construct(FunctionInstance newTarget, object arg, object byteOffset, object length)
+        {
+            var type = ElementType;
+            if (!(arg is ObjectInstance argObject))
+            {
+                // new %TypedArray%(length)
+                double elementLength = ArrayBufferInstance.ToIndex(arg, "typed array length");
+                return Allocate(newTarget, elementLength);
+            }
+
+            var prototype = newTarget["prototype"] as ObjectInstance ?? this.InstancePrototype;
+            if (argObject is TypedArrayInstance source)
+            {
+                // new %TypedArray%(typedArray)
+                if (source.IsOutOfBounds)
+                    throw new JavaScriptException(ErrorType.TypeError, "The source typed array is detached or out of bounds.");
+                int sourceLength = source.CurrentLength;
+                if (TypedArrayElements.IsBigInt(source.Type) != TypedArrayElements.IsBigInt(type))
+                    throw new JavaScriptException(ErrorType.TypeError, "Cannot mix BigInt and other types, use explicit conversions.");
+                var result = new TypedArrayInstance(prototype, type, AllocateBuffer(sourceLength), 0, sourceLength);
+                for (int i = 0; i < sourceLength; i++)
+                    result[i] = source[i];
                 return result;
             }
-            else if (arg is ArrayBufferInstance)
+
+            if (argObject is ArrayBufferInstance buffer)
             {
-                // new %TypedArray%(buffer[, byteOffset[, length]]);
-                var buffer = (ArrayBufferInstance)arg;
-                int bytesPerElement = BytesPerElement;
-                int actualLength;
-                if (length == null)
+                // new %TypedArray%(buffer[, byteOffset[, length]])
+                int elementSize = BytesPerElement;
+                double offset = ArrayBufferInstance.ToIndex(byteOffset, "typed array offset");
+                if (offset % elementSize != 0)
+                    throw new JavaScriptException(ErrorType.RangeError, $"Start offset of {type} should be a multiple of {elementSize}");
+                bool bufferIsFixedLength = buffer.IsFixedLength;
+                double newLength = 0;
+                bool hasLength = length != Undefined.Value;
+                if (hasLength)
+                    newLength = ArrayBufferInstance.ToIndex(length, "typed array length");
+                if (buffer.IsDetached)
+                    throw new JavaScriptException(ErrorType.TypeError, "The buffer is detached.");
+                int bufferByteLength = buffer.ByteLength;
+                if (!hasLength && !bufferIsFixedLength)
                 {
-                    if (byteOffset < 0)
-                        throw new JavaScriptException(ErrorType.RangeError, "Invalid typed array offset");
-                    if ((byteOffset % BytesPerElement) != 0)
-                        throw new JavaScriptException(ErrorType.RangeError, $"Start offset of {this.type} should be a multiple of {BytesPerElement}");
-                    if ((buffer.ByteLength % BytesPerElement) != 0)
-                        throw new JavaScriptException(ErrorType.RangeError, $"Byte length of {this.type} should be a multiple of {BytesPerElement}");
-                    actualLength = (buffer.ByteLength - byteOffset) / bytesPerElement;
-                    if (actualLength < 0)
-                        throw new JavaScriptException(ErrorType.RangeError, "Start offset is too large");
+                    if (offset > bufferByteLength)
+                        throw new JavaScriptException(ErrorType.RangeError, "Start offset is outside the bounds of the buffer.");
+                    return new TypedArrayInstance(prototype, type, buffer, (int)offset, -1);
+                }
+                double newByteLength;
+                if (!hasLength)
+                {
+                    if (bufferByteLength % elementSize != 0)
+                        throw new JavaScriptException(ErrorType.RangeError, $"Byte length of {type} should be a multiple of {elementSize}");
+                    newByteLength = bufferByteLength - offset;
+                    if (newByteLength < 0)
+                        throw new JavaScriptException(ErrorType.RangeError, "Start offset is outside the bounds of the buffer.");
                 }
                 else
                 {
-                    actualLength = length.Value;
-                    if (byteOffset + actualLength * bytesPerElement > buffer.ByteLength)
+                    newByteLength = newLength * elementSize;
+                    if (offset + newByteLength > bufferByteLength)
                         throw new JavaScriptException(ErrorType.RangeError, "Invalid typed array length");
                 }
-                return new TypedArrayInstance(this.InstancePrototype, ElementType, buffer, byteOffset, actualLength);
+                return new TypedArrayInstance(prototype, type, buffer, (int)offset, (int)(newByteLength / elementSize));
             }
-            else if (arg is ObjectInstance)
+
+            // new %TypedArray%(object)
+            var usingIterator = argObject.GetMethod(Symbol.Iterator);
+            if (usingIterator != null)
             {
-                // new %TypedArray%(object);
-                return From(arg);
+                var values = new List<object>();
+                var iterator = IteratorRecord.FromMethod(argObject, usingIterator);
+                while (iterator.MoveNext())
+                    values.Add(iterator.Current);
+                var result = new TypedArrayInstance(prototype, type, AllocateBuffer(values.Count), 0, values.Count);
+                for (int k = 0; k < values.Count; k++)
+                    result.SetPropertyValue((uint)k, values[k], result, throwOnError: true);
+                return result;
             }
             else
             {
-                // new %TypedArray%(length);
-                if (TypeUtilities.IsUndefined(arg))
-                    throw new JavaScriptException(ErrorType.TypeError, "Argument cannot be undefined");
-                int argLength = TypeConverter.ToInteger(arg);
-                return new TypedArrayInstance(this.InstancePrototype, ElementType, Engine.ArrayBuffer.Construct(argLength * BytesPerElement), 0, argLength);
+                double arrayLength = ArrayInstance.GetLengthOfArrayLike(argObject);
+                var result = new TypedArrayInstance(prototype, type, AllocateBuffer(arrayLength), 0, (int)arrayLength);
+                for (uint k = 0; k < arrayLength; k++)
+                    result.SetPropertyValue(k, argObject[k], result, throwOnError: true);
+                return result;
             }
         }
 
@@ -262,47 +304,64 @@ namespace Jurassic.Library
         /// <param name="mapFn"> Optional. Map function to call on every element of the typed array. </param>
         /// <param name="thisArg"> Optional. Value to use as this when executing mapFn. </param>
         /// <returns> A new typed array instance. </returns>
-        [JSInternalFunction(Name = "from", Length = 1)]
         public TypedArrayInstance From(object source, FunctionInstance mapFn = null, object thisArg = null)
         {
-            var items = TypeConverter.ToObject(Engine, source);
+            return From(Engine, this, source, (object)mapFn ?? Undefined.Value, thisArg ?? Undefined.Value);
+        }
 
-            var iterator = TypeUtilities.GetIterator(Engine, items);
-            if (iterator != null)
+        /// <summary>
+        /// Creates a new typed array from an array-like or iterable object, using the this value
+        /// as the constructor.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="thisObj"> The constructor. </param>
+        /// <param name="source"> An array-like or iterable object to convert to a typed array. </param>
+        /// <param name="mapFn"> Optional. Map function to call on every element of the typed array. </param>
+        /// <param name="thisArg"> Optional. Value to use as this when executing mapFn. </param>
+        /// <returns> A new typed array instance. </returns>
+        [JSInternalFunction(Name = "from", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject, Length = 1)]
+        public static TypedArrayInstance From(ScriptEngine engine, object thisObj, object source, object mapFn, object thisArg)
+        {
+            if (!(thisObj is FunctionInstance constructor) || !constructor.IsConstructor)
+                throw new JavaScriptException(ErrorType.TypeError, "TypedArray.from: the this value is not a constructor.");
+            FunctionInstance mapFunction = null;
+            if (mapFn != Undefined.Value)
             {
-                // Loop.
-                var values = new List<object>();
-                foreach (var value in TypeUtilities.Iterate(Engine, iterator))
-                {
-                    // Collect the values.
-                    values.Add(value);
-                }
+                mapFunction = mapFn as FunctionInstance;
+                if (mapFunction == null)
+                    throw new JavaScriptException(ErrorType.TypeError, "TypedArray.from: the map function is not a function.");
+            }
 
-                // Convert the values into a typed array instance.
-                var result = new TypedArrayInstance(this.InstancePrototype, ElementType,
-                    Engine.ArrayBuffer.Construct(values.Count * BytesPerElement), 0, values.Count);
-                for (int i = 0; i < values.Count; i++)
+            if (source == Undefined.Value || source == Null.Value)
+                throw new JavaScriptException(ErrorType.TypeError, $"Cannot convert {TypeConverter.ToString(source)} to an object.");
+            var usingIterator = TypeConverter.ToObject(engine, source).GetMethod(Symbol.Iterator);
+            if (usingIterator != null)
+            {
+                var values = new List<object>();
+                var iterator = IteratorRecord.FromMethod(source, usingIterator);
+                while (iterator.MoveNext())
+                    values.Add(iterator.Current);
+                var target = TypedArrayInstance.CreateFromConstructor(constructor, values.Count);
+                for (int k = 0; k < values.Count; k++)
                 {
-                    if (mapFn != null)
-                        result[i] = mapFn.CallFromNative("from", thisArg, values[i], i);
-                    else
-                        result[i] = values[i];
+                    object value = mapFunction != null ? mapFunction.CallFromNative("from", thisArg, values[k], k) : values[k];
+                    target.SetPropertyValue((uint)k, value, target, throwOnError: true);
                 }
-                return result;
+                return target;
             }
             else
             {
-                // There was no iterator symbol value, so fall back on the alternate method.
-                int length = TypeConverter.ToInt32(items["length"]);
-                var result = new TypedArrayInstance(this.InstancePrototype, ElementType, Engine.ArrayBuffer.Construct(length * BytesPerElement), 0, length);
-                for (int i = 0; i < length; i++)
+                var arrayLike = TypeConverter.ToObject(engine, source);
+                double length = ArrayInstance.GetLengthOfArrayLike(arrayLike);
+                var target = TypedArrayInstance.CreateFromConstructor(constructor, (int)length);
+                for (uint k = 0; k < length; k++)
                 {
-                    if (mapFn != null)
-                        result[i] = mapFn.CallFromNative("from", thisArg, items[i], i);
-                    else
-                        result[i] = items[i];
+                    object value = arrayLike[k];
+                    if (mapFunction != null)
+                        value = mapFunction.CallFromNative("from", thisArg, value, (int)k);
+                    target.SetPropertyValue(k, value, target, throwOnError: true);
                 }
-                return result;
+                return target;
             }
         }
 
@@ -311,17 +370,27 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="elements"> Elements of which to create the typed array. </param>
         /// <returns> A new typed array with the given elements. </returns>
-        [JSInternalFunction(Name = "of", Length = 0)]
         public TypedArrayInstance Of(params object[] elements)
         {
-            int length = elements.Length;
-            var result = new TypedArrayInstance(this.InstancePrototype, ElementType, Engine.ArrayBuffer.Construct(length * BytesPerElement), 0, length);
-            for (int i = 0; i < length; i++)
-            {
-                result[i] = elements[i];
-            }
-            return result;
+            return Of(this, elements);
         }
 
+        /// <summary>
+        /// Creates a new typed array with a variable number of elements, using the this value as
+        /// the constructor.
+        /// </summary>
+        /// <param name="thisObj"> The constructor. </param>
+        /// <param name="elements"> Elements of which to create the typed array. </param>
+        /// <returns> A new typed array with the given elements. </returns>
+        [JSInternalFunction(Name = "of", Flags = JSFunctionFlags.HasThisObject, Length = 0)]
+        public static TypedArrayInstance Of(object thisObj, params object[] elements)
+        {
+            if (!(thisObj is FunctionInstance constructor) || !constructor.IsConstructor)
+                throw new JavaScriptException(ErrorType.TypeError, "TypedArray.of: the this value is not a constructor.");
+            var result = TypedArrayInstance.CreateFromConstructor(constructor, elements.Length);
+            for (int k = 0; k < elements.Length; k++)
+                result.SetPropertyValue((uint)k, elements[k], result, throwOnError: true);
+            return result;
+        }
     }
 }

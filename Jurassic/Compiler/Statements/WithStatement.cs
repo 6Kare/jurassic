@@ -41,6 +41,7 @@ namespace Jurassic.Compiler
             // Generate code for the start of the statement.
             var statementLocals = new StatementLocals();
             GenerateStartOfStatement(generator, optimizationInfo, statementLocals);
+            ResetCompletionValue(generator, optimizationInfo);
 
             // Create the scope instance.
             WithScope.GenerateScopeCreation(generator, optimizationInfo);

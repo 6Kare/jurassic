@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text;
 
 namespace Jurassic.Library
 {
@@ -11,7 +12,9 @@ namespace Jurassic.Library
         private TypedArrayType type;
         private ArrayBufferInstance buffer;
         private int byteOffset;
-        private int length;
+
+        // The length in elements, or -1 if the length tracks the length of a resizable buffer.
+        private int arrayLength;
 
         //     INITIALIZATION
         //_________________________________________________________________________________________
@@ -26,14 +29,15 @@ namespace Jurassic.Library
         /// <param name="byteOffset"> The offset, in bytes, to the first byte in the specified
         /// buffer for the new view to reference. If not specified, the TypedArray will start
         /// with the first byte. </param>
-        /// <param name="length"> The length (in elements) of the typed array. </param>
+        /// <param name="length"> The length (in elements) of the typed array, or -1 if the length
+        /// tracks the length of a resizable buffer. </param>
         internal TypedArrayInstance(ObjectInstance prototype, TypedArrayType type, ArrayBufferInstance buffer, int byteOffset, int length)
             : base(prototype)
         {
             this.type = type;
             this.buffer = buffer;
             this.byteOffset = byteOffset;
-            this.length = length;
+            this.arrayLength = length;
         }
 
         /// <summary>
@@ -47,7 +51,7 @@ namespace Jurassic.Library
         {
             var result = engine.Object.Construct();
 
-            var properties = new List<PropertyNameAndValue>(declarativeProperties.Count + 2);
+            var properties = new List<PropertyNameAndValue>(declarativeProperties.Count + 4);
             properties.AddRange(declarativeProperties);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
 
@@ -57,6 +61,10 @@ namespace Jurassic.Library
             if (valuesProperty == null)
                 throw new InvalidOperationException("Expected values property.");
             properties.Add(new PropertyNameAndValue(Symbol.Iterator, valuesProperty.Value, PropertyAttributes.NonEnumerable));
+
+            // %TypedArray%.prototype.toString is the same function object as
+            // Array.prototype.toString.
+            properties.Add(new PropertyNameAndValue("toString", engine.Array.InstancePrototype["toString"], PropertyAttributes.NonEnumerable));
 
             // get %TypedArray%.prototype [ @@toStringTag ] returns undefined, rather than
             // throwing, if the this value is not a typed array.
@@ -93,119 +101,15 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// Gets or sets the item at the given index.
+        /// Gets or sets the item at the given index.  Out of range indices return undefined, and
+        /// setting them has no effect.
         /// </summary>
         /// <param name="index"> The array index. </param>
         /// <returns> The value of the item at the given index. </returns>
         public new object this[int index]
         {
-            get
-            {
-                // Out of range indices return undefined.
-                if (index < 0 || index >= this.length)
-                    return Undefined.Value;
-                switch (type)
-                {
-                    case TypedArrayType.Int8Array:
-                        return (int)(sbyte)this.buffer.Buffer[this.byteOffset + index];
-                    case TypedArrayType.Uint8Array:
-                    case TypedArrayType.Uint8ClampedArray:
-                        return (int)this.buffer.Buffer[this.byteOffset + index];
-                    case TypedArrayType.Int16Array:
-                        return (int)BitConverter.ToInt16(this.buffer.Buffer, this.byteOffset + index * 2);
-                    case TypedArrayType.Uint16Array:
-                        return (int)BitConverter.ToUInt16(this.buffer.Buffer, this.byteOffset + index * 2);
-                    case TypedArrayType.Int32Array:
-                        return BitConverter.ToInt32(this.buffer.Buffer, this.byteOffset + index * 4);
-                    case TypedArrayType.Uint32Array:
-                        return BitConverter.ToUInt32(this.buffer.Buffer, this.byteOffset + index * 4);
-                    case TypedArrayType.Float32Array:
-                        return (double)BitConverter.ToSingle(this.buffer.Buffer, this.byteOffset + index * 4);
-                    case TypedArrayType.Float64Array:
-                        return BitConverter.ToDouble(this.buffer.Buffer, this.byteOffset + index * 8);
-                    case TypedArrayType.BigInt64Array:
-                        return new BigIntValue(BitConverter.ToInt64(this.buffer.Buffer, this.byteOffset + index * 8));
-                    case TypedArrayType.BigUint64Array:
-                        return new BigIntValue(new System.Numerics.BigInteger(BitConverter.ToUInt64(this.buffer.Buffer, this.byteOffset + index * 8)));
-                    default:
-                        throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
-                }
-            }
-            set
-            {
-                // Out of range indices have no effect.
-                if (index < 0 || index >= this.length)
-                    return;
-                switch (type)
-                {
-                    case TypedArrayType.Int8Array:
-                        this.buffer.Buffer[this.byteOffset + index] = (byte)TypeConverter.ToInt8(value);
-                        break;
-
-                    case TypedArrayType.Uint8Array:
-                        this.buffer.Buffer[this.byteOffset + index] = TypeConverter.ToUint8(value);
-                        break;
-
-                    case TypedArrayType.Uint8ClampedArray:
-
-                        // This algorithm is defined as ToUint8Clamp in the spec.
-                        double number = TypeConverter.ToNumber(value);
-                        int result;
-                        if (number <= 0)
-                            result = 0;
-                        else if (number >= 255)
-                            result = 255;
-                        else
-                        {
-                            var f = Math.Floor(number);
-                            if (f + 0.5 < number)
-                                result = (int)f + 1;
-                            else if (number < f + 0.5)
-                                result = (int)f;
-                            else if ((int)f % 2 == 0)
-                                result = (int)f;
-                            else
-                                result = (int)f + 1;
-                        }
-                        this.buffer.Buffer[this.byteOffset + index] = (byte)result;
-                        break;
-
-                    case TypedArrayType.Int16Array:
-                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToInt16(value)), 0, this.buffer.Buffer, this.byteOffset + index * 2, 2);
-                        break;
-
-                    case TypedArrayType.Uint16Array:
-                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToUint16(value)), 0, this.buffer.Buffer, this.byteOffset + index * 2, 2);
-                        break;
-
-                    case TypedArrayType.Int32Array:
-                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToInt32(value)), 0, this.buffer.Buffer, this.byteOffset + index * 4, 4);
-                        break;
-
-                    case TypedArrayType.Uint32Array:
-                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToUint32(value)), 0, this.buffer.Buffer, this.byteOffset + index * 4, 4);
-                        break;
-
-                    case TypedArrayType.Float32Array:
-                        Array.Copy(BitConverter.GetBytes((float)TypeConverter.ToNumber(value)), 0, this.buffer.Buffer, this.byteOffset + index * 4, 4);
-                        break;
-
-                    case TypedArrayType.Float64Array:
-                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToNumber(value)), 0, this.buffer.Buffer, this.byteOffset + index * 8, 8);
-                        break;
-
-                    case TypedArrayType.BigInt64Array:
-                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToBigInt64(value)), 0, this.buffer.Buffer, this.byteOffset + index * 8, 8);
-                        break;
-
-                    case TypedArrayType.BigUint64Array:
-                        Array.Copy(BitConverter.GetBytes(TypeConverter.ToBigUint64(value)), 0, this.buffer.Buffer, this.byteOffset + index * 8, 8);
-                        break;
-
-                    default:
-                        throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
-                }
-            }
+            get { return GetElement(index); }
+            set { SetElement(index, value); }
         }
 
         /// <summary>
@@ -213,39 +117,483 @@ namespace Jurassic.Library
         /// </summary>
         internal int BytesPerElement
         {
+            get { return TypedArrayElements.ElementSize(this.type); }
+        }
+
+        /// <summary>
+        /// Indicates whether the buffer is detached or too small for the typed array
+        /// (IsTypedArrayOutOfBounds).
+        /// </summary>
+        internal bool IsOutOfBounds
+        {
             get
             {
-                switch (type)
-                {
-                    case TypedArrayType.Int8Array:
-                    case TypedArrayType.Uint8Array:
-                    case TypedArrayType.Uint8ClampedArray:
-                        return 1;
-                    case TypedArrayType.Int16Array:
-                    case TypedArrayType.Uint16Array:
-                        return 2;
-                    case TypedArrayType.Int32Array:
-                    case TypedArrayType.Uint32Array:
-                    case TypedArrayType.Float32Array:
-                        return 4;
-                    case TypedArrayType.Float64Array:
-                    case TypedArrayType.BigInt64Array:
-                    case TypedArrayType.BigUint64Array:
-                        return 8;
-                    default:
-                        throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
-                }
+                if (this.buffer.IsDetached)
+                    return true;
+                int bufferByteLength = this.buffer.ByteLength;
+                if (this.byteOffset > bufferByteLength)
+                    return true;
+                if (this.arrayLength < 0)
+                    return false;
+                return this.byteOffset + (long)this.arrayLength * BytesPerElement > bufferByteLength;
             }
         }
 
         /// <summary>
-        /// Indicates whether the elements of a typed array of the given type are BigInts.
+        /// The current length, in elements, or zero if the typed array is out of bounds
+        /// (TypedArrayLength).
         /// </summary>
-        /// <param name="type"> The typed array type. </param>
-        /// <returns> <c>true</c> for BigInt64Array and BigUint64Array. </returns>
-        internal static bool IsBigIntType(TypedArrayType type)
+        internal int CurrentLength
         {
-            return type == TypedArrayType.BigInt64Array || type == TypedArrayType.BigUint64Array;
+            get
+            {
+                if (IsOutOfBounds)
+                    return 0;
+                if (this.arrayLength >= 0)
+                    return this.arrayLength;
+                return (this.buffer.ByteLength - this.byteOffset) / BytesPerElement;
+            }
+        }
+
+        /// <summary>
+        /// Indicates whether the length of the typed array cannot change
+        /// (IsTypedArrayFixedLength).
+        /// </summary>
+        internal bool IsFixedLength
+        {
+            get { return this.arrayLength >= 0 && this.buffer.IsFixedLength; }
+        }
+
+        /// <summary>
+        /// Indicates whether the typed array holds BigInts.
+        /// </summary>
+        private bool IsBigInt
+        {
+            get { return TypedArrayElements.IsBigInt(this.type); }
+        }
+
+
+
+        //     ELEMENT ACCESS
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Implements IsValidIntegerIndex.
+        /// </summary>
+        /// <param name="index"> The numeric index. </param>
+        /// <returns> <c>true</c> if the index refers to an element. </returns>
+        internal bool IsValidIntegerIndex(double index)
+        {
+            if (this.buffer.IsDetached)
+                return false;
+            if (index != Math.Floor(index) || double.IsInfinity(index))
+                return false;
+            if (index == 0 && double.IsNegative(index))
+                return false;
+            return index >= 0 && index < CurrentLength;
+        }
+
+        /// <summary>
+        /// Reads the element at a valid index.
+        /// </summary>
+        private object ReadElement(int index)
+        {
+            return TypedArrayElements.Read(this.buffer.Buffer, this.byteOffset + index * BytesPerElement, this.type);
+        }
+
+        /// <summary>
+        /// Writes a value, already converted by <see cref="TypedArrayElements.ToNumeric"/>, to a
+        /// valid index.
+        /// </summary>
+        private void WriteElement(int index, object numericValue)
+        {
+            TypedArrayElements.Write(this.buffer.Buffer, this.byteOffset + index * BytesPerElement, this.type, numericValue);
+        }
+
+        /// <summary>
+        /// Implements TypedArrayGetElement.
+        /// </summary>
+        /// <param name="index"> The numeric index. </param>
+        /// <returns> The element value, or undefined if the index is not valid. </returns>
+        internal object GetElement(double index)
+        {
+            if (!IsValidIntegerIndex(index))
+                return Undefined.Value;
+            return ReadElement((int)index);
+        }
+
+        /// <summary>
+        /// Implements TypedArraySetElement: the value is converted first, and then written if the
+        /// index is (still) valid.
+        /// </summary>
+        /// <param name="index"> The numeric index. </param>
+        /// <param name="value"> The value to write. </param>
+        internal void SetElement(double index, object value)
+        {
+            object numericValue = TypedArrayElements.ToNumeric(this.type, value);
+            if (IsValidIntegerIndex(index))
+                WriteElement((int)index, numericValue);
+        }
+
+        /// <summary>
+        /// Implements CanonicalNumericIndexString, for keys that are not array indices.
+        /// </summary>
+        /// <param name="key"> The property key. </param>
+        /// <param name="index"> The numeric index, if the key is a canonical numeric string. </param>
+        /// <returns> <c>true</c> if the key is a canonical numeric string. </returns>
+        private static bool TryGetNumericIndex(object key, out double index)
+        {
+            index = 0;
+            if (!(key is string str) || str.Length == 0)
+                return false;
+            char c = str[0];
+            if ((c < '0' || c > '9') && c != '-' && c != 'I' && c != 'N')
+                return false;
+            if (str == "-0")
+            {
+                index = -0.0;
+                return true;
+            }
+            double number = TypeConverter.ToNumber(str);
+            if (TypeConverter.ToString(number) != str)
+                return false;
+            index = number;
+            return true;
+        }
+
+        /// <summary>
+        /// Gets the integer index that a property key refers to.
+        /// </summary>
+        /// <param name="key"> The property key. </param>
+        /// <param name="index"> The numeric index, if the key is numeric. </param>
+        /// <returns> <c>true</c> if the key is an array index or another canonical numeric
+        /// string. </returns>
+        private static bool TryGetIndex(object key, out double index)
+        {
+            uint arrayIndex = ArrayInstance.ParseArrayIndex(key);
+            if (arrayIndex != uint.MaxValue)
+            {
+                index = arrayIndex;
+                return true;
+            }
+            return TryGetNumericIndex(key, out index);
+        }
+
+        /// <summary>
+        /// Indicates whether a property key is an array index or another canonical numeric
+        /// string, which typed arrays handle as (possibly invalid) element indices.
+        /// </summary>
+        /// <param name="key"> The property key. </param>
+        internal static bool IsNumericKey(object key)
+        {
+            return TryGetIndex(key, out _);
+        }
+
+        /// <summary>
+        /// Validates the this value of a typed array method (ValidateTypedArray).
+        /// </summary>
+        /// <param name="value"> The value to validate. </param>
+        /// <returns> The typed array. </returns>
+        internal static TypedArrayInstance Validate(object value)
+        {
+            if (!(value is TypedArrayInstance typedArray))
+                throw new JavaScriptException(ErrorType.TypeError, "The value is not a typed array.");
+            if (typedArray.IsOutOfBounds)
+                throw new JavaScriptException(ErrorType.TypeError, "The typed array is detached or out of bounds.");
+            return typedArray;
+        }
+
+        /// <summary>
+        /// Throws a TypeError if the typed array is detached or out of bounds, and otherwise
+        /// returns its length.
+        /// </summary>
+        private int ValidateAndGetLength()
+        {
+            if (IsOutOfBounds)
+                throw new JavaScriptException(ErrorType.TypeError, "The typed array is detached or out of bounds.");
+            return CurrentLength;
+        }
+
+        /// <summary>
+        /// Implements TypedArrayCreateFromConstructor.
+        /// </summary>
+        /// <param name="constructor"> The constructor. </param>
+        /// <param name="arguments"> The constructor arguments.  A single int argument is the
+        /// minimum length of the new typed array. </param>
+        /// <returns> The new typed array. </returns>
+        internal static TypedArrayInstance CreateFromConstructor(FunctionInstance constructor, params object[] arguments)
+        {
+            if (!constructor.IsConstructor)
+                throw new JavaScriptException(ErrorType.TypeError, "The species value is not a constructor.");
+            var result = Validate(constructor.ConstructLateBound(constructor, arguments));
+            if (arguments.Length == 1 && arguments[0] is int length && result.CurrentLength < length)
+                throw new JavaScriptException(ErrorType.TypeError, "The new typed array is too short.");
+            return result;
+        }
+
+        /// <summary>
+        /// Implements TypedArraySpeciesCreate.
+        /// </summary>
+        /// <param name="arguments"> The constructor arguments. </param>
+        /// <returns> The new typed array. </returns>
+        private TypedArrayInstance SpeciesCreate(params object[] arguments)
+        {
+            var defaultConstructor = Engine.GetTypedArrayConstructor(this.type);
+            var constructor = TypeUtilities.GetSpeciesConstructor(this, defaultConstructor);
+            var result = CreateFromConstructor(constructor, arguments);
+            if (result.IsBigInt != IsBigInt)
+                throw new JavaScriptException(ErrorType.TypeError, "Cannot mix BigInt and other types, use explicit conversions.");
+            return result;
+        }
+
+        /// <summary>
+        /// Implements TypedArrayCreateSameType.
+        /// </summary>
+        /// <param name="length"> The length of the new typed array. </param>
+        /// <returns> The new typed array. </returns>
+        private TypedArrayInstance CreateSameType(int length)
+        {
+            return CreateFromConstructor(Engine.GetTypedArrayConstructor(this.type), length);
+        }
+
+        /// <summary>
+        /// Converts a relative index argument to an index between 0 and <paramref name="length"/>.
+        /// </summary>
+        private static int RelativeIndex(object value, int length, int defaultValue)
+        {
+            if (value == null || value == Undefined.Value)
+                return defaultValue;
+            double relative = ArrayInstance.ToIntegerOrInfinity(value);
+            if (relative < 0)
+                return (int)Math.Max(length + relative, 0);
+            return (int)Math.Min(relative, length);
+        }
+
+        /// <summary>
+        /// Gets the callback function argument, or throws a TypeError.
+        /// </summary>
+        private static FunctionInstance GetCallback(object callbackFunction, string methodName)
+        {
+            if (callbackFunction is FunctionInstance function)
+                return function;
+            throw new JavaScriptException(ErrorType.TypeError, $"The callback passed to TypedArray.prototype.{methodName} must be a function.");
+        }
+
+
+
+        //     OVERRIDES
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Indicates whether this object might have array-indexed properties.
+        /// </summary>
+        internal override bool MayHaveIndexedProperties
+        {
+            get { return true; }
+        }
+
+        /// <summary>
+        /// Gets an enumerable list of every property name associated with this object: the
+        /// element indices, followed by the other properties.
+        /// </summary>
+        public override IEnumerable<object> OwnKeys
+        {
+            get
+            {
+                int length = CurrentLength;
+                for (int i = 0; i < length; i++)
+                    yield return i.ToString();
+                foreach (var key in base.OwnKeys)
+                    yield return key;
+            }
+        }
+
+        /// <summary>
+        /// Makes this object non-extensible.  This fails if the length of the typed array can
+        /// change.
+        /// </summary>
+        internal override bool PreventExtensions(bool throwOnError)
+        {
+            if (!IsFixedLength)
+            {
+                if (throwOnError)
+                    throw new JavaScriptException(ErrorType.TypeError, "Cannot prevent extensions of a variable-length typed array.");
+                return false;
+            }
+            return base.PreventExtensions(throwOnError);
+        }
+
+        /// <summary>
+        /// Determines if a property with the given name exists.
+        /// </summary>
+        public override bool HasProperty(object key)
+        {
+            if (TryGetIndex(key, out double index))
+                return IsValidIntegerIndex(index);
+            return base.HasProperty(key);
+        }
+
+        /// <summary>
+        /// Gets the value of the element with the given index.
+        /// </summary>
+        protected override object GetPropertyValue(uint index, object thisValue)
+        {
+            return GetElement(index);
+        }
+
+        /// <summary>
+        /// Gets the value of the property with the given key.
+        /// </summary>
+        public override object GetPropertyValue(object key, object thisValue)
+        {
+            if (TryGetIndex(key, out double index))
+                return GetElement(index);
+            return base.GetPropertyValue(key, thisValue);
+        }
+
+        /// <summary>
+        /// Gets the value of the property with the given name.
+        /// </summary>
+        public override object GetPropertyValue(PropertyReference propertyReference)
+        {
+            if (TryGetIndex(propertyReference.Name, out double index))
+                return GetElement(index);
+            return base.GetPropertyValue(propertyReference);
+        }
+
+        /// <summary>
+        /// Gets the value of a named property; used when this object is in the prototype chain of
+        /// another object.
+        /// </summary>
+        internal override object GetNamedPropertyValue(object key, object thisValue)
+        {
+            if (TryGetNumericIndex(key, out double index))
+                return GetElement(index);
+            return base.GetNamedPropertyValue(key, thisValue);
+        }
+
+        /// <summary>
+        /// Gets a descriptor for the element with the given index.
+        /// </summary>
+        public override PropertyDescriptor GetOwnPropertyDescriptor(uint index)
+        {
+            if (!IsValidIntegerIndex(index))
+                return PropertyDescriptor.Missing;
+            return new PropertyDescriptor(ReadElement((int)index), PropertyAttributes.FullAccess);
+        }
+
+        /// <summary>
+        /// Gets a descriptor for the property with the given key.
+        /// </summary>
+        public override PropertyDescriptor GetOwnPropertyDescriptor(object key)
+        {
+            if (ArrayInstance.ParseArrayIndex(key) == uint.MaxValue && TryGetNumericIndex(key, out _))
+                return PropertyDescriptor.Missing;
+            return base.GetOwnPropertyDescriptor(key);
+        }
+
+        /// <summary>
+        /// Sets the value of the element with the given index.
+        /// </summary>
+        public override bool SetPropertyValue(uint index, object value, object thisValue, bool throwOnError)
+        {
+            return SetIndexedValue(index, index.ToString(), value, thisValue, throwOnError);
+        }
+
+        /// <summary>
+        /// Sets the value of the property with the given key.
+        /// </summary>
+        public override bool SetPropertyValue(object key, object value, object thisValue, bool throwOnError)
+        {
+            if (TryGetIndex(key, out double index))
+                return SetIndexedValue(index, key, value, thisValue, throwOnError);
+            return base.SetPropertyValue(key, value, thisValue, throwOnError);
+        }
+
+        /// <summary>
+        /// Sets the value of the property with the given name.
+        /// </summary>
+        public override bool SetPropertyValue(PropertyReference propertyReference, object value, object thisValue, bool throwOnError)
+        {
+            if (TryGetIndex(propertyReference.Name, out double index))
+                return SetIndexedValue(index, propertyReference.Name, value, thisValue, throwOnError);
+            return base.SetPropertyValue(propertyReference, value, thisValue, throwOnError);
+        }
+
+        /// <summary>
+        /// Implements [[Set]] for numeric keys.
+        /// </summary>
+        private bool SetIndexedValue(double index, object key, object value, object thisValue, bool throwOnError)
+        {
+            if (thisValue == null || thisValue == this)
+            {
+                SetElement(index, value);
+                return true;
+            }
+            if (!IsValidIntegerIndex(index))
+                return true;
+
+            // OrdinarySet with a different receiver: the element is a writable data property, so
+            // the receiver gets an own data property.
+            if (thisValue is ObjectInstance receiver)
+            {
+                var existing = receiver.GetOwnPropertyDescriptor(key);
+                if (!existing.Exists)
+                    return receiver.DefineProperty(key, new PropertyDescriptor(value, PropertyAttributes.FullAccess), throwOnError);
+                if (!existing.IsAccessor && existing.IsWritable)
+                    return receiver.DefineProperty(key, new PropertyDescriptor(value, existing.Attributes), throwOnError);
+            }
+            if (throwOnError)
+                throw new JavaScriptException(ErrorType.TypeError, $"Cannot set property '{key}'.");
+            return false;
+        }
+
+        /// <summary>
+        /// Deletes the element with the given index.  Elements cannot be deleted.
+        /// </summary>
+        public override bool Delete(uint index, bool throwOnError)
+        {
+            return DeleteIndexedValue(index, throwOnError);
+        }
+
+        /// <summary>
+        /// Deletes the property with the given key.
+        /// </summary>
+        public override bool Delete(object key, bool throwOnError)
+        {
+            if (TryGetIndex(key, out double index))
+                return DeleteIndexedValue(index, throwOnError);
+            return base.Delete(key, throwOnError);
+        }
+
+        /// <summary>
+        /// Implements [[Delete]] for numeric keys.
+        /// </summary>
+        private bool DeleteIndexedValue(double index, bool throwOnError)
+        {
+            if (!IsValidIntegerIndex(index))
+                return true;
+            if (throwOnError)
+                throw new JavaScriptException(ErrorType.TypeError, "Typed array elements cannot be deleted.");
+            return false;
+        }
+
+        /// <summary>
+        /// Defines or redefines the value and attributes of a property.
+        /// </summary>
+        public override bool DefineProperty(object key, PropertyDescriptor descriptor, bool throwOnError)
+        {
+            if (!TryGetIndex(key, out double index))
+                return base.DefineProperty(key, descriptor, throwOnError);
+            if (IsValidIntegerIndex(index) && descriptor.IsConfigurable && descriptor.IsEnumerable &&
+                !descriptor.IsAccessor && descriptor.IsWritable)
+            {
+                SetElement(index, descriptor.Value ?? Undefined.Value);
+                return true;
+            }
+            if (throwOnError)
+                throw new JavaScriptException(ErrorType.TypeError, $"Cannot redefine property: {key}");
+            return false;
         }
 
 
@@ -263,107 +611,32 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// The offset (in bytes) of the typed array from the start of its ArrayBuffer.
+        /// The offset (in bytes) of the typed array from the start of its ArrayBuffer, or zero
+        /// if the typed array is out of bounds.
         /// </summary>
         [JSProperty(Name = "byteOffset")]
         public int ByteOffset
         {
-            get { return this.byteOffset; }
+            get { return IsOutOfBounds ? 0 : this.byteOffset; }
         }
 
         /// <summary>
-        /// The length (in bytes) of the typed array from the start of its ArrayBuffer.
+        /// The length (in bytes) of the typed array, or zero if the typed array is out of bounds.
         /// </summary>
         [JSProperty(Name = "byteLength")]
         public int ByteLength
         {
-            get
-            {
-                switch (type)
-                {
-                    case TypedArrayType.Int8Array:
-                    case TypedArrayType.Uint8Array:
-                    case TypedArrayType.Uint8ClampedArray:
-                        return this.length;
-                    case TypedArrayType.Int16Array:
-                    case TypedArrayType.Uint16Array:
-                        return this.length * 2;
-                    case TypedArrayType.Int32Array:
-                    case TypedArrayType.Uint32Array:
-                    case TypedArrayType.Float32Array:
-                        return this.length * 4;
-                    case TypedArrayType.Float64Array:
-                    case TypedArrayType.BigInt64Array:
-                    case TypedArrayType.BigUint64Array:
-                        return this.length * 8;
-                    default:
-                        throw new NotSupportedException($"Unsupported TypedArray '{type}'.");
-                }
-            }
+            get { return CurrentLength * BytesPerElement; }
         }
 
         /// <summary>
-        /// The length (in elements) of the typed array.
+        /// The length (in elements) of the typed array, or zero if the typed array is out of
+        /// bounds.
         /// </summary>
         [JSProperty(Name = "length")]
         public int Length
         {
-            get { return this.length; }
-        }
-
-        //     OVERRIDES
-        //_________________________________________________________________________________________
-
-        /// <summary>
-        /// Indicates whether this object might have array-indexed properties.
-        /// </summary>
-        internal override bool MayHaveIndexedProperties
-        {
-            get { return true; }
-        }
-
-        /// <summary>
-        /// Gets a descriptor for the property with the given array index.
-        /// </summary>
-        /// <param name="index"> The array index of the property. </param>
-        /// <returns> A property descriptor containing the property value and attributes. </returns>
-        /// <remarks> The prototype chain is not searched. </remarks>
-        public override PropertyDescriptor GetOwnPropertyDescriptor(uint index)
-        {
-            return new PropertyDescriptor(this[(int)index], PropertyAttributes.Writable | PropertyAttributes.Enumerable);
-        }
-
-        /// <summary>
-        /// Sets the value of the property with the given array index.  If a property with the
-        /// given index does not exist, or exists in the prototype chain (and is not a setter) then
-        /// a new property is created.
-        /// </summary>
-        /// <param name="index"> The array index of the property to set. </param>
-        /// <param name="value"> The value to set the property to.  This must be a javascript
-        /// primitive (double, string, etc) or a class derived from <see cref="ObjectInstance"/>. </param>
-        /// <param name="thisValue"> The value of the "this" keyword inside a getter. </param>
-        /// <param name="throwOnError"> <c>true</c> to throw an exception if the property could not
-        /// be set.  This can happen if the property is read-only or if the object is sealed. </param>
-        /// <returns> <c>false</c> if <paramref name="throwOnError"/> is false and an error
-        /// occurred; <c>true</c> otherwise. </returns>
-        public override bool SetPropertyValue(uint index, object value, object thisValue, bool throwOnError)
-        {
-            this[(int)index] = value;
-            return true;
-        }
-
-        /// <summary>
-        /// Deletes the property with the given array index.
-        /// </summary>
-        /// <param name="index"> The array index of the property to delete. </param>
-        /// <param name="throwOnError"> <c>true</c> to throw an exception if the property could not
-        /// be set because the property was marked as non-configurable.  </param>
-        /// <returns> <c>true</c> if the property was successfully deleted, or if the property did
-        /// not exist; <c>false</c> if the property was marked as non-configurable and
-        /// <paramref name="throwOnError"/> was <c>false</c>. </returns>
-        public override bool Delete(uint index, bool throwOnError)
-        {
-            return false;
+            get { return CurrentLength; }
         }
 
 
@@ -372,25 +645,610 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
+        /// Returns the element at the given index; negative indices count back from the end.
+        /// </summary>
+        /// <param name="index"> The index of the element. </param>
+        /// <returns> The element, or undefined if the index is out of range. </returns>
+        [JSInternalFunction(Name = "at", Length = 1)]
+        public object At(object index)
+        {
+            int length = ValidateAndGetLength();
+            double relativeIndex = ArrayInstance.ToIntegerOrInfinity(index ?? Undefined.Value);
+            double k = relativeIndex >= 0 ? relativeIndex : length + relativeIndex;
+            if (k < 0 || k >= length)
+                return Undefined.Value;
+            return GetElement(k);
+        }
+
+        /// <summary>
+        /// Copies the sequence of array elements within the array to the position starting at
+        /// target.
+        /// </summary>
+        /// <param name="target"> Target start index position where to copy the elements to. </param>
+        /// <param name="start"> Source start index position where to start copying elements from. </param>
+        /// <param name="end"> Optional. Source end index position where to end copying elements from. </param>
+        /// <returns> The array that was operated on. </returns>
+        [JSInternalFunction(Name = "copyWithin", Length = 2)]
+        public ObjectInstance CopyWithin(object target, object start, object end = null)
+        {
+            int length = ValidateAndGetLength();
+            int targetIndex = RelativeIndex(target ?? Undefined.Value, length, 0);
+            int startIndex = RelativeIndex(start ?? Undefined.Value, length, 0);
+            int endIndex = RelativeIndex(end, length, length);
+            int count = Math.Min(endIndex - startIndex, length - targetIndex);
+            if (count > 0)
+            {
+                length = ValidateAndGetLength();
+                int elementSize = BytesPerElement;
+                long bufferByteLimit = (long)length * elementSize + this.byteOffset;
+                long toByteIndex = (long)targetIndex * elementSize + this.byteOffset;
+                long fromByteIndex = (long)startIndex * elementSize + this.byteOffset;
+                long countBytes = (long)count * elementSize;
+                countBytes = Math.Min(countBytes, Math.Min(bufferByteLimit - fromByteIndex, bufferByteLimit - toByteIndex));
+                if (countBytes > 0)
+                    Array.Copy(this.buffer.Buffer, fromByteIndex, this.buffer.Buffer, toByteIndex, countBytes);
+            }
+            return this;
+        }
+
+        /// <summary>
         /// Returns a new array iterator object that contains the key/value pairs for each index in
         /// the array.
         /// </summary>
-        /// <returns> An array iterator object that contains the key/value pairs for each index in
-        /// the array. </returns>
         [JSInternalFunction(Name = "entries")]
         public ObjectInstance Entries()
         {
+            ValidateAndGetLength();
             return new ArrayIterator(Engine.ArrayIteratorPrototype, this, ArrayIterator.Kind.KeyAndValue);
         }
 
         /// <summary>
         /// Returns a new array iterator object that contains the keys for each index in the array.
         /// </summary>
-        /// <returns> An array iterator object that contains the keys for each index in the array. </returns>
         [JSInternalFunction(Name = "keys")]
         public ObjectInstance Keys()
         {
+            ValidateAndGetLength();
             return new ArrayIterator(Engine.ArrayIteratorPrototype, this, ArrayIterator.Kind.Key);
+        }
+
+        /// <summary>
+        /// Returns a new array iterator object that contains the values for each index in the
+        /// array.
+        /// </summary>
+        [JSInternalFunction(Name = "values")]
+        public ObjectInstance Values()
+        {
+            ValidateAndGetLength();
+            return new ArrayIterator(Engine.ArrayIteratorPrototype, this, ArrayIterator.Kind.Value);
+        }
+
+        /// <summary>
+        /// Determines if every element of the array matches criteria defined by the given
+        /// user-defined function.
+        /// </summary>
+        [JSInternalFunction(Name = "every", Length = 1)]
+        public bool Every(object callbackFunction, object context = null)
+        {
+            int length = ValidateAndGetLength();
+            var callback = GetCallback(callbackFunction, "every");
+            for (int k = 0; k < length; k++)
+            {
+                if (!TypeConverter.ToBoolean(callback.CallFromNative("every", context ?? Undefined.Value, GetElement(k), k, this)))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Determines if at least one element of the array matches criteria defined by the given
+        /// user-defined function.
+        /// </summary>
+        [JSInternalFunction(Name = "some", Length = 1)]
+        public bool Some(object callbackFunction, object context = null)
+        {
+            int length = ValidateAndGetLength();
+            var callback = GetCallback(callbackFunction, "some");
+            for (int k = 0; k < length; k++)
+            {
+                if (TypeConverter.ToBoolean(callback.CallFromNative("some", context ?? Undefined.Value, GetElement(k), k, this)))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Calls the given user-defined function once per element in the array.
+        /// </summary>
+        [JSInternalFunction(Name = "forEach", Length = 1)]
+        public void ForEach(object callbackFunction, object context = null)
+        {
+            int length = ValidateAndGetLength();
+            var callback = GetCallback(callbackFunction, "forEach");
+            for (int k = 0; k < length; k++)
+                callback.CallFromNative("forEach", context ?? Undefined.Value, GetElement(k), k, this);
+        }
+
+        /// <summary>
+        /// Fills the elements of the array from a start index to an end index with a value.
+        /// </summary>
+        /// <param name="value"> The value to fill the array with. </param>
+        /// <param name="start"> Optional. Start index. Defaults to 0. </param>
+        /// <param name="end"> Optional. End index (exclusive). Defaults to the length of the array. </param>
+        /// <returns> The array that is being operated on. </returns>
+        [JSInternalFunction(Name = "fill", Length = 1)]
+        public ObjectInstance Fill(object value, object start = null, object end = null)
+        {
+            int length = ValidateAndGetLength();
+            object numericValue = TypedArrayElements.ToNumeric(this.type, value ?? Undefined.Value);
+            int startIndex = RelativeIndex(start, length, 0);
+            int endIndex = RelativeIndex(end, length, length);
+            length = ValidateAndGetLength();
+            endIndex = Math.Min(endIndex, length);
+            for (int k = startIndex; k < endIndex; k++)
+                WriteElement(k, numericValue);
+            return this;
+        }
+
+        /// <summary>
+        /// Creates a new typed array with the elements that pass the test implemented by the given
+        /// function.
+        /// </summary>
+        [JSInternalFunction(Name = "filter", Length = 1)]
+        public TypedArrayInstance Filter(object callbackFunction, object context = null)
+        {
+            int length = ValidateAndGetLength();
+            var callback = GetCallback(callbackFunction, "filter");
+            var kept = new List<object>();
+            for (int k = 0; k < length; k++)
+            {
+                object value = GetElement(k);
+                if (TypeConverter.ToBoolean(callback.CallFromNative("filter", context ?? Undefined.Value, value, k, this)))
+                    kept.Add(value);
+            }
+            var result = SpeciesCreate(kept.Count);
+            for (int n = 0; n < kept.Count; n++)
+                result.SetPropertyValue((uint)n, kept[n], result, throwOnError: true);
+            return result;
+        }
+
+        /// <summary>
+        /// Returns the first element that satisfies the given function.
+        /// </summary>
+        [JSInternalFunction(Name = "find", Length = 1)]
+        public object Find(object callbackFunction, object context = null)
+        {
+            int index = FindViaPredicate(callbackFunction, context, "find", ascending: true, out object value);
+            return index >= 0 ? value : Undefined.Value;
+        }
+
+        /// <summary>
+        /// Returns the index of the first element that satisfies the given function.
+        /// </summary>
+        [JSInternalFunction(Name = "findIndex", Length = 1)]
+        public int FindIndex(object callbackFunction, object context = null)
+        {
+            return FindViaPredicate(callbackFunction, context, "findIndex", ascending: true, out _);
+        }
+
+        /// <summary>
+        /// Returns the last element that satisfies the given function.
+        /// </summary>
+        [JSInternalFunction(Name = "findLast", Length = 1)]
+        public object FindLast(object callbackFunction, object context = null)
+        {
+            int index = FindViaPredicate(callbackFunction, context, "findLast", ascending: false, out object value);
+            return index >= 0 ? value : Undefined.Value;
+        }
+
+        /// <summary>
+        /// Returns the index of the last element that satisfies the given function.
+        /// </summary>
+        [JSInternalFunction(Name = "findLastIndex", Length = 1)]
+        public int FindLastIndex(object callbackFunction, object context = null)
+        {
+            return FindViaPredicate(callbackFunction, context, "findLastIndex", ascending: false, out _);
+        }
+
+        /// <summary>
+        /// Implements FindViaPredicate.
+        /// </summary>
+        private int FindViaPredicate(object callbackFunction, object context, string methodName, bool ascending, out object value)
+        {
+            int length = ValidateAndGetLength();
+            var callback = GetCallback(callbackFunction, methodName);
+            for (int i = 0; i < length; i++)
+            {
+                int k = ascending ? i : length - 1 - i;
+                value = GetElement(k);
+                if (TypeConverter.ToBoolean(callback.CallFromNative(methodName, context ?? Undefined.Value, value, k, this)))
+                    return k;
+            }
+            value = Undefined.Value;
+            return -1;
+        }
+
+        /// <summary>
+        /// Determines whether the array contains the given value (using SameValueZero).
+        /// </summary>
+        /// <param name="searchElement"> The value to search for. </param>
+        /// <param name="fromIndex"> The index to start searching. </param>
+        /// <returns> <c>true</c> if the value was found. </returns>
+        [JSInternalFunction(Name = "includes", Length = 1)]
+        public bool Includes(object searchElement, object fromIndex = null)
+        {
+            int length = ValidateAndGetLength();
+            if (length == 0)
+                return false;
+            double n = ArrayInstance.ToIntegerOrInfinity(fromIndex ?? Undefined.Value);
+            if (double.IsPositiveInfinity(n))
+                return false;
+            double k = n >= 0 ? n : Math.Max(length + n, 0);
+            for (; k < length; k++)
+            {
+                if (TypeComparer.SameValueZero(GetElement(k), searchElement ?? Undefined.Value))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Returns the index of the given search element in the array, or <c>-1</c>.
+        /// </summary>
+        /// <param name="searchElement"> The value to search for. </param>
+        /// <param name="fromIndex"> The array index to start searching. </param>
+        [JSInternalFunction(Name = "indexOf", Length = 1)]
+        public int IndexOf(object searchElement, object fromIndex = null)
+        {
+            int length = ValidateAndGetLength();
+            if (length == 0)
+                return -1;
+            double n = ArrayInstance.ToIntegerOrInfinity(fromIndex ?? Undefined.Value);
+            if (double.IsPositiveInfinity(n))
+                return -1;
+            double k = n >= 0 ? n : Math.Max(length + n, 0);
+            for (; k < length; k++)
+            {
+                if (IsValidIntegerIndex(k) && TypeComparer.StrictEquals(ReadElement((int)k), searchElement ?? Undefined.Value))
+                    return (int)k;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// Returns the index of the last occurrence of the given search element in the array, or
+        /// <c>-1</c>.
+        /// </summary>
+        /// <param name="thisObj"> The typed array. </param>
+        /// <param name="searchElement"> The value to search for. </param>
+        /// <param name="fromIndex"> The array index to start searching backwards from, if
+        /// present. </param>
+        [JSInternalFunction(Name = "lastIndexOf", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static int LastIndexOf(ObjectInstance thisObj, object searchElement, params object[] fromIndex)
+        {
+            var typedArray = Validate(thisObj);
+            int length = typedArray.CurrentLength;
+            if (length == 0)
+                return -1;
+            double n = fromIndex.Length > 0 ? ArrayInstance.ToIntegerOrInfinity(fromIndex[0] ?? Undefined.Value) : length - 1;
+            if (double.IsNegativeInfinity(n))
+                return -1;
+            double k = n >= 0 ? Math.Min(n, length - 1) : length + n;
+            for (; k >= 0; k--)
+            {
+                if (typedArray.IsValidIntegerIndex(k) && TypeComparer.StrictEquals(typedArray.ReadElement((int)k), searchElement ?? Undefined.Value))
+                    return (int)k;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// Joins the elements of the array, separated by the given separator (default ",").
+        /// </summary>
+        /// <param name="separator"> The string to use as a separator. </param>
+        /// <returns> A string that consists of the element values separated by the separator. </returns>
+        [JSInternalFunction(Name = "join", Length = 1)]
+        public string Join(object separator = null)
+        {
+            int length = ValidateAndGetLength();
+            string sep = separator == null || separator == Undefined.Value ? "," : TypeConverter.ToString(separator);
+            var result = new StringBuilder();
+            for (int k = 0; k < length; k++)
+            {
+                if (k > 0)
+                    result.Append(sep);
+                object element = GetElement(k);
+                if (element != Undefined.Value)
+                    result.Append(TypeConverter.ToString(element));
+            }
+            return result.ToString();
+        }
+
+        /// <summary>
+        /// Creates a new typed array with the results of calling the given function on every
+        /// element.
+        /// </summary>
+        [JSInternalFunction(Name = "map", Length = 1)]
+        public TypedArrayInstance Map(object callbackFunction, object context = null)
+        {
+            int length = ValidateAndGetLength();
+            var callback = GetCallback(callbackFunction, "map");
+            var result = SpeciesCreate(length);
+            for (int k = 0; k < length; k++)
+            {
+                object mappedValue = callback.CallFromNative("map", context ?? Undefined.Value, GetElement(k), k, this);
+                result.SetPropertyValue((uint)k, mappedValue, result, throwOnError: true);
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Accumulates a single value by calling a user-defined function for each element.
+        /// </summary>
+        /// <param name="thisObj"> The typed array. </param>
+        /// <param name="callbackFunction"> The function to call. </param>
+        /// <param name="initialValue"> The initial accumulated value, if present. </param>
+        [JSInternalFunction(Name = "reduce", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static object Reduce(ObjectInstance thisObj, object callbackFunction, params object[] initialValue)
+        {
+            return Reduce(thisObj, callbackFunction, initialValue, "reduce", ascending: true);
+        }
+
+        /// <summary>
+        /// Accumulates a single value by calling a user-defined function for each element,
+        /// starting with the last element.
+        /// </summary>
+        /// <param name="thisObj"> The typed array. </param>
+        /// <param name="callbackFunction"> The function to call. </param>
+        /// <param name="initialValue"> The initial accumulated value, if present. </param>
+        [JSInternalFunction(Name = "reduceRight", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
+        public static object ReduceRight(ObjectInstance thisObj, object callbackFunction, params object[] initialValue)
+        {
+            return Reduce(thisObj, callbackFunction, initialValue, "reduceRight", ascending: false);
+        }
+
+        /// <summary>
+        /// Implements reduce and reduceRight.
+        /// </summary>
+        private static object Reduce(ObjectInstance thisObj, object callbackFunction, object[] initialValue, string methodName, bool ascending)
+        {
+            var typedArray = Validate(thisObj);
+            int length = typedArray.CurrentLength;
+            var callback = GetCallback(callbackFunction, methodName);
+            if (length == 0 && initialValue.Length == 0)
+                throw new JavaScriptException(ErrorType.TypeError, "Reduce of empty array with no initial value.");
+            int i = 0;
+            object accumulator;
+            if (initialValue.Length > 0)
+                accumulator = initialValue[0] ?? Undefined.Value;
+            else
+            {
+                accumulator = typedArray.GetElement(ascending ? 0 : length - 1);
+                i = 1;
+            }
+            for (; i < length; i++)
+            {
+                int k = ascending ? i : length - 1 - i;
+                accumulator = callback.CallFromNative(methodName, Undefined.Value, accumulator, typedArray.GetElement(k), k, typedArray);
+            }
+            return accumulator;
+        }
+
+        /// <summary>
+        /// Reverses the order of the elements in the array.
+        /// </summary>
+        /// <returns> The array that is being operated on. </returns>
+        [JSInternalFunction(Name = "reverse")]
+        public TypedArrayInstance Reverse()
+        {
+            int length = ValidateAndGetLength();
+            for (int lower = 0, upper = length - 1; lower < upper; lower++, upper--)
+            {
+                object lowerValue = ReadElement(lower);
+                WriteElement(lower, ReadElement(upper));
+                WriteElement(upper, lowerValue);
+            }
+            return this;
+        }
+
+        /// <summary>
+        /// Stores multiple values in the typed array, reading input values from a typed array or
+        /// an array-like object.
+        /// </summary>
+        /// <param name="source"> The values to store. </param>
+        /// <param name="offset"> The offset into the target array at which to begin writing values
+        /// from the source array. </param>
+        [JSInternalFunction(Name = "set", Length = 1)]
+        public void Set(object source, object offset = null)
+        {
+            double targetOffset = ArrayInstance.ToIntegerOrInfinity(offset ?? Undefined.Value);
+            if (targetOffset < 0)
+                throw new JavaScriptException(ErrorType.RangeError, "Start offset cannot be negative");
+            if (source is TypedArrayInstance typedArray)
+                SetFromTypedArray(targetOffset, typedArray);
+            else
+                SetFromArrayLike(targetOffset, source ?? Undefined.Value);
+        }
+
+        /// <summary>
+        /// Implements SetTypedArrayFromTypedArray.
+        /// </summary>
+        private void SetFromTypedArray(double targetOffset, TypedArrayInstance source)
+        {
+            int targetLength = ValidateAndGetLength();
+            if (source.IsOutOfBounds)
+                throw new JavaScriptException(ErrorType.TypeError, "The source typed array is detached or out of bounds.");
+            int sourceLength = source.CurrentLength;
+            if (double.IsPositiveInfinity(targetOffset) || sourceLength + targetOffset > targetLength)
+                throw new JavaScriptException(ErrorType.RangeError, "Source array is too large");
+            if (IsBigInt != source.IsBigInt)
+                throw new JavaScriptException(ErrorType.TypeError, "Cannot mix BigInt and other types, use explicit conversions.");
+
+            // Copy the source data first, in case the arrays overlap.
+            int sourceElementSize = source.BytesPerElement;
+            var sourceData = new byte[sourceLength * sourceElementSize];
+            Array.Copy(source.buffer.Buffer, source.byteOffset, sourceData, 0, sourceData.Length);
+            int targetIndex = (int)targetOffset;
+            if (source.type == this.type)
+                Array.Copy(sourceData, 0, this.buffer.Buffer, this.byteOffset + targetIndex * BytesPerElement, sourceData.Length);
+            else
+            {
+                for (int i = 0; i < sourceLength; i++)
+                    WriteElement(targetIndex + i, TypedArrayElements.Read(sourceData, i * sourceElementSize, source.type));
+            }
+        }
+
+        /// <summary>
+        /// Implements SetTypedArrayFromArrayLike.
+        /// </summary>
+        private void SetFromArrayLike(double targetOffset, object source)
+        {
+            int targetLength = ValidateAndGetLength();
+            var sourceObject = TypeConverter.ToObject(Engine, source);
+            double sourceLength = ArrayInstance.GetLengthOfArrayLike(sourceObject);
+            if (double.IsPositiveInfinity(targetOffset) || sourceLength + targetOffset > targetLength)
+                throw new JavaScriptException(ErrorType.RangeError, "Source array is too large");
+            for (int k = 0; k < sourceLength; k++)
+                SetElement(targetOffset + k, sourceObject[(uint)k]);
+        }
+
+        /// <summary>
+        /// Returns a section of the array, as a new typed array.
+        /// </summary>
+        /// <param name="start"> The index of the first element in the section.  If this value is
+        /// negative it is treated as an offset from the end of the array. </param>
+        /// <param name="end"> The index of the element just past the last element in the section.
+        /// If this value is negative it is treated as an offset from the end of the array. </param>
+        /// <returns> A section of the array. </returns>
+        [JSInternalFunction(Name = "slice", Length = 2)]
+        public TypedArrayInstance Slice(object start = null, object end = null)
+        {
+            int length = ValidateAndGetLength();
+            int startIndex = RelativeIndex(start ?? Undefined.Value, length, 0);
+            int endIndex = RelativeIndex(end, length, length);
+            int count = Math.Max(endIndex - startIndex, 0);
+            var result = SpeciesCreate(count);
+            if (count > 0)
+            {
+                length = ValidateAndGetLength();
+                endIndex = Math.Min(endIndex, length);
+                count = Math.Max(endIndex - startIndex, 0);
+                if (result.type == this.type)
+                {
+                    // Copy byte by byte, in ascending order, as the spec requires (the result
+                    // can share the buffer).
+                    int elementSize = BytesPerElement;
+                    var sourceData = this.buffer.Buffer;
+                    var targetData = result.buffer.Buffer;
+                    int sourceByteIndex = this.byteOffset + startIndex * elementSize;
+                    int targetByteIndex = result.byteOffset;
+                    int endByteIndex = Math.Min(targetByteIndex + count * elementSize, targetData.Length);
+                    while (targetByteIndex < endByteIndex)
+                        targetData[targetByteIndex++] = sourceData[sourceByteIndex++];
+                }
+                else
+                {
+                    for (int k = startIndex, n = 0; k < endIndex; k++, n++)
+                        result.SetPropertyValue((uint)n, GetElement(k), result, throwOnError: true);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Sorts the array.
+        /// </summary>
+        /// <param name="comparisonFunction"> A function which determines the order of the
+        /// elements.  If omitted, the elements are sorted numerically. </param>
+        /// <returns> The array that was sorted. </returns>
+        [JSInternalFunction(Name = "sort", Length = 1)]
+        public TypedArrayInstance Sort(object comparisonFunction = null)
+        {
+            var comparer = GetComparer(comparisonFunction, "sort");
+            int length = ValidateAndGetLength();
+            var sorted = SortElements(length, comparer);
+            for (int k = 0; k < sorted.Count; k++)
+                SetElement(k, sorted[k]);
+            return this;
+        }
+
+        /// <summary>
+        /// Returns a sorted copy of the array.
+        /// </summary>
+        /// <param name="comparisonFunction"> A function which determines the order of the
+        /// elements.  If omitted, the elements are sorted numerically. </param>
+        /// <returns> A new, sorted typed array. </returns>
+        [JSInternalFunction(Name = "toSorted", Length = 1)]
+        public TypedArrayInstance ToSorted(object comparisonFunction = null)
+        {
+            var comparer = GetComparer(comparisonFunction, "toSorted");
+            int length = ValidateAndGetLength();
+            var result = CreateSameType(length);
+            var sorted = SortElements(length, comparer);
+            for (int k = 0; k < sorted.Count; k++)
+                result.SetElement(k, sorted[k]);
+            return result;
+        }
+
+        /// <summary>
+        /// Gets the comparison function argument of sort and toSorted.
+        /// </summary>
+        private static FunctionInstance GetComparer(object comparisonFunction, string methodName)
+        {
+            if (comparisonFunction == null || comparisonFunction == Undefined.Value)
+                return null;
+            if (comparisonFunction is FunctionInstance function)
+                return function;
+            throw new JavaScriptException(ErrorType.TypeError, $"The comparison function passed to TypedArray.prototype.{methodName} must be a function.");
+        }
+
+        /// <summary>
+        /// Reads and sorts the elements (SortIndexedProperties with CompareTypedArrayElements).
+        /// </summary>
+        private List<object> SortElements(int length, FunctionInstance comparer)
+        {
+            var items = new List<object>(length);
+            for (int k = 0; k < length; k++)
+                items.Add(GetElement(k));
+            Comparison<object> comparison;
+            if (comparer != null)
+            {
+                comparison = (x, y) =>
+                {
+                    double v = TypeConverter.ToNumber(comparer.CallFromNative("sort", Undefined.Value, x, y));
+                    return v < 0 ? -1 : (v > 0 ? 1 : 0);
+                };
+            }
+            else
+                comparison = CompareElements;
+            return ArrayInstance.MergeSort(items, comparison);
+        }
+
+        /// <summary>
+        /// Compares two elements numerically, with NaN last and -0 before +0.
+        /// </summary>
+        private static int CompareElements(object x, object y)
+        {
+            if (x is BigIntValue bigX && y is BigIntValue bigY)
+                return bigX.CompareTo(bigY);
+            double dx = TypeConverter.ToNumber(x), dy = TypeConverter.ToNumber(y);
+            if (double.IsNaN(dx))
+                return double.IsNaN(dy) ? 0 : 1;
+            if (double.IsNaN(dy))
+                return -1;
+            if (dx < dy)
+                return -1;
+            if (dx > dy)
+                return 1;
+            if (dx == 0 && dy == 0)
+            {
+                bool negativeX = double.IsNegative(dx), negativeY = double.IsNegative(dy);
+                if (negativeX && !negativeY)
+                    return -1;
+                if (!negativeX && negativeY)
+                    return 1;
+            }
+            return 0;
         }
 
         /// <summary>
@@ -403,615 +1261,18 @@ namespace Jurassic.Library
         /// elements from the one specified by begin to the end of the array are included in the
         /// new view. </param>
         /// <returns> A new typed array that shares the same ArrayBuffer store. </returns>
-        [JSInternalFunction(Name = "subarray")]
-        public TypedArrayInstance Subarray(int begin = 0, int end = int.MaxValue)
+        [JSInternalFunction(Name = "subarray", Length = 2)]
+        public TypedArrayInstance Subarray(object begin = null, object end = null)
         {
-            // Constrain the input parameters to valid values.
-            begin = begin < 0 ? Math.Max(this.Length + begin, 0) : Math.Min(begin, this.Length);
-            end = end < 0 ? Math.Max(this.Length + end, 0) : Math.Min(end, this.Length);
-            int newLength = Math.Max(end - begin, 0);
-
-            // Create a new typed array that uses the same ArrayBuffer.
-            return new TypedArrayInstance(this.Prototype, this.type, this.Buffer, this.ByteOffset + begin * BytesPerElement, newLength);
-        }
-
-        /// <summary>
-        /// Returns a new array iterator object that contains the values for each index in the
-        /// array.
-        /// </summary>
-        /// <returns> An array iterator object that contains the values for each index in the
-        /// array. </returns>
-        [JSInternalFunction(Name = "values")]
-        public ObjectInstance Values()
-        {
-            return new ArrayIterator(Engine.ArrayIteratorPrototype, this, ArrayIterator.Kind.Value);
-        }
-
-
-
-        //     ARRAY ADAPTER FUNCTIONS
-        //_________________________________________________________________________________________
-
-        /// <summary>
-        /// Implements an adapter for typed arrays.
-        /// </summary>
-        private class TypedArrayAdapter : ArrayAdapter<object>
-        {
-            /// <summary>
-            /// Creates a new TypedArrayWrapper instance.
-            /// </summary>
-            /// <param name="wrappedInstance"> The typed array that is being wrapped. </param>
-            public TypedArrayAdapter(TypedArrayInstance wrappedInstance)
-                : base(wrappedInstance, wrappedInstance.Length)
-            {
-            }
-
-            /// <summary>
-            /// Gets or sets an array element within the range 0 .. Length-1 (inclusive).
-            /// </summary>
-            /// <param name="index"> The index to get or set. </param>
-            /// <returns> The value at the given index. </returns>
-            public override object this[int index]
-            {
-                get { return ((TypedArrayInstance)WrappedInstance)[index]; }
-                set { ((TypedArrayInstance)WrappedInstance)[index] = value; }
-            }
-
-            /// <summary>
-            /// Deletes the value at the given array index, throwing an exception on error.
-            /// </summary>
-            /// <param name="index"> The array index to delete. </param>
-            public override void Delete(int index)
-            {
-                WrappedInstance.Delete((uint)index, true);
-            }
-
-            /// <summary>
-            /// Indicates whether the array index exists (has a value).
-            /// </summary>
-            /// <param name="index"> The index to check. </param>
-            /// <returns> <c>true</c> if the index exists, <c>false</c> otherwise. </returns>
-            public override bool HasProperty(int index)
-            {
-                return WrappedInstance.HasProperty(index.ToString());
-            }
-
-            /// <summary>
-            /// Creates a new array of the same type as this one.
-            /// </summary>
-            /// <param name="values"> The values in the new array. </param>
-            /// <returns> A new array object. </returns>
-            public override ObjectInstance ConstructArray(object[] values)
-            {
-                var typedArray = (TypedArrayInstance)WrappedInstance;
-                switch (typedArray.Type)
-                {
-                    case TypedArrayType.Int8Array:
-                        return typedArray.Engine.Int8Array.From(values);
-                    case TypedArrayType.Uint8Array:
-                        return typedArray.Engine.Uint8Array.From(values);
-                    case TypedArrayType.Uint8ClampedArray:
-                        return typedArray.Engine.Uint8ClampedArray.From(values);
-                    case TypedArrayType.Int16Array:
-                        return typedArray.Engine.Int16Array.From(values);
-                    case TypedArrayType.Uint16Array:
-                        return typedArray.Engine.Uint16Array.From(values);
-                    case TypedArrayType.Int32Array:
-                        return typedArray.Engine.Int32Array.From(values);
-                    case TypedArrayType.Uint32Array:
-                        return typedArray.Engine.Uint32Array.From(values);
-                    case TypedArrayType.Float32Array:
-                        return typedArray.Engine.Float32Array.From(values);
-                    case TypedArrayType.Float64Array:
-                        return typedArray.Engine.Float64Array.From(values);
-                    case TypedArrayType.BigInt64Array:
-                        return typedArray.Engine.BigInt64Array.From(values);
-                    case TypedArrayType.BigUint64Array:
-                        return typedArray.Engine.BigUint64Array.From(values);
-                    default:
-                        throw new NotSupportedException($"Unsupported TypedArray '{typedArray.Type}'.");
-                }
-            }
-
-            /// <summary>
-            /// Convert an untyped value to a typed value.
-            /// </summary>
-            /// <param name="value"> The value to convert. </param>
-            /// <returns> The value converted to a typed value. </returns>
-            public override object ConvertValue(object value)
-            {
-                return value;
-            }
-        }
-
-        /// <summary>
-        /// Copies the sequence of array elements within the array to the position starting at
-        /// target. The copy is taken from the index positions of the second and third arguments
-        /// start and end. The end argument is optional and defaults to the length of the array.
-        /// This method has the same algorithm as Array.prototype.copyWithin.
-        /// </summary>
-        /// <param name="target"> Target start index position where to copy the elements to. </param>
-        /// <param name="start"> Source start index position where to start copying elements from. </param>
-        /// <param name="end"> Optional. Source end index position where to end copying elements from. </param>
-        /// <returns> The array that was operated on. </returns>
-        [JSInternalFunction(Name = "copyWithin", Length = 2)]
-        public ObjectInstance CopyWithin(int target, int start, int end = int.MaxValue)
-        {
-            return new TypedArrayAdapter(this).CopyWithin(target, start, end);
-        }
-
-        /// <summary>
-        /// Determines if every element of the array matches criteria defined by the given user-
-        /// defined function.
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element in the
-        /// array.  This function is called with three arguments: the value of the element, the
-        /// index of the element, and the array that is being operated on.  The function should
-        /// return <c>true</c> or <c>false</c>. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        /// <returns> <c>true</c> if every element of the array matches criteria defined by the
-        /// given user-defined function; <c>false</c> otherwise. </returns>
-        [JSInternalFunction(Name = "every", Length = 1)]
-        public bool Every(FunctionInstance callbackFunction, ObjectInstance context = null)
-        {
-            return new TypedArrayAdapter(this).Every(callbackFunction, context);
-        }
-
-        /// <summary>
-        /// Fills all the elements of a typed array from a start index to an end index with a
-        /// static value.
-        /// </summary>
-        /// <param name="value"> The value to fill the typed array with. </param>
-        /// <param name="start"> Optional. Start index. Defaults to 0. </param>
-        /// <param name="end"> Optional. End index (exclusive). Defaults to the length of the array. </param>
-        /// <returns> The array that is being operated on. </returns>
-        [JSInternalFunction(Name = "fill", Length = 1)]
-        public ObjectInstance Fill(object value, int start = 0, int end = int.MaxValue)
-        {
-            return new TypedArrayAdapter(this).Fill(value, start, end);
-        }
-
-        /// <summary>
-        /// Creates a new array with the elements from this array that pass the test implemented by
-        /// the given function.
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element in the
-        /// array.  This function is called with three arguments: the value of the element, the
-        /// index of the element, and the array that is being operated on.  The function should
-        /// return <c>true</c> or <c>false</c>. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        /// <returns> A copy of this array but with only those elements which produce <c>true</c>
-        /// when passed to the provided function. </returns>
-        [JSInternalFunction(Name = "filter", Length = 1)]
-        public TypedArrayInstance Filter(FunctionInstance callbackFunction, ObjectInstance context = null)
-        {
-            return (TypedArrayInstance)new TypedArrayAdapter(this).Filter(callbackFunction, context);
-        }
-
-        /// <summary>
-        /// Returns the first element in the given array that passes the test implemented by the
-        /// given function.
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element in the
-        /// array.  This function is called with three arguments: the value of the element, the
-        /// index of the element, and the array that is being operated on.  The function should
-        /// return <c>true</c> or <c>false</c>. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        /// <returns> The first element that results in the callback returning <c>true</c>. </returns>
-        [JSInternalFunction(Name = "find", Length = 1)]
-        public object Find(FunctionInstance callbackFunction, ObjectInstance context = null)
-        {
-            return new TypedArrayAdapter(this).Find(callbackFunction, context);
-        }
-
-        /// <summary>
-        /// Returns an index in the typed array, if an element in the typed array satisfies the
-        /// provided testing function. Otherwise -1 is returned.
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element in the
-        /// array.  This function is called with three arguments: the value of the element, the
-        /// index of the element, and the array that is being operated on.  The function should
-        /// return <c>true</c> or <c>false</c>. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        /// <returns> The first element that results in the callback returning <c>true</c>. </returns>
-        [JSInternalFunction(Name = "findIndex", Length = 1)]
-        public int FindIndex(FunctionInstance callbackFunction, ObjectInstance context = null)
-        {
-            return new TypedArrayAdapter(this).FindIndex(callbackFunction, context);
-        }
-
-        /// <summary>
-        /// Calls the given user-defined function once per element in the array.
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element in the
-        /// array.  This function is called with three arguments: the value of the element, the
-        /// index of the element, and the array that is being operated on. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        [JSInternalFunction(Name = "forEach", Length = 1)]
-        public void ForEach(FunctionInstance callbackFunction, ObjectInstance context = null)
-        {
-            new TypedArrayAdapter(this).ForEach(callbackFunction, context);
-        }
-
-        /// <summary>
-        /// Returns the index of the given search element in the array, starting from
-        /// <paramref name="fromIndex"/>.
-        /// </summary>
-        /// <param name="searchElement"> The value to search for. </param>
-        /// <param name="fromIndex"> The array index to start searching. </param>
-        /// <returns> The index of the given search element in the array, or <c>-1</c> if the
-        /// element wasn't found. </returns>
-        [JSInternalFunction(Name = "indexOf", Length = 1)]
-        public int IndexOf(object searchElement, int fromIndex = 0)
-        {
-            return new TypedArrayAdapter(this).IndexOf(searchElement, fromIndex);
-        }
-
-        /// <summary>
-        /// Concatenates all the elements of the array, using the specified separator between each
-        /// element.  If no separator is provided, a comma is used for this purpose.
-        /// </summary>
-        /// <param name="separator"> The string to use as a separator. </param>
-        /// <returns> A string that consists of the element values separated by the separator string. </returns>
-        [JSInternalFunction(Name = "join", Length = 1)]
-        public string Join(string separator = ",")
-        {
-            return new TypedArrayAdapter(this).Join(separator);
-        }
-
-        /// <summary>
-        /// Returns the index of the given search element in the array, searching backwards from
-        /// the end of the array.
-        /// </summary>
-        /// <param name="searchElement"> The value to search for. </param>
-        /// <returns> The index of the given search element in the array, or <c>-1</c> if the
-        /// element wasn't found. </returns>
-        [JSInternalFunction(Name = "lastIndexOf", Length = 1)]
-        public int LastIndexOf(object searchElement)
-        {
-            return LastIndexOf(searchElement, int.MaxValue);
-        }
-
-        /// <summary>
-        /// Returns the index of the given search element in the array, searching backwards from
-        /// <paramref name="fromIndex"/>.
-        /// </summary>
-        /// <param name="searchElement"> The value to search for. </param>
-        /// <param name="fromIndex"> The array index to start searching. </param>
-        /// <returns> The index of the given search element in the array, or <c>-1</c> if the
-        /// element wasn't found. </returns>
-        [JSInternalFunction(Name = "lastIndexOf", Length = 1)]
-        public int LastIndexOf(object searchElement, int fromIndex)
-        {
-            return new TypedArrayAdapter(this).LastIndexOf(searchElement, fromIndex);
-        }
-
-        /// <summary>
-        /// Creates a new array with the results of calling the given function on every element in
-        /// this array.
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element
-        /// in the array.  This function is called with three arguments: the value of the element,
-        /// the index of the element, and the array that is being operated on.  The value that is
-        /// returned from this function is stored in the resulting array. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        /// <returns> A new array with the results of calling the given function on every element
-        /// in the array. </returns>
-        [JSInternalFunction(Name = "map", Length = 1)]
-        public TypedArrayInstance Map(FunctionInstance callbackFunction, ObjectInstance context = null)
-        {
-            return (TypedArrayInstance)new TypedArrayAdapter(this).Map(callbackFunction, context);
-        }
-
-        /// <summary>
-        /// Accumulates a single value by calling a user-defined function for each element.
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element
-        /// in the array.  This function is called with four arguments: the current accumulated
-        /// value, the value of the element, the index of the element, and the array that is being
-        /// operated on.  The return value for this function is the new accumulated value and is
-        /// passed to the next invocation of the function. </param>
-        /// <param name="initialValue"> The initial accumulated value. </param>
-        /// <returns> The accumulated value returned from the last invocation of the callback
-        /// function. </returns>
-        [JSInternalFunction(Name = "reduce", Length = 1)]
-        public object Reduce(FunctionInstance callbackFunction, object initialValue = null)
-        {
-            return new TypedArrayAdapter(this).Reduce(callbackFunction, initialValue);
-        }
-
-        /// <summary>
-        /// Accumulates a single value by calling a user-defined function for each element
-        /// (starting with the last element in the array).
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element
-        /// in the array.  This function is called with four arguments: the current accumulated
-        /// value, the value of the element, the index of the element, and the array that is being
-        /// operated on.  The return value for this function is the new accumulated value and is
-        /// passed to the next invocation of the function. </param>
-        /// <param name="initialValue"> The initial accumulated value. </param>
-        /// <returns> The accumulated value returned from the last invocation of the callback
-        /// function. </returns>
-        [JSInternalFunction(Name = "reduceRight", Length = 1)]
-        public object ReduceRight(FunctionInstance callbackFunction, object initialValue = null)
-        {
-            return new TypedArrayAdapter(this).ReduceRight(callbackFunction, initialValue);
-        }
-
-        /// <summary>
-        /// Reverses the order of the elements in the array.
-        /// </summary>
-        /// <returns> The array that is being operated on. </returns>
-        [JSInternalFunction(Name = "reverse", Flags = JSFunctionFlags.MutatesThisObject)]
-        public TypedArrayInstance Reverse()
-        {
-            return (TypedArrayInstance)new TypedArrayAdapter(this).Reverse();
-        }
-
-        /// <summary>
-        /// Stores multiple values in the typed array, reading input values from a specified array.
-        /// </summary>
-        /// <param name="array"> The array from which to copy values. All values from the source
-        /// array are copied into the target array, unless the length of the source array plus the
-        /// offset exceeds the length of the target array, in which case an exception is thrown. </param>
-        /// <param name="offset"> The offset into the target array at which to begin writing values
-        /// from the source array. If you omit this value, 0 is assumed (that is, the source array
-        /// will overwrite values in the target array starting at index 0). </param>
-        [JSInternalFunction(Name = "set", Length = 1)]
-        public void Set(ObjectInstance array, int offset = 0)
-        {
-            if (offset < 0)
-                throw new JavaScriptException(ErrorType.RangeError, "Start offset cannot be negative");
-            if (array is TypedArrayInstance)
-            {
-                var typedArray = (TypedArrayInstance)array;
-                if (IsBigIntType(typedArray.Type) != IsBigIntType(this.Type))
-                    throw new JavaScriptException(ErrorType.TypeError, "Cannot mix BigInt and other types, use explicit conversions.");
-                if (typedArray.Length + offset > this.Length)
-                    throw new JavaScriptException(ErrorType.RangeError, "Source array is too large");
-                if (this.Buffer == typedArray.Buffer && this.ByteOffset + offset * BytesPerElement > typedArray.ByteOffset)
-                {
-                    // Copy in the opposite direction.
-                    for (int i = typedArray.Length - 1; i >= 0; i--)
-                    {
-                        this[offset + i] = typedArray[i];
-                    }
-                }
-                else
-                {
-                    // Copy in the normal direction.
-                    for (int i = 0; i < typedArray.Length; i++)
-                    {
-                        this[offset + i] = typedArray[i];
-                    }
-                }
-            }
-            else
-            {
-                int arrayLength = TypeConverter.ToInteger(array["length"]);
-                if (arrayLength + offset > this.Length)
-                    throw new JavaScriptException(ErrorType.RangeError, "Source array is too large");
-                for (int i = 0; i < arrayLength; i ++)
-                {
-                    this[offset + i] = array[i];
-                }
-            }
-        }
-
-        /// <summary>
-        /// Returns a section of an array.
-        /// </summary>
-        /// <param name="start"> The index of the first element in the section.  If this value is
-        /// negative it is treated as an offset from the end of the array. </param>
-        /// <param name="end"> The index of the element just past the last element in the section.
-        /// If this value is negative it is treated as an offset from the end of the array.  If
-        /// <paramref name="end"/> is less than or equal to <paramref name="start"/> then an empty
-        /// array is returned. </param>
-        /// <returns> A section of an array. </returns>
-        [JSInternalFunction(Name = "slice", Length = 2)]
-        public TypedArrayInstance Slice(int start, int end = int.MaxValue)
-        {
-            return (TypedArrayInstance)new TypedArrayAdapter(this).Slice(start, end);
-        }
-
-        /// <summary>
-        /// Determines if at least one element of the array matches criteria defined by the given
-        /// user-defined function.
-        /// </summary>
-        /// <param name="callbackFunction"> A user-defined function that is called for each element in the
-        /// array.  This function is called with three arguments: the value of the element, the
-        /// index of the element, and the array that is being operated on.  The function should
-        /// return <c>true</c> or <c>false</c>. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        /// <returns> <c>true</c> if at least one element of the array matches criteria defined by
-        /// the given user-defined function; <c>false</c> otherwise. </returns>
-        [JSInternalFunction(Name = "some", Length = 1)]
-        public bool Some(FunctionInstance callbackFunction, ObjectInstance context = null)
-        {
-            return new TypedArrayAdapter(this).Some(callbackFunction, context);
-        }
-
-        /// <summary>
-        /// Sorts the array.
-        /// </summary>
-        /// <param name="comparisonFunction"> A function which determines the order of the
-        /// elements.  This function should return a number less than zero if the first argument is
-        /// less than the second argument, zero if the arguments are equal or a number greater than
-        /// zero if the first argument is greater than Defaults to an ascending ASCII ordering. </param>
-        /// <returns> The array that was sorted. </returns>
-        [JSInternalFunction(Name = "sort", Flags = JSFunctionFlags.MutatesThisObject, Length = 1)]
-        public TypedArrayInstance Sort(FunctionInstance comparisonFunction = null)
-        {
-            Comparison<object> comparer;
-            if (comparisonFunction == null)
-            {
-                // Default comparer.
-                comparer = DefaultComparison;
-            }
-            else
-            {
-                // Custom comparer.
-                comparer = (a, b) =>
-                {
-                    var v = TypeConverter.ToNumber(comparisonFunction.CallFromNative("sort", null, a, b));
-                    if (double.IsNaN(v))
-                        return 0;
-                    return Math.Sign(v);
-                };
-            }
-
-            return (TypedArrayInstance)new TypedArrayAdapter(this).Sort(comparer);
-        }
-
-        /// <summary>
-        /// Compares two elements of a typed array numerically (-0 before +0, NaN last).
-        /// </summary>
-        private static int DefaultComparison(object a, object b)
-        {
-            if (a is BigIntValue bigIntA && b is BigIntValue bigIntB)
-                return bigIntA.CompareTo(bigIntB);
-            double x = TypeConverter.ToNumber(a);
-            double y = TypeConverter.ToNumber(b);
-            if (x < y)
-                return -1;
-            if (x > y)
-                return 1;
-            if (double.IsNaN(x) && double.IsNaN(y))
-                return 0;
-            if (double.IsNaN(x))
-                return 1;
-            if (double.IsNaN(y))
-                return -1;
-            if (TypeUtilities.IsNegativeZero(x) && TypeUtilities.IsPositiveZero(y))
-                return -1;
-            if (TypeUtilities.IsPositiveZero(x) && TypeUtilities.IsNegativeZero(y))
-                return 1;
-            return 0;
-        }
-
-        /// <summary>
-        /// Returns the element at the given index.  A negative index counts back from the end of
-        /// the array.
-        /// </summary>
-        /// <param name="index"> The index of the element. </param>
-        /// <returns> The element, or <c>undefined</c> if the index is out of range. </returns>
-        [JSInternalFunction(Name = "at", Length = 1)]
-        public object At(object index)
-        {
-            double relativeIndex = ArrayInstance.ToIntegerOrInfinity(index);
-            double k = relativeIndex >= 0 ? relativeIndex : this.length + relativeIndex;
-            if (k < 0 || k >= this.length)
-                return Undefined.Value;
-            return this[(int)k];
-        }
-
-        /// <summary>
-        /// Returns the last element in the typed array that passes the test implemented by the
-        /// given function.
-        /// </summary>
-        /// <param name="callbackFunction"> A function that is called for each element, starting
-        /// with the last, with three arguments: the value of the element, the index of the
-        /// element, and the typed array. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        /// <returns> The last element that results in the callback returning <c>true</c>. </returns>
-        [JSInternalFunction(Name = "findLast", Length = 1)]
-        public object FindLast(object callbackFunction, object context = null)
-        {
-            int index = FindLastIndexCore(callbackFunction, context, "findLast", out object value);
-            return index >= 0 ? value : Undefined.Value;
-        }
-
-        /// <summary>
-        /// Returns the index of the last element in the typed array that passes the test
-        /// implemented by the given function.
-        /// </summary>
-        /// <param name="callbackFunction"> A function that is called for each element, starting
-        /// with the last, with three arguments: the value of the element, the index of the
-        /// element, and the typed array. </param>
-        /// <param name="context"> The value of <c>this</c> in the context of the callback function. </param>
-        /// <returns> The index of the last element that results in the callback returning
-        /// <c>true</c>, or <c>-1</c>. </returns>
-        [JSInternalFunction(Name = "findLastIndex", Length = 1)]
-        public int FindLastIndex(object callbackFunction, object context = null)
-        {
-            return FindLastIndexCore(callbackFunction, context, "findLastIndex", out _);
-        }
-
-        /// <summary>
-        /// Implements findLast and findLastIndex.
-        /// </summary>
-        private int FindLastIndexCore(object callbackFunction, object context, string methodName, out object value)
-        {
-            int length = this.length;
-            var callback = ArrayInstance.GetCallback(callbackFunction, methodName);
-            context = context ?? Undefined.Value;
-            for (int k = length - 1; k >= 0; k--)
-            {
-                value = this[k];
-                if (TypeConverter.ToBoolean(callback.CallFromNative(methodName, context, value, k, this)))
-                    return k;
-            }
-            value = Undefined.Value;
-            return -1;
-        }
-
-        /// <summary>
-        /// Returns a new typed array with the elements of this array in reverse order.
-        /// </summary>
-        /// <returns> A new typed array of the same type. </returns>
-        [JSInternalFunction(Name = "toReversed")]
-        public ObjectInstance ToReversed()
-        {
-            var values = new object[this.length];
-            for (int k = 0; k < values.Length; k++)
-                values[k] = this[values.Length - k - 1];
-            return new TypedArrayAdapter(this).ConstructArray(values);
-        }
-
-        /// <summary>
-        /// Returns a new typed array with the elements of this array in sorted order.
-        /// </summary>
-        /// <param name="comparisonFunction"> A function which determines the order of the
-        /// elements, or <c>undefined</c> to sort numerically. </param>
-        /// <returns> A new typed array of the same type. </returns>
-        [JSInternalFunction(Name = "toSorted", Length = 1)]
-        public ObjectInstance ToSorted(object comparisonFunction = null)
-        {
-            var comparer = ArrayInstance.GetComparisonFunction(comparisonFunction, "toSorted");
-            var items = new List<object>(this.length);
-            for (int k = 0; k < this.length; k++)
-                items.Add(this[k]);
-            Comparison<object> comparison = DefaultComparison;
-            if (comparer != null)
-                comparison = (a, b) =>
-                {
-                    double v = TypeConverter.ToNumber(comparer.CallFromNative("toSorted", Undefined.Value, a, b));
-                    return v < 0 ? -1 : (v > 0 ? 1 : 0);
-                };
-            return new TypedArrayAdapter(this).ConstructArray(ArrayInstance.MergeSort(items, comparison).ToArray());
-        }
-
-        /// <summary>
-        /// Returns a new typed array with the element at the given index replaced with the given
-        /// value.
-        /// </summary>
-        /// <param name="index"> The index of the element to replace.  A negative index counts
-        /// back from the end of the array. </param>
-        /// <param name="value"> The new value. </param>
-        /// <returns> A new typed array of the same type. </returns>
-        [JSInternalFunction(Name = "with")]
-        public ObjectInstance With(object index, object value)
-        {
-            int length = this.length;
-            double relativeIndex = ArrayInstance.ToIntegerOrInfinity(index);
-            double actualIndex = relativeIndex >= 0 ? relativeIndex : length + relativeIndex;
-            object numericValue = IsBigIntType(this.type) ? (object)TypeConverter.ToBigInt(value) : TypeConverter.ToNumber(value);
-            if (actualIndex < 0 || actualIndex >= this.length)
-                throw new JavaScriptException(ErrorType.RangeError, "Invalid typed array index.");
-            var values = new object[length];
-            for (int k = 0; k < length; k++)
-                values[k] = k == actualIndex ? numericValue : this[k];
-            return new TypedArrayAdapter(this).ConstructArray(values);
+            int sourceLength = CurrentLength;
+            int startIndex = RelativeIndex(begin ?? Undefined.Value, sourceLength, 0);
+            int elementSize = BytesPerElement;
+            int beginByteOffset = this.byteOffset + startIndex * elementSize;
+            if (this.arrayLength < 0 && (end == null || end == Undefined.Value))
+                return SpeciesCreate(this.buffer, beginByteOffset);
+            int endIndex = RelativeIndex(end, sourceLength, sourceLength);
+            int newLength = Math.Max(endIndex - startIndex, 0);
+            return SpeciesCreate(this.buffer, beginByteOffset, newLength);
         }
 
         /// <summary>
@@ -1021,7 +1282,57 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "toLocaleString")]
         public new string ToLocaleString()
         {
-            return new TypedArrayAdapter(this).ToLocaleString();
+            int length = ValidateAndGetLength();
+            var listSeparator = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ListSeparator;
+            var result = new StringBuilder();
+            for (int k = 0; k < length; k++)
+            {
+                if (k > 0)
+                    result.Append(listSeparator);
+                object element = GetElement(k);
+                if (element == Undefined.Value || element == Null.Value)
+                    continue;
+                if (!(TypeConverter.ToObject(Engine, element)["toLocaleString"] is FunctionInstance toLocaleString))
+                    throw new JavaScriptException(ErrorType.TypeError, "toLocaleString is not a function.");
+                result.Append(TypeConverter.ToString(toLocaleString.CallLateBound(element)));
+            }
+            return result.ToString();
+        }
+
+        /// <summary>
+        /// Returns a copy of the array with the elements in reverse order.
+        /// </summary>
+        /// <returns> A new typed array. </returns>
+        [JSInternalFunction(Name = "toReversed")]
+        public TypedArrayInstance ToReversed()
+        {
+            int length = ValidateAndGetLength();
+            var result = CreateSameType(length);
+            for (int k = 0; k < length; k++)
+                result.SetElement(k, GetElement(length - 1 - k));
+            return result;
+        }
+
+        /// <summary>
+        /// Returns a copy of the array with the element at the given index replaced.
+        /// </summary>
+        /// <param name="index"> The index of the element to replace; negative indices count
+        /// back from the end. </param>
+        /// <param name="value"> The new value. </param>
+        /// <returns> A new typed array. </returns>
+        [JSInternalFunction(Name = "with", Length = 2)]
+        public TypedArrayInstance With(object index, object value)
+        {
+            int length = ValidateAndGetLength();
+            double relativeIndex = ArrayInstance.ToIntegerOrInfinity(index ?? Undefined.Value);
+            double actualIndex = relativeIndex >= 0 ? relativeIndex : length + relativeIndex;
+            object numericValue = TypedArrayElements.ToNumeric(this.type, value ?? Undefined.Value);
+            if (!IsValidIntegerIndex(actualIndex))
+                throw new JavaScriptException(ErrorType.RangeError, "Invalid typed array index.");
+            var result = CreateSameType(length);
+            for (int k = 0; k < length; k++)
+                result.SetElement(k, k == actualIndex ? numericValue : GetElement(k));
+            return result;
         }
 
         /// <summary>
@@ -1029,12 +1340,9 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="thisObj"> The array that is being operated on. </param>
         /// <returns> A string representing this object. </returns>
-        [JSInternalFunction(Name = "toString", Flags = JSFunctionFlags.HasThisObject)]
         public static string ToString(ObjectInstance thisObj)
         {
-            if (!(thisObj is TypedArrayInstance))
-                throw new JavaScriptException(ErrorType.TypeError, "This function is not generic.");
-            return new TypedArrayAdapter((TypedArrayInstance)thisObj).ToString();
+            return ArrayInstance.ToString(thisObj);
         }
     }
 }

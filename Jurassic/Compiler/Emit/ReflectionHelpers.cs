@@ -66,6 +66,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo ScriptEngine_Object;
         internal static MethodInfo ScriptEngine_CanCatchException;
         internal static MethodInfo Global_Eval;
+        internal static MethodInfo Global_DirectEval;
 
         internal static ConstructorInfo String_Constructor_Char_Int;
         internal static MethodInfo String_Concat;
@@ -132,6 +133,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo LongJumpException_RouteID;
 
         internal static MethodInfo ReflectionHelpers_CreateFunction;
+        internal static MethodInfo ReflectionHelpers_CreateMethod;
         internal static MethodInfo ReflectionHelpers_CreateArrowFunction;
         internal static MethodInfo ReflectionHelpers_CreateGeneratorFunction;
         internal static MethodInfo ReflectionHelpers_CreateAsyncFunction;
@@ -278,6 +280,7 @@ namespace Jurassic.Compiler
             ScriptEngine_Array = GetInstanceMethod(typeof(ScriptEngine), "get_Array");
             ScriptEngine_Object = GetInstanceMethod(typeof(ScriptEngine), "get_Object");
             ScriptEngine_CanCatchException = GetInstanceMethod(typeof(ScriptEngine), "CanCatchException", typeof(object));
+            Global_DirectEval = GetStaticMethod(typeof(GlobalObject), nameof(GlobalObject.DirectEval), typeof(ScriptEngine), typeof(object), typeof(RuntimeScope), typeof(ExecutionContext), typeof(bool));
             Global_Eval = GetStaticMethod(typeof(GlobalObject), nameof(GlobalObject.Eval), typeof(ScriptEngine), typeof(object), typeof(RuntimeScope), typeof(object), typeof(bool));
 
             String_Constructor_Char_Int = GetConstructor(typeof(string), typeof(char), typeof(int));
@@ -334,6 +337,8 @@ namespace Jurassic.Compiler
 
             // Functions
             ReflectionHelpers_CreateFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateFunction", typeof(ObjectInstance),
+                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
+            ReflectionHelpers_CreateMethod = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateMethod), typeof(ObjectInstance),
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
             ReflectionHelpers_CreateArrowFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateArrowFunction", typeof(ObjectInstance),
                 typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ExecutionContext), typeof(bool), typeof(bool));
@@ -401,7 +406,7 @@ namespace Jurassic.Compiler
             // ExecutionContext
             ExecutionContext_GetEngine = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.Engine));
             ExecutionContext_GetThisValue = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.ThisValue));
-            ExecutionContext_GetSuperValue = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.SuperValue));
+            ExecutionContext_GetSuperValue = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.SuperBase));
             ExecutionContext_GetExecutingFunction = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.ExecutingFunction));
             ExecutionContext_GetNewTargetObject = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.NewTargetObject));
             ExecutionContext_ConvertThisToObject = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.ConvertThisToObject));
@@ -455,6 +460,24 @@ namespace Jurassic.Compiler
             RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
         {
             return new UserDefinedFunction(prototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container);
+        }
+
+        /// <summary>
+        /// Creates a new instance of a method, getter or setter (of an object literal or class):
+        /// it is not a constructor and has no "prototype" property.
+        /// </summary>
+        /// <param name="prototype"> The next object in the prototype chain. </param>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="argumentNames"> The names of the arguments. </param>
+        /// <param name="parentScope"> The scope at the point the function is declared. </param>
+        /// <param name="bodyText"> The source code for the function body. </param>
+        /// <param name="generatedMethod"> A delegate which represents the body of the function plus any dependencies. </param>
+        /// <param name="strictMode"> <c>true</c> if the function body is strict mode; <c>false</c> otherwise. </param>
+        /// <param name="container"> A reference to the containing class prototype or object literal (or <c>null</c>). </param>
+        public static UserDefinedFunction CreateMethod(ObjectInstance prototype, string name, IList<string> argumentNames,
+            RuntimeScope parentScope, string bodyText, GeneratedMethod generatedMethod, bool strictMode, ObjectInstance container)
+        {
+            return new UserDefinedFunction(prototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, container, isMethod: true);
         }
 
         /// <summary>
@@ -795,20 +818,27 @@ namespace Jurassic.Compiler
         /// <returns></returns>
         public static FunctionInstance ConstructClass(ScriptEngine engine, string name, object extends, UserDefinedFunction constructor)
         {
-            if (extends is FunctionInstance extendsFunction)
+            if (extends == null)
             {
-                // If extends doesn't have [[Construct]] then throw a TypeError.
-                return new ClassFunction(extendsFunction, name, ObjectInstance.CreateRawObject(extendsFunction.InstancePrototype), constructor);
+                // There is no extends clause.
+                return new ClassFunction(engine.Function.InstancePrototype, name, engine.Object.Construct(), constructor, isDerived: false);
             }
             else if (extends == Null.Value)
             {
-                return new ClassFunction(engine.Function.InstancePrototype, name, ObjectInstance.CreateRootObject(engine), constructor);
+                return new ClassFunction(engine.Function.InstancePrototype, name, ObjectInstance.CreateRootObject(engine), constructor, isDerived: true);
             }
             else
             {
-                if (extends != null)
-                    throw new JavaScriptException(ErrorType.TypeError, $"Class {name} cannot extend '{extends}' as it is not a constructor.");
-                return new ClassFunction(engine.Function.InstancePrototype, name, engine.Object.Construct(), constructor);
+                // The superclass must be a constructor, and its prototype property must be an
+                // object or null.
+                if (!(extends is FunctionInstance extendsFunction) || !extendsFunction.IsConstructor)
+                    throw new JavaScriptException(ErrorType.TypeError, $"Class {name} cannot extend a value that is not a constructor.");
+                var protoParent = extendsFunction["prototype"];
+                if (protoParent != Null.Value && !(protoParent is ObjectInstance))
+                    throw new JavaScriptException(ErrorType.TypeError, $"Class {name} cannot extend a constructor whose prototype property is not an object or null.");
+                var instancePrototype = protoParent is ObjectInstance protoParentObject ?
+                    ObjectInstance.CreateRawObject(protoParentObject) : ObjectInstance.CreateRootObject(engine);
+                return new ClassFunction(extendsFunction, name, instancePrototype, constructor, isDerived: true);
             }
         }
 
@@ -820,7 +850,7 @@ namespace Jurassic.Compiler
         /// <param name="value"> The value to set. </param>
         public static void SetClassValue(ObjectInstance obj, object key, object value)
         {
-            obj.DefineProperty(key, new PropertyDescriptor(value, Library.PropertyAttributes.NonEnumerable), throwOnError: false);
+            obj.DefineProperty(key, new PropertyDescriptor(value, Library.PropertyAttributes.NonEnumerable), throwOnError: true);
         }
 
         /// <summary>
@@ -834,9 +864,9 @@ namespace Jurassic.Compiler
         {
             var descriptor = obj.GetOwnPropertyDescriptor(key);
             if (descriptor.Exists == false || !descriptor.IsAccessor)
-                obj.DefineProperty(key, new PropertyDescriptor(getter, null, Library.PropertyAttributes.NonEnumerable), throwOnError: false);
+                obj.DefineProperty(key, new PropertyDescriptor(getter, null, Library.PropertyAttributes.NonEnumerable), throwOnError: true);
             else
-                obj.DefineProperty(key, new PropertyDescriptor(getter, descriptor.Setter, Library.PropertyAttributes.NonEnumerable), throwOnError: false);
+                obj.DefineProperty(key, new PropertyDescriptor(getter, descriptor.Setter, Library.PropertyAttributes.NonEnumerable), throwOnError: true);
         }
 
         /// <summary>
@@ -850,9 +880,9 @@ namespace Jurassic.Compiler
         {
             var descriptor = obj.GetOwnPropertyDescriptor(key);
             if (descriptor.Exists == false || !descriptor.IsAccessor)
-                obj.DefineProperty(key, new PropertyDescriptor(null, setter, Library.PropertyAttributes.NonEnumerable), throwOnError: false);
+                obj.DefineProperty(key, new PropertyDescriptor(null, setter, Library.PropertyAttributes.NonEnumerable), throwOnError: true);
             else
-                obj.DefineProperty(key, new PropertyDescriptor(descriptor.Getter, setter, Library.PropertyAttributes.NonEnumerable), throwOnError: false);
+                obj.DefineProperty(key, new PropertyDescriptor(descriptor.Getter, setter, Library.PropertyAttributes.NonEnumerable), throwOnError: true);
         }
 
         /// <summary>
@@ -988,7 +1018,12 @@ namespace Jurassic.Compiler
             {
                 // Look for rhs[Symbol.hasInstance] function.
                 var hasInstanceObj = rhsObjectInstance[Symbol.HasInstance];
-                if (hasInstanceObj != Undefined.Value)
+                if (hasInstanceObj == rhsObjectInstance.Engine.FunctionPrototypeHasInstance && rhs is FunctionInstance function)
+                {
+                    // Fast path for Function.prototype[Symbol.hasInstance].
+                    return function.HasInstance(lhs);
+                }
+                if (hasInstanceObj != Undefined.Value && hasInstanceObj != Null.Value)
                 {
                     // rhs[Symbol.hasInstance] exists, check it's a function.
                     if (hasInstanceObj is FunctionInstance hasInstanceFunction)

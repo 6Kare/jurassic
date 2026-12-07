@@ -13,6 +13,9 @@ namespace Jurassic.Library
         // Properties
         private Dictionary<object, SchemaProperty> properties;
 
+        // The property names in OrdinaryOwnPropertyKeys order, created on first use.
+        private object[] orderedPropertyNames;
+
         // Transitions
         private struct TransitionInfo
         {
@@ -93,6 +96,19 @@ namespace Jurassic.Library
             this.parent = null;     // Prevents the properties dictionary from being stolen while an enumeration is in progress.
             foreach (var pair in this.properties)
                 yield return pair.Key;
+        }
+
+        /// <summary>
+        /// Gets the property names for this schema in the order of OrdinaryOwnPropertyKeys:
+        /// array indices in ascending order, then strings, then symbols.  The set of names of a
+        /// schema never changes, so the ordered names are computed once.
+        /// </summary>
+        /// <returns> The ordered property names. Must not be modified. </returns>
+        internal object[] GetOrderedPropertyNames()
+        {
+            if (this.orderedPropertyNames == null)
+                this.orderedPropertyNames = ObjectInstance.OrderPropertyKeys(EnumeratePropertyNames()).ToArray();
+            return this.orderedPropertyNames;
         }
 
         /// <summary>

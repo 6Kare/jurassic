@@ -10,6 +10,9 @@ namespace Jurassic.Library
         private FunctionInstance target;
         private ObjectInstance handler;
 
+        // A proxy is a constructor if its target was a constructor when the proxy was created.
+        private readonly bool isConstructor;
+
         /// <summary>
         /// Creates a new proxy instance.
         /// </summary>
@@ -23,6 +26,15 @@ namespace Jurassic.Library
         {
             this.target = target;
             this.handler = handler;
+            this.isConstructor = target.IsConstructor;
+        }
+
+        /// <summary>
+        /// Indicates whether the 'new' operator can be used on this function.
+        /// </summary>
+        public override bool IsConstructor
+        {
+            get { return this.isConstructor; }
         }
 
         /// <summary>

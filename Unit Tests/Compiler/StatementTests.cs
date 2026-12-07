@@ -40,7 +40,7 @@ namespace UnitTests
             Assert.AreEqual(7, Evaluate("x = 1; do { x = x + 3 } while (x < 5); x"));
             Assert.AreEqual(9, Evaluate("x = 6; do { x = x + 3 } while (x < 5) x"));
             Assert.AreEqual(5, Evaluate("x = 1; do { x = x + 1 } while (x < 5)"));
-            Assert.AreEqual(5, Evaluate("5; do { } while(false)"));
+            Assert.AreEqual(Undefined.Value, Evaluate("5; do { } while(false)"));
 
             // The scope of 'let' variables inside the loop doesn't include the condition.
             Assert.AreEqual("ReferenceError: _letVar1 is not defined.", EvaluateExceptionMessage("do { let _letVar1 = 3; } while(_letVar1 == 4)"));
@@ -79,7 +79,7 @@ namespace UnitTests
             Assert.AreEqual(100, Evaluate("for (;;) { y = 100; break; } y"));
 
             // for (var x = <initial>; <test>; <increment>)
-            Assert.AreEqual(0, Evaluate("x = 0; for (var x; x < 5; x ++) { }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("x = 0; for (var x; x < 5; x ++) { }"));
             Assert.AreEqual(11, Evaluate("y = 1; for (var x = 1; x < 5; x ++) { y = y + x } y"));
             Assert.AreEqual(11, Evaluate("for (var x = 1, y = 1; x < 5; x ++) { y = y + x } y"));
             Assert.AreEqual("SyntaxError: Expected ',' but found '+'", EvaluateExceptionMessage("for (var x + 1; x < 5; x ++) { }"));
@@ -285,8 +285,8 @@ namespace UnitTests
             Assert.AreEqual(3, Evaluate("x = 1; test: do { x = 2; do { x = 3; break test; x = 4 } while(false); x = 5 } while(false); x"));
             Assert.AreEqual(1, Evaluate("x = 1; test: break test; x"));
             Assert.AreEqual(1, Evaluate("x = 1; test: { break test; x = 5 } x"));
-            Assert.AreEqual(6, Evaluate("x = 6; test: with (x) { break test; 5 }"));
-            Assert.AreEqual(6, Evaluate("x = 6; test: with (x) { break test; 5 }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("x = 6; test: with (x) { break test; 5 }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("x = 6; test: with (x) { break test; 5 }"));
             Assert.AreEqual(1, Evaluate("var j = 0; lbl: for(var i in {p1: 1, p2: 1}){ j ++; break lbl; } j"));
 
             // Test in the presence of type inference.
@@ -655,9 +655,9 @@ namespace UnitTests
         [TestMethod]
         public void Switch()
         {
-            Assert.AreEqual(5, Evaluate("x = 5; switch (x) { }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("x = 5; switch (x) { }"));
             Assert.AreEqual(6, Evaluate("x = 5; switch (x) { case 5: 6 }"));
-            Assert.AreEqual(5, Evaluate("x = 5; switch (x) { case 4: 6 }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("x = 5; switch (x) { case 4: 6 }"));
             Assert.AreEqual(6, Evaluate("x = 5; switch (x) { default: 6 }"));
             Assert.AreEqual(6, Evaluate("x = 5; switch (x) { case 4: case 5: 6 }"));
             Assert.AreEqual(7, Evaluate("x = 5; switch (x) { case 5: 6; case 6: 7; }"));
@@ -696,10 +696,10 @@ namespace UnitTests
             Assert.AreEqual("test", Evaluate("try { throw new String('test') } catch (e) { e.valueOf() }"));
 
             // Test the finally block runs in all circumstances.
-            Assert.AreEqual(6, Evaluate("try { } finally { 6 }"));
-            Assert.AreEqual(6, Evaluate("try { } catch (e) { e } finally { 6 }"));
-            Assert.AreEqual(6, Evaluate("try { throw 5 } catch (e) { e } finally { 6 }"));
-            Assert.AreEqual(6, Evaluate("try { try { throw 5 } finally { 6 } } catch (e) { }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("try { } finally { 6 }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("try { } catch (e) { e } finally { 6 }"));
+            Assert.AreEqual(5, Evaluate("try { throw 5 } catch (e) { e } finally { 6 }"));
+            Assert.AreEqual(Undefined.Value, Evaluate("try { try { throw 5 } finally { 6 } } catch (e) { }"));
             Assert.AreEqual(6, Evaluate("var x = 0; try { try { throw 4; } catch (e) { throw 5; } finally { x = 6; } } catch (e) { } x"));
 
             // Return is valid within catch and finally blocks.

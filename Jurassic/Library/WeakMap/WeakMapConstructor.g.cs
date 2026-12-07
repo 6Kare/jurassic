@@ -24,9 +24,9 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((WeakMapConstructor)thisObj).Construct(Undefined.Value);
+					return ((WeakMapConstructor)thisObj).Construct(newTarget, Undefined.Value);
 				default:
-					return ((WeakMapConstructor)thisObj).Construct(args[0]);
+					return ((WeakMapConstructor)thisObj).Construct(newTarget, args[0]);
 			}
 		}
 	}

@@ -7,6 +7,16 @@ namespace Jurassic.Library
     /// </summary>
     public partial class ProxyConstructor : ClrStubFunction
     {
+        /// <summary>
+        /// A proxy does not get a prototype from new.target.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
+
+
+
         //     INITIALIZATION
         //_________________________________________________________________________________________
 
@@ -74,7 +84,7 @@ namespace Jurassic.Library
             var proxy = (IProxyInstance)engine.Proxy.Construct(target, handler);
             var result = engine.Object.Construct();
             result.SetPropertyValue("proxy", proxy, throwOnError: true);
-            result.SetPropertyValue("revoke", new ClrStubFunction(engine, "revoke", 0,
+            result.SetPropertyValue("revoke", new ClrStubFunction(engine, "", 0,
                 (ScriptEngine engine2, object thisObj, object[] args) =>
                 {
                     proxy.Revoke();

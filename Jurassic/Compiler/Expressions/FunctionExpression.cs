@@ -199,8 +199,26 @@ namespace Jurassic.Compiler
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateGeneratorFunction);
             else if (this.context.IsAsync)
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateAsyncFunction);
+            else if (this.context.IsMethod)
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateMethod);
             else
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateFunction);
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether the function is an arrow function.
+        /// </summary>
+        public bool IsArrow
+        {
+            get { return this.context.Kind == FunctionKind.Arrow; }
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether the function is a method, getter or setter.
+        /// </summary>
+        public bool IsMethod
+        {
+            get { return this.context.IsMethod; }
         }
 
         /// <summary>

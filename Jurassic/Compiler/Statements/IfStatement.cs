@@ -55,6 +55,7 @@ namespace Jurassic.Compiler
             // Generate code for the start of the statement.
             var statementLocals = new StatementLocals();
             GenerateStartOfStatement(generator, optimizationInfo, statementLocals);
+            ResetCompletionValue(generator, optimizationInfo);
 
             // Generate code for the condition and coerce to a boolean.
             this.Condition.GenerateCode(generator, optimizationInfo);

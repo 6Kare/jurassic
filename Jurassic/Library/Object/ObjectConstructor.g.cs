@@ -59,9 +59,9 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((ObjectConstructor)thisObj).Construct();
+					return ((ObjectConstructor)thisObj).Construct(newTarget, Undefined.Value);
 				default:
-					return ((ObjectConstructor)thisObj).Construct(args[0]);
+					return ((ObjectConstructor)thisObj).Construct(newTarget, args[0]);
 			}
 		}
 

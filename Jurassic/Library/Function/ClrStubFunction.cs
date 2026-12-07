@@ -139,7 +139,9 @@ namespace Jurassic.Library
             }
             try
             {
-                return this.callBinder(this.Engine, constructBinder != null ? this : thisObject, argumentValues);
+                // Built-in methods return null for undefined; normalize it so that the result
+                // can be stored in a let or const binding (where null marks the TDZ).
+                return this.callBinder(this.Engine, constructBinder != null ? this : thisObject, argumentValues) ?? Undefined.Value;
             }
             catch (JavaScriptException ex)
             {
@@ -172,7 +174,36 @@ namespace Jurassic.Library
         {
             if (this.constructBinder == null)
                 throw new JavaScriptException(ErrorType.TypeError, "Objects cannot be constructed from built-in functions.");
-            return this.constructBinder(this.Engine, this, newTarget, argumentValues);
+            var result = this.constructBinder(this.Engine, this, newTarget, argumentValues);
+
+            // An object created for a subclass (super() in a derived class, or Reflect.construct)
+            // takes its prototype from new.target (OrdinaryCreateFromConstructor), or from this
+            // constructor if new.target.prototype is not an object.
+            if (newTarget != null && newTarget != this && !ConstructorUsesNewTarget)
+                result.SetPrototype(newTarget["prototype"] as ObjectInstance ?? this.InstancePrototype, throwOnError: false);
+            return result;
+        }
+
+        /// <summary>
+        /// Creates the get [Symbol.species] accessor of a constructor, which returns the this
+        /// value, whatever it is.
+        /// </summary>
+        /// <param name="engine"> The script environment. </param>
+        internal static PropertyNameAndValue CreateSpeciesProperty(ScriptEngine engine)
+        {
+            return new PropertyNameAndValue(Symbol.Species, new PropertyDescriptor(
+                new ClrStubFunction(engine, "get [Symbol.species]", 0, (e, thisObj, args) => thisObj),
+                null, PropertyAttributes.Configurable));
+        }
+
+        /// <summary>
+        /// Indicates whether the constructor takes the prototype of the new object from
+        /// new.target itself. If not, <see cref="ConstructLateBound"/> sets the prototype of the
+        /// object the constructor returned.
+        /// </summary>
+        internal virtual bool ConstructorUsesNewTarget
+        {
+            get { return false; }
         }
     }
 }

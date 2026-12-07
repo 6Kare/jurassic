@@ -59,6 +59,7 @@ namespace Jurassic.Compiler
             // Generate code for the start of the statement.
             var statementLocals = new StatementLocals() { NonDefaultBreakStatementBehavior = true, NonDefaultSourceSpanBehavior = true };
             GenerateStartOfStatement(generator, optimizationInfo, statementLocals);
+            ResetCompletionValue(generator, optimizationInfo);
 
             // Construct a loop expression.
             // var enumerator = TypeUtilities.EnumeratePropertyNames(rhs).GetEnumerator();

@@ -10,6 +10,8 @@ namespace Jurassic.Library
     {
         private ArrayBufferInstance buffer;
         private int byteOffset;
+
+        // The length of the view, or -1 if it tracks the length of a resizable buffer.
         private int byteLength;
 
 
@@ -23,10 +25,9 @@ namespace Jurassic.Library
         /// <param name="buffer"> An existing ArrayBuffer to use as the storage for the new
         /// DataView object. </param>
         /// <param name="byteOffset"> The offset, in bytes, to the first byte in the specified
-        /// buffer for the new view to reference. If not specified, the view of the buffer will
-        /// start with the first byte. </param>
-        /// <param name="byteLength"> The number of elements in the byte array. If unspecified,
-        /// length of the view will match the buffer's length. </param>
+        /// buffer for the new view to reference. </param>
+        /// <param name="byteLength"> The number of bytes in the view, or -1 if the view tracks the
+        /// length of a resizable buffer. </param>
         internal DataViewInstance(ObjectInstance prototype, ArrayBufferInstance buffer, int byteOffset, int byteLength)
             : base(prototype)
         {
@@ -65,23 +66,82 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// The offset (in bytes) of this view from the start of its ArrayBuffer.
+        /// The offset (in bytes) of this view from the start of its ArrayBuffer, or zero if the
+        /// buffer has been detached or resized so that the view is out of bounds.
         /// </summary>
         [JSProperty(Name = "byteOffset")]
         public int ByteOffset
         {
-            get { return this.byteOffset; }
+            get { return IsOutOfBounds ? 0 : this.byteOffset; }
         }
 
         /// <summary>
-        /// The length (in bytes) of this view from the start of its ArrayBuffer.
+        /// The length (in bytes) of this view, or zero if the buffer has been detached or resized
+        /// so that the view is out of bounds.
         /// </summary>
         [JSProperty(Name = "byteLength")]
         public int ByteLength
         {
-            get { return this.byteLength; }
+            get { return IsOutOfBounds ? 0 : ViewByteLength; }
         }
 
+        /// <summary>
+        /// Indicates whether the buffer is detached or too small for the view (IsViewOutOfBounds).
+        /// </summary>
+        private bool IsOutOfBounds
+        {
+            get
+            {
+                if (this.buffer.IsDetached)
+                    return true;
+                int bufferByteLength = this.buffer.ByteLength;
+                if (this.byteOffset > bufferByteLength)
+                    return true;
+                return this.byteLength >= 0 && (long)this.byteOffset + this.byteLength > bufferByteLength;
+            }
+        }
+
+        /// <summary>
+        /// The length of the view, for a view that is not out of bounds (GetViewByteLength).
+        /// </summary>
+        private int ViewByteLength
+        {
+            get { return this.byteLength >= 0 ? this.byteLength : this.buffer.ByteLength - this.byteOffset; }
+        }
+
+
+
+        //     IMPLEMENTATION
+        //_________________________________________________________________________________________
+
+        /// <summary>
+        /// Implements GetViewValue.
+        /// </summary>
+        private object GetViewValue(object requestIndex, object littleEndian, TypedArrayType type)
+        {
+            double index = ArrayBufferInstance.ToIndex(requestIndex, "offset");
+            bool isLittleEndian = TypeConverter.ToBoolean(littleEndian);
+            if (IsOutOfBounds)
+                throw new JavaScriptException(ErrorType.TypeError, "The DataView is detached or out of bounds.");
+            if (index + TypedArrayElements.ElementSize(type) > ViewByteLength)
+                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
+            return TypedArrayElements.Read(this.buffer.Buffer, this.byteOffset + (int)index, type, isLittleEndian);
+        }
+
+        /// <summary>
+        /// Implements SetViewValue.
+        /// </summary>
+        private void SetViewValue(object requestIndex, object littleEndian, TypedArrayType type, object value)
+        {
+            double index = ArrayBufferInstance.ToIndex(requestIndex, "offset");
+            object numericValue = TypedArrayElements.ToNumeric(type, value);
+            bool isLittleEndian = TypeConverter.ToBoolean(littleEndian);
+            if (IsOutOfBounds)
+                throw new JavaScriptException(ErrorType.TypeError, "The DataView is detached or out of bounds.");
+            if (index + TypedArrayElements.ElementSize(type) > ViewByteLength)
+                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
+            TypedArrayElements.Write(this.buffer.Buffer, this.byteOffset + (int)index, type, numericValue, isLittleEndian);
+        }
 
 
 
@@ -89,399 +149,330 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
-        /// Gets a 32-bit floating point number at the specified byte offset from the start of the
-        /// DataView.
+        /// Gets a signed 8-bit integer at the specified byte offset from the start of the view.
         /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The 32-bit floating point number at the specified byte offset from the start
-        /// of the DataView. </returns>
-        [JSInternalFunction(Name = "getFloat32", RequiredArgumentCount = 1)]
-        public unsafe double GetFloat32(int byteOffset, bool littleEndian)
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        [JSInternalFunction(Name = "getInt8")]
+        public object GetInt8(object byteOffset)
         {
-            int temp = GetInt32(byteOffset, littleEndian);
-            return *(float*)&temp;
+            return GetViewValue(byteOffset, false, TypedArrayType.Int8Array);
+        }
+
+        /// <summary>
+        /// Gets an unsigned 8-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        [JSInternalFunction(Name = "getUint8")]
+        public object GetUint8(object byteOffset)
+        {
+            return GetViewValue(byteOffset, false, TypedArrayType.Uint8Array);
+        }
+
+        /// <summary>
+        /// Gets a signed 16-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getInt16", Length = 1)]
+        public object GetInt16(object byteOffset, object littleEndian)
+        {
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.Int16Array);
+        }
+
+        /// <summary>
+        /// Gets an unsigned 16-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getUint16", Length = 1)]
+        public object GetUint16(object byteOffset, object littleEndian)
+        {
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.Uint16Array);
+        }
+
+        /// <summary>
+        /// Gets a signed 32-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getInt32", Length = 1)]
+        public object GetInt32(object byteOffset, object littleEndian)
+        {
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.Int32Array);
+        }
+
+        /// <summary>
+        /// Gets an unsigned 32-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getUint32", Length = 1)]
+        public object GetUint32(object byteOffset, object littleEndian)
+        {
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.Uint32Array);
+        }
+
+        /// <summary>
+        /// Gets a 16-bit floating point number at the specified byte offset from the start of the
+        /// view (ES2025).
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getFloat16", Length = 1)]
+        public object GetFloat16(object byteOffset, object littleEndian)
+        {
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.Float16Array);
+        }
+
+        /// <summary>
+        /// Gets a 32-bit floating point number at the specified byte offset from the start of the
+        /// view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getFloat32", Length = 1)]
+        public object GetFloat32(object byteOffset, object littleEndian)
+        {
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.Float32Array);
         }
 
         /// <summary>
         /// Gets a 64-bit floating point number at the specified byte offset from the start of the
-        /// DataView.
+        /// view.
         /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The 64-bit floating point number at the specified byte offset from the start
-        /// of the DataView. </returns>
-        [JSInternalFunction(Name = "getFloat64", RequiredArgumentCount = 1)]
-        public unsafe double GetFloat64(int byteOffset, bool littleEndian)
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getFloat64", Length = 1)]
+        public object GetFloat64(object byteOffset, object littleEndian)
         {
-            long temp = GetInt64(byteOffset, littleEndian);
-            return *(double*)&temp;
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.Float64Array);
         }
 
         /// <summary>
         /// Gets a signed 64-bit integer (a BigInt) at the specified byte offset from the start of
-        /// the DataView.
+        /// the view.
         /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The signed 64-bit integer at the specified byte offset from the start of the
-        /// DataView. </returns>
-        [JSInternalFunction(Name = "getBigInt64", Length = 1, RequiredArgumentCount = 1)]
-        public BigIntValue GetBigInt64(int byteOffset, bool littleEndian)
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getBigInt64", Length = 1)]
+        public object GetBigInt64(object byteOffset, object littleEndian)
         {
-            return new BigIntValue(GetInt64(byteOffset, littleEndian));
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.BigInt64Array);
         }
 
         /// <summary>
         /// Gets an unsigned 64-bit integer (a BigInt) at the specified byte offset from the start
-        /// of the DataView.
+        /// of the view.
         /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The unsigned 64-bit integer at the specified byte offset from the start of
-        /// the DataView. </returns>
-        [JSInternalFunction(Name = "getBigUint64", Length = 1, RequiredArgumentCount = 1)]
-        public BigIntValue GetBigUint64(int byteOffset, bool littleEndian)
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "getBigUint64", Length = 1)]
+        public object GetBigUint64(object byteOffset, object littleEndian)
         {
-            return new BigIntValue(new System.Numerics.BigInteger(unchecked((ulong)GetInt64(byteOffset, littleEndian))));
+            return GetViewValue(byteOffset, littleEndian, TypedArrayType.BigUint64Array);
         }
 
         /// <summary>
-        /// Gets a signed 16-bit integer at the specified byte offset from the start of the DataView.
+        /// Stores a signed 8-bit integer at the specified byte offset from the start of the view.
         /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The signed 16-bit integer at the specified byte offset from the start of the
-        /// DataView. </returns>
-        [JSInternalFunction(Name = "getInt16", RequiredArgumentCount = 1)]
-        public unsafe int GetInt16(int byteOffset, bool littleEndian)
-        {
-            if (byteOffset < 0 || byteOffset > this.byteLength - 2)
-                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
-            fixed (byte* ptr = &buffer.Buffer[this.byteOffset + byteOffset])
-            {
-                if (littleEndian)
-                {
-                    return (short)((*ptr) | (*(ptr + 1) << 8));
-                }
-                else
-                {
-                    return (short)((*ptr << 8) | (*(ptr + 1)));
-                }
-            }
-        }
-
-        /// <summary>
-        /// Gets a signed 32-bit integer at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The signed 32-bit integer at the specified byte offset from the start
-        /// of the DataView. </returns>
-        [JSInternalFunction(Name = "getInt32", RequiredArgumentCount = 1)]
-        public unsafe int GetInt32(int byteOffset, bool littleEndian)
-        {
-            if (byteOffset < 0 || byteOffset > this.byteLength - 4)
-                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
-            fixed (byte* ptr = &buffer.Buffer[this.byteOffset + byteOffset])
-            {
-                if (littleEndian)
-                {
-                    return (*ptr) | (*(ptr + 1) << 8) | (*(ptr + 2) << 16) | (*(ptr + 3) << 24);
-                }
-                else
-                {
-                    return (*ptr << 24) | (*(ptr + 1) << 16) | (*(ptr + 2) << 8) | (*(ptr + 3));
-                }
-            }
-        }
-
-        /// <summary>
-        /// Gets a signed 64-bit integer at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The signed 64-bit integer at the specified byte offset from the start
-        /// of the DataView. </returns>
-        public unsafe long GetInt64(int byteOffset, bool littleEndian)
-        {
-            if (byteOffset < 0 || byteOffset > this.byteLength - 8)
-                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
-            fixed (byte* ptr = &buffer.Buffer[this.byteOffset + byteOffset])
-            {
-                if (littleEndian)
-                {
-                    int temp1 = (*ptr) | (*(ptr + 1) << 8) | (*(ptr + 2) << 16) | (*(ptr + 3) << 24);
-                    int temp2 = (*(ptr + 4)) | (*(ptr + 5) << 8) | (*(ptr + 6) << 16) | (*(ptr + 7) << 24);
-                    return (uint)temp1 | ((long)temp2 << 32);
-                }
-                else
-                {
-                    int temp1 = (*ptr << 24) | (*(ptr + 1) << 16) | (*(ptr + 2) << 8) | (*(ptr + 3));
-                    int temp2 = (*(ptr + 4) << 24) | (*(ptr + 5) << 16) | (*(ptr + 6) << 8) | (*(ptr + 7));
-                    return (uint)temp2 | ((long)temp1 << 32);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Gets a signed 8-bit integer (byte) at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <returns> The signed 8-bit integer (byte) at the specified byte offset from the start
-        /// of the DataView. </returns>
-        [JSInternalFunction(Name = "getInt8", RequiredArgumentCount = 1)]
-        public int GetInt8(int byteOffset)
-        {
-            if (byteOffset < 0 || byteOffset > this.byteLength - 1)
-                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
-            return (sbyte)buffer.Buffer[this.byteOffset + byteOffset];
-        }
-
-        /// <summary>
-        /// Gets an unsigned 8-bit integer (byte) at the specified byte offset from the start of
-        /// the DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The unsigned 8-bit integer (byte) at the specified byte offset from the start
-        /// of the DataView. </returns>
-        [JSInternalFunction(Name = "getUint16", RequiredArgumentCount = 1)]
-        public int GetUint16(int byteOffset, bool littleEndian)
-        {
-            return (ushort)GetInt16(byteOffset, littleEndian);
-        }
-
-        /// <summary>
-        /// Gets an unsigned 32-bit integer at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <param name="littleEndian"> Indicates whether the number is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is read. </param>
-        /// <returns> The unsigned 32-bit integer at the specified byte offset from the start
-        /// of the DataView. </returns>
-        [JSInternalFunction(Name = "getUint32", RequiredArgumentCount = 1)]
-        public uint GetUint32(int byteOffset, bool littleEndian)
-        {
-            return (uint)GetInt32(byteOffset, littleEndian);
-        }
-
-        /// <summary>
-        /// Gets an unsigned 8-bit integer (byte) at the specified byte offset from the start of
-        /// the DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// read the data. </param>
-        /// <returns> The unsigned 8-bit integer (byte) at the specified byte offset from the start
-        /// of the DataView. </returns>
-        [JSInternalFunction(Name = "getUint8", RequiredArgumentCount = 1)]
-        public int GetUint8(int byteOffset)
-        {
-            if (byteOffset < 0 || byteOffset > this.byteLength - 1)
-                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
-            return buffer.Buffer[this.byteOffset + byteOffset];
-        }
-
-        /// <summary>
-        /// Stores a signed 32-bit float value at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
         /// <param name="value"> The value to set. </param>
-        /// <param name="littleEndian"> Indicates whether the 32-bit float is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is written. </param>
-        [JSInternalFunction(Name = "setFloat32", RequiredArgumentCount = 2)]
-        public void SetFloat32(int byteOffset, double value, bool littleEndian)
+        [JSInternalFunction(Name = "setInt8")]
+        public void SetInt8(object byteOffset, object value)
         {
-            SetCore(byteOffset, BitConverter.GetBytes((float)value), littleEndian);
+            SetViewValue(byteOffset, false, TypedArrayType.Int8Array, value);
         }
 
         /// <summary>
-        /// Stores a signed 64-bit float value at the specified byte offset from the start of the
-        /// DataView.
+        /// Stores an unsigned 8-bit integer at the specified byte offset from the start of the view.
         /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
         /// <param name="value"> The value to set. </param>
-        /// <param name="littleEndian"> Indicates whether the 64-bit float is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is written. </param>
-        [JSInternalFunction(Name = "setFloat64", RequiredArgumentCount = 2)]
-        public void SetFloat64(int byteOffset, double value, bool littleEndian)
+        [JSInternalFunction(Name = "setUint8")]
+        public void SetUint8(object byteOffset, object value)
         {
-            SetCore(byteOffset, BitConverter.GetBytes(value), littleEndian);
+            SetViewValue(byteOffset, false, TypedArrayType.Uint8Array, value);
+        }
+
+        /// <summary>
+        /// Stores a signed 16-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setInt16", Length = 2)]
+        public void SetInt16(object byteOffset, object value, object littleEndian)
+        {
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.Int16Array, value);
+        }
+
+        /// <summary>
+        /// Stores an unsigned 16-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setUint16", Length = 2)]
+        public void SetUint16(object byteOffset, object value, object littleEndian)
+        {
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.Uint16Array, value);
+        }
+
+        /// <summary>
+        /// Stores a signed 32-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setInt32", Length = 2)]
+        public void SetInt32(object byteOffset, object value, object littleEndian)
+        {
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.Int32Array, value);
+        }
+
+        /// <summary>
+        /// Stores an unsigned 32-bit integer at the specified byte offset from the start of the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setUint32", Length = 2)]
+        public void SetUint32(object byteOffset, object value, object littleEndian)
+        {
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.Uint32Array, value);
+        }
+
+        /// <summary>
+        /// Stores a 16-bit floating point number at the specified byte offset from the start of
+        /// the view (ES2025).
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setFloat16", Length = 2)]
+        public void SetFloat16(object byteOffset, object value, object littleEndian)
+        {
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.Float16Array, value);
+        }
+
+        /// <summary>
+        /// Stores a 32-bit floating point number at the specified byte offset from the start of
+        /// the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setFloat32", Length = 2)]
+        public void SetFloat32(object byteOffset, object value, object littleEndian)
+        {
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.Float32Array, value);
+        }
+
+        /// <summary>
+        /// Stores a 64-bit floating point number at the specified byte offset from the start of
+        /// the view.
+        /// </summary>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setFloat64", Length = 2)]
+        public void SetFloat64(object byteOffset, object value, object littleEndian)
+        {
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.Float64Array, value);
         }
 
         /// <summary>
         /// Stores a signed 64-bit integer (a BigInt) at the specified byte offset from the start
-        /// of the DataView.
+        /// of the view.
         /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
         /// <param name="value"> The value to set. </param>
-        /// <param name="littleEndian"> Indicates whether the integer is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is written. </param>
-        [JSInternalFunction(Name = "setBigInt64", Length = 2, RequiredArgumentCount = 2)]
-        public void SetBigInt64(int byteOffset, object value, bool littleEndian)
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setBigInt64", Length = 2)]
+        public void SetBigInt64(object byteOffset, object value, object littleEndian)
         {
-            SetCore(byteOffset, BitConverter.GetBytes(TypeConverter.ToBigInt64(value)), littleEndian);
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.BigInt64Array, value);
         }
 
         /// <summary>
         /// Stores an unsigned 64-bit integer (a BigInt) at the specified byte offset from the
-        /// start of the DataView.
+        /// start of the view.
         /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
+        /// <param name="byteOffset"> The offset, in bytes, from the start of the view. </param>
         /// <param name="value"> The value to set. </param>
-        /// <param name="littleEndian"> Indicates whether the integer is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is written. </param>
-        [JSInternalFunction(Name = "setBigUint64", Length = 2, RequiredArgumentCount = 2)]
-        public void SetBigUint64(int byteOffset, object value, bool littleEndian)
+        /// <param name="littleEndian"> <c>true</c> for little-endian (the default is big-endian). </param>
+        [JSInternalFunction(Name = "setBigUint64", Length = 2)]
+        public void SetBigUint64(object byteOffset, object value, object littleEndian)
         {
-            SetCore(byteOffset, BitConverter.GetBytes(TypeConverter.ToBigUint64(value)), littleEndian);
-        }
-
-        /// <summary>
-        /// Stores a signed 16-bit integer value at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
-        /// <param name="value"> The value to set. </param>
-        /// <param name="littleEndian"> Indicates whether the 32-bit float is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is written. </param>
-        [JSInternalFunction(Name = "setInt16", RequiredArgumentCount = 2)]
-        public void SetInt16(int byteOffset, object value, bool littleEndian)
-        {
-            SetCore(byteOffset, BitConverter.GetBytes(TypeConverter.ToInt16(value)), littleEndian);
-        }
-
-        /// <summary>
-        /// Stores a signed 32-bit integer value at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
-        /// <param name="value"> The value to set. </param>
-        /// <param name="littleEndian"> Indicates whether the 32-bit float is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is written. </param>
-        [JSInternalFunction(Name = "setInt32", RequiredArgumentCount = 2)]
-        public void SetInt32(int byteOffset, object value, bool littleEndian)
-        {
-            SetCore(byteOffset, BitConverter.GetBytes(TypeConverter.ToInt32(value)), littleEndian);
-        }
-
-        /// <summary>
-        /// Stores a signed 8-bit integer value at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
-        /// <param name="value"> The value to set. </param>
-        [JSInternalFunction(Name = "setInt8", RequiredArgumentCount = 2)]
-        public void SetInt8(int byteOffset, object value)
-        {
-            if (byteOffset < 0 || byteOffset > this.byteLength - 1)
-                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
-            buffer.Buffer[this.byteOffset + byteOffset] = (byte)TypeConverter.ToInt8(value);
-        }
-
-        /// <summary>
-        /// Stores an unsigned 16-bit integer value at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
-        /// <param name="value"> The value to set. </param>
-        /// <param name="littleEndian"> Indicates whether the 32-bit float is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is written. </param>
-        [JSInternalFunction(Name = "setUint16", RequiredArgumentCount = 2)]
-        public void SetUint16(int byteOffset, object value, bool littleEndian)
-        {
-            SetCore(byteOffset, BitConverter.GetBytes(TypeConverter.ToUint16(value)), littleEndian);
-        }
-
-        /// <summary>
-        /// Stores an unsigned 32-bit integer value at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
-        /// <param name="value"> The value to set. </param>
-        /// <param name="littleEndian"> Indicates whether the 32-bit float is stored in little- or
-        /// big-endian format. If false or undefined, a big-endian value is written. </param>
-        [JSInternalFunction(Name = "setUint32", RequiredArgumentCount = 2)]
-        public void SetUint32(int byteOffset, object value, bool littleEndian)
-        {
-            SetCore(byteOffset, BitConverter.GetBytes(TypeConverter.ToUint32(value)), littleEndian);
-        }
-
-        /// <summary>
-        /// Stores an unsigned 8-bit integer value at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
-        /// <param name="value"> The value to set. </param>
-        [JSInternalFunction(Name = "setUint8", RequiredArgumentCount = 2)]
-        public void SetUint8(int byteOffset, object value)
-        {
-            if (byteOffset < 0 || byteOffset > this.byteLength - 1)
-                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
-            buffer.Buffer[this.byteOffset + byteOffset] = TypeConverter.ToUint8(value);
+            SetViewValue(byteOffset, littleEndian, TypedArrayType.BigUint64Array, value);
         }
 
 
 
-        //     .NET HELPER FUNCTIONS
+        //     .NET METHODS (typed versions of the JavaScript functions)
         //_________________________________________________________________________________________
 
-        /// <summary>
-        /// Stores a series of bytes at the specified byte offset from the start of the
-        /// DataView.
-        /// </summary>
-        /// <param name="byteOffset"> The offset, in bytes, from the start of the view where to
-        /// store the data. </param>
-        /// <param name="bytes"> The bytes to store. </param>
-        /// <param name="littleEndian"> Indicates whether the bytes are stored in little- or
-        /// big-endian format. If false, a big-endian value is written. </param>
-        private void SetCore(int byteOffset, byte[] bytes, bool littleEndian)
-        {
-            if (byteOffset < 0 || byteOffset > this.byteLength - bytes.Length)
-                throw new JavaScriptException(ErrorType.RangeError, "Offset is outside the bounds of the DataView.");
-            if (littleEndian)
-            {
-                for (int i = 0; i < bytes.Length; i++)
-                    buffer.Buffer[this.byteOffset + byteOffset + i] = bytes[i];
-            }
-            else
-            {
-                for (int i = 0; i < bytes.Length; i++)
-                    buffer.Buffer[this.byteOffset + byteOffset + bytes.Length - 1 - i] = bytes[i];
-            }
-        }
+        /// <summary> Gets a 32-bit floating point number at the specified byte offset. </summary>
+        public double GetFloat32(int byteOffset, bool littleEndian) => (double)GetFloat32((object)byteOffset, littleEndian);
+
+        /// <summary> Gets a 64-bit floating point number at the specified byte offset. </summary>
+        public double GetFloat64(int byteOffset, bool littleEndian) => (double)GetFloat64((object)byteOffset, littleEndian);
+
+        /// <summary> Gets a signed 64-bit integer at the specified byte offset. </summary>
+        public BigIntValue GetBigInt64(int byteOffset, bool littleEndian) => (BigIntValue)GetBigInt64((object)byteOffset, littleEndian);
+
+        /// <summary> Gets an unsigned 64-bit integer at the specified byte offset. </summary>
+        public BigIntValue GetBigUint64(int byteOffset, bool littleEndian) => (BigIntValue)GetBigUint64((object)byteOffset, littleEndian);
+
+        /// <summary> Gets a signed 16-bit integer at the specified byte offset. </summary>
+        public int GetInt16(int byteOffset, bool littleEndian) => (int)GetInt16((object)byteOffset, littleEndian);
+
+        /// <summary> Gets a signed 32-bit integer at the specified byte offset. </summary>
+        public int GetInt32(int byteOffset, bool littleEndian) => (int)GetInt32((object)byteOffset, littleEndian);
+
+        /// <summary> Gets a signed 64-bit integer at the specified byte offset. </summary>
+        public long GetInt64(int byteOffset, bool littleEndian) => (long)((BigIntValue)GetBigInt64((object)byteOffset, littleEndian)).Value;
+
+        /// <summary> Gets a signed 8-bit integer at the specified byte offset. </summary>
+        public int GetInt8(int byteOffset) => (int)GetInt8((object)byteOffset);
+
+        /// <summary> Gets an unsigned 16-bit integer at the specified byte offset. </summary>
+        public int GetUint16(int byteOffset, bool littleEndian) => (int)GetUint16((object)byteOffset, littleEndian);
+
+        /// <summary> Gets an unsigned 32-bit integer at the specified byte offset. </summary>
+        public uint GetUint32(int byteOffset, bool littleEndian) => (uint)(double)GetUint32((object)byteOffset, littleEndian);
+
+        /// <summary> Gets an unsigned 8-bit integer at the specified byte offset. </summary>
+        public int GetUint8(int byteOffset) => (int)GetUint8((object)byteOffset);
+
+        /// <summary> Stores a 32-bit floating point number at the specified byte offset. </summary>
+        public void SetFloat32(int byteOffset, double value, bool littleEndian) => SetFloat32((object)byteOffset, value, littleEndian);
+
+        /// <summary> Stores a 64-bit floating point number at the specified byte offset. </summary>
+        public void SetFloat64(int byteOffset, double value, bool littleEndian) => SetFloat64((object)byteOffset, value, littleEndian);
+
+        /// <summary> Stores a signed 64-bit integer at the specified byte offset. </summary>
+        public void SetBigInt64(int byteOffset, object value, bool littleEndian) => SetBigInt64((object)byteOffset, value, littleEndian);
+
+        /// <summary> Stores an unsigned 64-bit integer at the specified byte offset. </summary>
+        public void SetBigUint64(int byteOffset, object value, bool littleEndian) => SetBigUint64((object)byteOffset, value, littleEndian);
+
+        /// <summary> Stores a signed 16-bit integer at the specified byte offset. </summary>
+        public void SetInt16(int byteOffset, object value, bool littleEndian) => SetInt16((object)byteOffset, value, littleEndian);
+
+        /// <summary> Stores a signed 32-bit integer at the specified byte offset. </summary>
+        public void SetInt32(int byteOffset, object value, bool littleEndian) => SetInt32((object)byteOffset, value, littleEndian);
+
+        /// <summary> Stores a signed 8-bit integer at the specified byte offset. </summary>
+        public void SetInt8(int byteOffset, object value) => SetInt8((object)byteOffset, value);
+
+        /// <summary> Stores an unsigned 16-bit integer at the specified byte offset. </summary>
+        public void SetUint16(int byteOffset, object value, bool littleEndian) => SetUint16((object)byteOffset, value, littleEndian);
+
+        /// <summary> Stores an unsigned 32-bit integer at the specified byte offset. </summary>
+        public void SetUint32(int byteOffset, object value, bool littleEndian) => SetUint32((object)byteOffset, value, littleEndian);
+
+        /// <summary> Stores an unsigned 8-bit integer at the specified byte offset. </summary>
+        public void SetUint8(int byteOffset, object value) => SetUint8((object)byteOffset, value);
     }
 }

@@ -11,6 +11,13 @@ namespace Jurassic.Library
     /// </summary>
     public partial class ArrayBufferConstructor : ClrStubFunction
     {
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
 
         //     INITIALIZATION
         //_________________________________________________________________________________________
@@ -25,6 +32,7 @@ namespace Jurassic.Library
             // Initialize the constructor properties.
             var properties = GetDeclarativeProperties(Engine);
             InitializeConstructorProperties(properties, "ArrayBuffer", 1, ArrayBufferInstance.CreatePrototype(Engine, this));
+            properties.Add(CreateSpeciesProperty(Engine));
             InitializeProperties(properties);
         }
 
@@ -49,12 +57,34 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="size"> The size, in bytes, of the array buffer to create. </param>
         /// <returns> A new ArrayBuffer object of the specified size. </returns>
-        [JSConstructorFunction]
         public ArrayBufferInstance Construct(int size)
         {
             if (size < 0)
                 throw new JavaScriptException(ErrorType.RangeError, "Invalid array buffer length.");
             return new ArrayBufferInstance(this.InstancePrototype, size);
+        }
+
+        /// <summary>
+        /// Creates a new ArrayBuffer of the given length in bytes, with the prototype of
+        /// new.target.  If the options object has a maxByteLength property, the buffer is
+        /// resizable up to that length.
+        /// </summary>
+        /// <param name="newTarget"> The value of new.target. </param>
+        /// <param name="length"> The size, in bytes, of the array buffer to create. </param>
+        /// <param name="options"> An object with an optional maxByteLength property. </param>
+        /// <returns> A new ArrayBuffer object of the specified size. </returns>
+        [JSConstructorFunction]
+        private ArrayBufferInstance Construct(FunctionInstance newTarget, object length, object options)
+        {
+            double byteLength = ArrayBufferInstance.ToIndex(length, "array buffer length");
+            double? maxByteLength = null;
+            if (options is ObjectInstance optionsObject)
+            {
+                var max = optionsObject["maxByteLength"];
+                if (max != Undefined.Value)
+                    maxByteLength = ArrayBufferInstance.ToIndex(max, "array buffer max length");
+            }
+            return ArrayBufferInstance.Allocate(Engine, newTarget, byteLength, maxByteLength);
         }
 
 
@@ -64,8 +94,8 @@ namespace Jurassic.Library
 
         /// <summary>
         /// A reference to the constructor function that is used to create derived objects.
+        /// The script-visible get [Symbol.species] accessor returns the this value, whatever it is.
         /// </summary>
-        [JSProperty(Name = "@@species")]
         public FunctionInstance Species
         {
             get { return this; }

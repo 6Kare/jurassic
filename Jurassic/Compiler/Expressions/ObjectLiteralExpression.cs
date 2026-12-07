@@ -106,7 +106,8 @@ namespace Jurassic.Compiler
                 // Emit the property value.
                 if (property.Value is FunctionExpression functionExpression)
                 {
-                    functionExpression.ContainerVariable = containerVariable;
+                    // Only methods have a home object (for super).
+                    functionExpression.ContainerVariable = functionExpression.IsMethod ? containerVariable : null;
                     functionExpression.ComputedNameVariable = functionExpression.Name.HasStaticName ? null : computedKey;
                     property.Value.GenerateCode(generator, optimizationInfo);
                     generator.ReinterpretCast(typeof(UserDefinedFunction));

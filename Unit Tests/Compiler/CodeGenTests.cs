@@ -37,31 +37,28 @@ namespace UnitTests
         public void Let()
         {
             Assert.AreEqual(NormalizeText(@"
-                .local [0] System.Object f
-                .local [1] System.Object arguments
-                .local [2] System.Object a
-                .local [3] System.Object b
-                .local [4] System.Object a
-                .local [5] System.Object returnValue
+                .local [0] System.Object arguments
+                .local [1] System.Object a
+                .local [2] System.Object b
+                .local [3] System.Object a
+                .local [4] System.Object returnValue
                       ldsfld     Jurassic.Undefined Value/Jurassic.Undefined
-                      stloc      V0 (f)
-                      ldsfld     Jurassic.Undefined Value/Jurassic.Undefined
-                      stloc      V1 (arguments)
+                      stloc      V0 (arguments)
                       ldnull
-                      stloc      V2 (a)
+                      stloc      V1 (a)
                       ldnull
-                      stloc      V3 (b)
+                      stloc      V2 (b)
                       ldc.i4     11
                       box        System.Int32
-                      stloc      V2 (a)
+                      stloc      V1 (a)
                       ldsfld     Jurassic.Undefined Value/Jurassic.Undefined
-                      stloc      V3 (b)
+                      stloc      V2 (b)
                       ldnull
-                      stloc      V4 (a)
+                      stloc      V3 (a)
                       ldc.i4     13
                       box        System.Int32
-                      stloc      V4 (a)
-                      ldloc      V4 (a)
+                      stloc      V3 (a)
+                      ldloc      V3 (a)
                       dup
                       brtrue     L000
                       ldc.i4     6
@@ -71,7 +68,7 @@ namespace UnitTests
                       ldnull
                       newobj     Void .ctor(Jurassic.Library.ErrorType, System.String, Int32, System.String, System.String)/Jurassic.JavaScriptException
                       throw
-                L000: ldloc      V3 (b)
+                L000: ldloc      V2 (b)
                       brtrue     L001
                       ldc.i4     6
                       ldstr      ""Cannot access 'b' before initialization.""
@@ -80,8 +77,8 @@ namespace UnitTests
                       ldnull
                       newobj     Void .ctor(Jurassic.Library.ErrorType, System.String, Int32, System.String, System.String)/Jurassic.JavaScriptException
                       throw
-                L001: stloc      V3 (b)
-                      ldloc      V3 (b)
+                L001: stloc      V2 (b)
+                      ldloc      V2 (b)
                       dup
                       brtrue     L002
                       ldc.i4     6
@@ -91,7 +88,7 @@ namespace UnitTests
                       ldnull
                       newobj     Void .ctor(Jurassic.Library.ErrorType, System.String, Int32, System.String, System.String)/Jurassic.JavaScriptException
                       throw
-                L002: ldloc      V2 (a)
+                L002: ldloc      V1 (a)
                       dup
                       brtrue     L003
                       ldc.i4     6
@@ -102,7 +99,7 @@ namespace UnitTests
                       newobj     Void .ctor(Jurassic.Library.ErrorType, System.String, Int32, System.String, System.String)/Jurassic.JavaScriptException
                       throw
                 L003: call       System.Object Add(System.Object, System.Object)/Jurassic.TypeUtilities
-                      ldloc      V3 (b)
+                      ldloc      V2 (b)
                       brtrue     L004
                       ldc.i4     6
                       ldstr      ""Cannot access 'b' before initialization.""
@@ -111,8 +108,8 @@ namespace UnitTests
                       ldnull
                       newobj     Void .ctor(Jurassic.Library.ErrorType, System.String, Int32, System.String, System.String)/Jurassic.JavaScriptException
                       throw
-                L004: stloc      V3 (b)
-                      ldloc      V3 (b)
+                L004: stloc      V2 (b)
+                      ldloc      V2 (b)
                       dup
                       brtrue     L005
                       ldc.i4     6
@@ -122,8 +119,8 @@ namespace UnitTests
                       ldnull
                       newobj     Void .ctor(Jurassic.Library.ErrorType, System.String, Int32, System.String, System.String)/Jurassic.JavaScriptException
                       throw
-                L005: stloc      V5 (returnValue)
-                      ldloc      V5 (returnValue)
+                L005: stloc      V4 (returnValue)
+                      ldloc      V4 (returnValue)
                       ret"),
             GetFunctionIL(@"function f() {
                 let a = 11, b;

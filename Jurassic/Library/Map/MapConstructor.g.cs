@@ -14,7 +14,6 @@ namespace Jurassic.Library
 		{
 			return new List<PropertyNameAndValue>(5)
 			{
-				new PropertyNameAndValue(Symbol.Species, new PropertyDescriptor(new ClrStubFunction(engine, "get [Symbol.species]", 0, __GETTER__Species), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("groupBy", new ClrStubFunction(engine, "groupBy", 2, __STUB__GroupBy), PropertyAttributes.NonEnumerable),
 			};
 		}
@@ -32,18 +31,10 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((MapConstructor)thisObj).Construct(Undefined.Value);
+					return ((MapConstructor)thisObj).Construct(newTarget, Undefined.Value);
 				default:
-					return ((MapConstructor)thisObj).Construct(args[0]);
+					return ((MapConstructor)thisObj).Construct(newTarget, args[0]);
 			}
-		}
-
-		private static object __GETTER__Species(ScriptEngine engine, object thisObj, object[] args)
-		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is MapConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'get [Symbol.species]' is not generic.");
-			return ((MapConstructor)thisObj).Species;
 		}
 
 		private static object __STUB__GroupBy(ScriptEngine engine, object thisObj, object[] args)

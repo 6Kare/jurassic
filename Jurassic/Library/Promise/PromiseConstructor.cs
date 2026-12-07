@@ -24,6 +24,7 @@ namespace Jurassic.Library
             // Initialize the constructor properties.
             var properties = GetDeclarativeProperties(Engine);
             InitializeConstructorProperties(properties, "Promise", 1, PromiseInstance.CreatePrototype(Engine, this));
+            properties.Add(CreateSpeciesProperty(Engine));
             InitializeProperties(properties);
         }
 
@@ -117,8 +118,8 @@ namespace Jurassic.Library
 
         /// <summary>
         /// A reference to the constructor function that is used to create derived objects.
+        /// The script-visible get [Symbol.species] accessor returns the this value, whatever it is.
         /// </summary>
-        [JSProperty(Name = "@@species")]
         public FunctionInstance Species
         {
             get { return this; }

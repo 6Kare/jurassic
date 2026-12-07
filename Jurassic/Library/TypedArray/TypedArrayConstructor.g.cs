@@ -32,45 +32,39 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((TypedArrayConstructor)thisObj).Construct();
+					return ((TypedArrayConstructor)thisObj).Construct(newTarget, Undefined.Value, Undefined.Value, Undefined.Value);
 				case 1:
-					return ((TypedArrayConstructor)thisObj).Construct(args[0], 0, null);
+					return ((TypedArrayConstructor)thisObj).Construct(newTarget, args[0], Undefined.Value, Undefined.Value);
 				case 2:
-					return ((TypedArrayConstructor)thisObj).Construct(args[0], TypeUtilities.IsUndefined(args[1]) ? 0 : TypeConverter.ToInteger(args[1]), null);
+					return ((TypedArrayConstructor)thisObj).Construct(newTarget, args[0], args[1], Undefined.Value);
 				default:
-					return ((TypedArrayConstructor)thisObj).Construct(args[0], TypeUtilities.IsUndefined(args[1]) ? 0 : TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? (int?)null : TypeConverter.ToInteger(args[2]));
+					return ((TypedArrayConstructor)thisObj).Construct(newTarget, args[0], args[1], args[2]);
 			}
 		}
 
 		private static object __STUB__From(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is TypedArrayConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'from' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((TypedArrayConstructor)thisObj).From(Undefined.Value, null, null);
+					return From(engine, thisObj, Undefined.Value, Undefined.Value, Undefined.Value);
 				case 1:
-					return ((TypedArrayConstructor)thisObj).From(args[0], null, null);
+					return From(engine, thisObj, args[0], Undefined.Value, Undefined.Value);
 				case 2:
-					return ((TypedArrayConstructor)thisObj).From(args[0], TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject<FunctionInstance>(engine, args[1]), null);
+					return From(engine, thisObj, args[0], args[1], Undefined.Value);
 				default:
-					return ((TypedArrayConstructor)thisObj).From(args[0], TypeUtilities.IsUndefined(args[1]) ? null : TypeConverter.ToObject<FunctionInstance>(engine, args[1]), TypeUtilities.IsUndefined(args[2]) ? null : args[2]);
+					return From(engine, thisObj, args[0], args[1], args[2]);
 			}
 		}
 
 		private static object __STUB__Of(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is TypedArrayConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'of' is not generic.");
 			switch (args.Length)
 			{
 				case 0:
-					return ((TypedArrayConstructor)thisObj).Of(new object[0]);
+					return Of(thisObj, new object[0]);
 				default:
-					return ((TypedArrayConstructor)thisObj).Of(args);
+					return Of(thisObj, args);
 			}
 		}
 	}

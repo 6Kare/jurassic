@@ -12,9 +12,9 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(4)
+			return new List<PropertyNameAndValue>(5)
 			{
-				new PropertyNameAndValue(Symbol.Species, new PropertyDescriptor(new ClrStubFunction(engine, "get [Symbol.species]", 0, __GETTER__Species), null, PropertyAttributes.Configurable)),
+				new PropertyNameAndValue("escape", new ClrStubFunction(engine, "escape", 1, __STUB__Escape), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -47,12 +47,15 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __GETTER__Species(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__Escape(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is RegExpConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'get [Symbol.species]' is not generic.");
-			return ((RegExpConstructor)thisObj).Species;
+			switch (args.Length)
+			{
+				case 0:
+					return Escape(Undefined.Value);
+				default:
+					return Escape(args[0]);
+			}
 		}
 	}
 

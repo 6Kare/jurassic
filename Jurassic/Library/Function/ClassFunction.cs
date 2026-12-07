@@ -12,6 +12,9 @@ namespace Jurassic.Library
     {
         private UserDefinedFunction constructor;
 
+        // Indicates whether the class has an extends clause (its [[ConstructorKind]] is derived).
+        private readonly bool isDerived;
+
         // The private methods and accessors, and the fields, that are added to each instance.
         private List<ClassElementDefinition> instancePrivateMethods;
         private List<ClassElementDefinition> instanceFields;
@@ -42,11 +45,27 @@ namespace Jurassic.Library
         /// new ClassFunction(engine.Function.InstancePrototype, name, ObjectInstance.CreateRawObject(null), constructor)
         /// </remarks>
         public ClassFunction(ObjectInstance prototype, string name, ObjectInstance instancePrototype, UserDefinedFunction constructor)
+            : this(prototype, name, instancePrototype, constructor, isDerived: prototype != prototype.Engine.Function.InstancePrototype)
+        {
+        }
+
+        /// <summary>
+        /// Creates a new instance of a user-defined class.
+        /// </summary>
+        /// <param name="prototype"> The next object in the prototype chain. </param>
+        /// <param name="name"> The name of the class. Can be <c>null</c> if none were supplied. </param>
+        /// <param name="instancePrototype"> The value of the 'prototype' property. </param>
+        /// <param name="constructor"> A function that represents the constructor, if the class has
+        /// one, or <c>null</c> otherwise. </param>
+        /// <param name="isDerived"> <c>true</c> if the class has an extends clause (including
+        /// <c>extends null</c>). </param>
+        internal ClassFunction(ObjectInstance prototype, string name, ObjectInstance instancePrototype, UserDefinedFunction constructor, bool isDerived)
             : base(prototype)
         {
             if (instancePrototype == null)
                 throw new ArgumentNullException(nameof(instancePrototype));
             this.constructor = constructor;
+            this.isDerived = isDerived;
 
             // Initialize the instance prototype.
             instancePrototype.InitializeProperties(new List<PropertyNameAndValue>
@@ -58,9 +77,9 @@ namespace Jurassic.Library
             int length = constructor == null ? 0 : constructor.Length;
             InitializeProperties(new List<PropertyNameAndValue>()
             {
-                new PropertyNameAndValue("name", name ?? string.Empty, PropertyAttributes.Configurable),
                 new PropertyNameAndValue("length", length, PropertyAttributes.Configurable),
-                new PropertyNameAndValue("prototype", instancePrototype, PropertyAttributes.Writable),
+                new PropertyNameAndValue("name", name ?? string.Empty, PropertyAttributes.Configurable),
+                new PropertyNameAndValue("prototype", instancePrototype, PropertyAttributes.Sealed),
             });
         }
 
@@ -93,7 +112,7 @@ namespace Jurassic.Library
                 // This class has a constructor.
                 ExecutionContext context;
 
-                if (Prototype != null && Prototype != Engine.Function.InstancePrototype)
+                if (this.isDerived)
                 {
                     // This class extends another. In that case 'this' is unavailable.
                     context = ExecutionContext.CreateDerivedContext(
@@ -125,18 +144,21 @@ namespace Jurassic.Library
                 var result = this.constructor.Body(context, argumentValues);
 
                 // If the constructor returned an object, use that, otherwise use the 'this' value.
+                // A derived constructor can only return an object or undefined.
                 if (result is ObjectInstance resultObject)
                     return resultObject;
+                if (this.isDerived && result != null && result != Undefined.Value)
+                    throw new JavaScriptException(ErrorType.TypeError, "Derived constructors may only return object or undefined.");
 
                 // Make sure super() was called in derived classes.
                 if (context.ThisBindingStatus == ExecutionContext.BindingStatus.Uninitialized)
                     throw new JavaScriptException(ErrorType.ReferenceError, "Must call super constructor in derived class before returning.");
                 return (ObjectInstance)context.ThisValue;   // Must be ObjectInstance since it is only set in ExecutionContext.CallSuperClass().
             }
-            else if (Prototype != Engine.Function.InstancePrototype)
+            else if (this.isDerived)
             {
                 // Call the base class constructor.
-                if (Prototype is FunctionInstance super)
+                if (Prototype is FunctionInstance super && super.IsConstructor)
                 {
                     var result = super.ConstructLateBound(newTarget, argumentValues);
                     InitializeInstanceElements(result);
@@ -181,6 +203,8 @@ namespace Jurassic.Library
         /// function definition which is named after the computed key. </param>
         internal void AddField(object key, FunctionInstance initializer, bool isStatic, bool nameFunctionAfterKey)
         {
+            if (initializer is UserDefinedFunction userDefinedInitializer)
+                userDefinedInitializer.IsClassElementInitializer = true;
             var field = new ClassElementDefinition { Key = key, Function = initializer, NameFunctionAfterKey = nameFunctionAfterKey };
             if (isStatic)
                 (this.staticElements ??= new List<ClassElementDefinition>()).Add(field);
@@ -194,6 +218,8 @@ namespace Jurassic.Library
         /// <param name="body"> The body of the static block. </param>
         internal void AddStaticBlock(FunctionInstance body)
         {
+            if (body is UserDefinedFunction userDefinedBody)
+                userDefinedBody.IsClassElementInitializer = true;
             (this.staticElements ??= new List<ClassElementDefinition>()).Add(new ClassElementDefinition { Function = body });
         }
 

@@ -9,6 +9,16 @@ namespace Jurassic.Library
     public partial class ArrayConstructor : ClrStubFunction
     {
 
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
+
+
+
         //     INITIALIZATION
         //_________________________________________________________________________________________
 
@@ -22,6 +32,7 @@ namespace Jurassic.Library
             // Initialize the constructor properties.
             var properties = GetDeclarativeProperties(Engine);
             InitializeConstructorProperties(properties, "Array", 1, ArrayInstance.CreatePrototype(Engine, this));
+            properties.Add(CreateSpeciesProperty(Engine));
             InitializeProperties(properties);
         }
 
@@ -68,8 +79,8 @@ namespace Jurassic.Library
 
         /// <summary>
         /// A reference to the constructor function that is used to create derived objects.
+        /// The script-visible get [Symbol.species] accessor returns the this value, whatever it is.
         /// </summary>
-        [JSProperty(Name = "@@species")]
         public FunctionInstance Species
         {
             get { return this; }
@@ -145,8 +156,16 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "isArray")]
         public static bool IsArray(object value)
         {
-            return value is ArrayInstance ||
-                (value is IProxyInstance proxy && IsArray(proxy.Target));
+            if (value is ArrayInstance)
+                return true;
+            if (value is IProxyInstance proxy)
+            {
+                // A revoked proxy throws a TypeError.
+                if (proxy.Target == null)
+                    throw new JavaScriptException(ErrorType.TypeError, "Cannot perform 'IsArray' on a proxy that has been revoked.");
+                return IsArray(proxy.Target);
+            }
+            return false;
         }
 
         /// <summary>
@@ -158,10 +177,26 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="engine"> The script engine to use. </param>
         /// <param name="elements"> The elements of the new array. </param>
-        [JSInternalFunction(Name = "of", Flags = JSFunctionFlags.HasEngineParameter, Length = 0)]
         public static ArrayInstance Of(ScriptEngine engine, params object[] elements)
         {
-            return engine.Array.New(elements);
+            return (ArrayInstance)Of(engine, engine.Array, elements);
+        }
+
+        /// <summary>
+        /// Implements Array.of(): creates an object with the given elements, using the this value
+        /// as the constructor if it is one (so that subclasses create instances of themselves).
+        /// </summary>
+        /// <param name="engine"> The script engine to use. </param>
+        /// <param name="thisObject"> The constructor. </param>
+        /// <param name="elements"> The elements of the new array. </param>
+        [JSInternalFunction(Name = "of", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject, Length = 0)]
+        public static ObjectInstance Of(ScriptEngine engine, object thisObject, params object[] elements)
+        {
+            var result = Create(engine, thisObject, elements.Length);
+            for (int i = 0; i < elements.Length; i++)
+                ArrayInstance.CreateDataPropertyOrThrow(result, i, elements[i]);
+            result.SetPropertyValue("length", elements.Length, result, throwOnError: true);
+            return result;
         }
 
         /// <summary>
@@ -170,8 +205,7 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="engine"> The script engine to use. </param>
         /// <param name="iterable"> An array-like or iterable object to convert to an array. </param>
-        /// <returns></returns>
-        [JSInternalFunction(Name = "from", Flags = JSFunctionFlags.HasEngineParameter, Length = 1, RequiredArgumentCount = 1)]
+        /// <returns> The new array. </returns>
         public static ArrayInstance From(ScriptEngine engine, ObjectInstance iterable)
         {
             return From(engine, iterable, null, null);
@@ -185,34 +219,87 @@ namespace Jurassic.Library
         /// <param name="iterable"> An array-like or iterable object to convert to an array. </param>
         /// <param name="mapFunction"> Map function to call on every element of the array. </param>
         /// <param name="thisArg"> Value to use as <c>this</c> when executing <paramref name="mapFunction"/>. </param>
-        /// <returns></returns>
-        [JSInternalFunction(Name = "from", Flags = JSFunctionFlags.HasEngineParameter, Length = 1, RequiredArgumentCount = 1)]
+        /// <returns> The new array. </returns>
         public static ArrayInstance From(ScriptEngine engine, ObjectInstance iterable, FunctionInstance mapFunction, object thisArg)
         {
-            var result = new List<object>();
-            var iterator = TypeUtilities.GetIterator(engine, iterable);
-            if (iterator != null)
+            return (ArrayInstance)From(engine, engine.Array, iterable, (object)mapFunction ?? Undefined.Value, thisArg ?? Undefined.Value);
+        }
+
+        /// <summary>
+        /// Implements Array.from(): creates an object from an iterable or array-like object,
+        /// using the this value as the constructor if it is one.
+        /// </summary>
+        /// <param name="engine"> The script engine to use. </param>
+        /// <param name="thisObject"> The constructor. </param>
+        /// <param name="items"> An iterable or array-like object. </param>
+        /// <param name="mapFunction"> A function to call on every element, or undefined. </param>
+        /// <param name="thisArg"> The this value for <paramref name="mapFunction"/>. </param>
+        /// <returns> The new object. </returns>
+        [JSInternalFunction(Name = "from", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject, Length = 1)]
+        public static ObjectInstance From(ScriptEngine engine, object thisObject, object items, object mapFunction, object thisArg)
+        {
+            FunctionInstance mapper = null;
+            if (mapFunction != Undefined.Value)
             {
-                // Initialize the array from an iterator.
-                int index = 0;
-                foreach (var item in TypeUtilities.Iterate(engine, iterator))
+                mapper = mapFunction as FunctionInstance;
+                if (mapper == null)
+                    throw new JavaScriptException(ErrorType.TypeError, "Array.from: the map function is not callable.");
+            }
+
+            // An iterable object.
+            var usingIterator = items is ObjectInstance || items is string || items is ConcatenatedString
+                ? TypeConverter.ToObject(engine, items)[Symbol.Iterator] : Undefined.Value;
+            if (usingIterator != Undefined.Value && usingIterator != Null.Value)
+            {
+                if (!(usingIterator is FunctionInstance iteratorMethod))
+                    throw new JavaScriptException(ErrorType.TypeError, "Array.from: Symbol.iterator is not a function.");
+                var result = Create(engine, thisObject, null);
+                var iterator = IteratorRecord.FromMethod(items, iteratorMethod);
+                double index = 0;
+                while (iterator.MoveNext())
                 {
-                    object mappedValue = mapFunction?.Call(thisArg ?? Undefined.Value, item, index) ?? item;
-                    result.Add(mappedValue);
+                    try
+                    {
+                        if (index >= 9007199254740991)
+                            throw new JavaScriptException(ErrorType.TypeError, "Array.from: too many elements.");
+                        var value = mapper != null ? mapper.CallLateBound(thisArg, iterator.Current, index) : iterator.Current;
+                        ArrayInstance.CreateDataPropertyOrThrow(result, index, value);
+                    }
+                    catch
+                    {
+                        iterator.CloseOnThrow();
+                        throw;
+                    }
                     index++;
                 }
+                result.SetPropertyValue("length", index, result, throwOnError: true);
+                return result;
             }
-            else
+
+            // An array-like object.
+            var arrayLike = TypeConverter.ToObject(engine, items);
+            double length = ArrayInstance.GetLengthOfArrayLike(arrayLike);
+            var array = Create(engine, thisObject, length);
+            for (double i = 0; i < length; i++)
             {
-                // Initialize the array from an array-like object.
-                uint length = ArrayInstance.GetLength(iterable);
-                for (int i = 0; i < length; i++)
-                {
-                    object mappedValue = mapFunction?.Call(thisArg ?? Undefined.Value, iterable[i], i) ?? iterable[i];
-                    result.Add(mappedValue);
-                }
+                var value = ArrayInstance.GetElement(arrayLike, i);
+                if (mapper != null)
+                    value = mapper.CallLateBound(thisArg, value, i);
+                ArrayInstance.CreateDataPropertyOrThrow(array, i, value);
             }
-            return engine.Array.New(result.ToArray());
+            array.SetPropertyValue("length", length, array, throwOnError: true);
+            return array;
+        }
+
+        /// <summary>
+        /// Creates the result of Array.from() or Array.of(): calls the this value if it is a
+        /// constructor, with the length if it is known, or else creates an array.
+        /// </summary>
+        private static ObjectInstance Create(ScriptEngine engine, object constructor, double? length)
+        {
+            if (constructor is FunctionInstance function && function.IsConstructor && function != engine.Array)
+                return length.HasValue ? function.ConstructLateBound(function, length.Value) : function.ConstructLateBound(function);
+            return ArrayInstance.ArrayCreate(engine, length ?? 0);
         }
     }
 }

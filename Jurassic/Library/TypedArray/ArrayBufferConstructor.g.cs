@@ -14,7 +14,6 @@ namespace Jurassic.Library
 		{
 			return new List<PropertyNameAndValue>(5)
 			{
-				new PropertyNameAndValue(Symbol.Species, new PropertyDescriptor(new ClrStubFunction(engine, "get [Symbol.species]", 0, __GETTER__Species), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("isView", new ClrStubFunction(engine, "isView", 1, __STUB__IsView), PropertyAttributes.NonEnumerable),
 			};
 		}
@@ -32,18 +31,12 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((ArrayBufferConstructor)thisObj).Construct(0);
+					return ((ArrayBufferConstructor)thisObj).Construct(newTarget, Undefined.Value, Undefined.Value);
+				case 1:
+					return ((ArrayBufferConstructor)thisObj).Construct(newTarget, args[0], Undefined.Value);
 				default:
-					return ((ArrayBufferConstructor)thisObj).Construct(TypeConverter.ToInteger(args[0]));
+					return ((ArrayBufferConstructor)thisObj).Construct(newTarget, args[0], args[1]);
 			}
-		}
-
-		private static object __GETTER__Species(ScriptEngine engine, object thisObj, object[] args)
-		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is ArrayBufferConstructor))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'get [Symbol.species]' is not generic.");
-			return ((ArrayBufferConstructor)thisObj).Species;
 		}
 
 		private static object __STUB__IsView(ScriptEngine engine, object thisObj, object[] args)

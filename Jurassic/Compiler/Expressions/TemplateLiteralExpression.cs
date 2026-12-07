@@ -38,6 +38,12 @@ namespace Jurassic.Compiler
         public List<string> Strings { get; private set; }
 
         /// <summary>
+        /// Indicates whether the template follows a tag (f`x`), so that it provides the arguments
+        /// of a function call, rather than being a function argument itself (f(`x`)).
+        /// </summary>
+        public bool IsTagged { get; set; }
+
+        /// <summary>
         /// The substitution expressions in the template.  For example `1${2}3` has the
         /// substitution expression "2".
         /// </summary>

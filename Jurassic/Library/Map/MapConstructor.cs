@@ -9,6 +9,14 @@ namespace Jurassic.Library
     /// </summary>
     public partial class MapConstructor : ClrStubFunction
     {
+        /// <summary>
+        /// The constructor takes the prototype of the new object from new.target itself.
+        /// </summary>
+        internal override bool ConstructorUsesNewTarget
+        {
+            get { return true; }
+        }
+
 
         //     INITIALIZATION
         //_________________________________________________________________________________________
@@ -23,6 +31,7 @@ namespace Jurassic.Library
             // Initialize the constructor properties.
             var properties = GetDeclarativeProperties(Engine);
             InitializeConstructorProperties(properties, "Map", 0, MapInstance.CreatePrototype(Engine, this));
+            properties.Add(CreateSpeciesProperty(Engine));
             InitializeProperties(properties);
         }
 
@@ -33,8 +42,8 @@ namespace Jurassic.Library
 
         /// <summary>
         /// A reference to the constructor function that is used to create derived objects.
+        /// The script-visible get [Symbol.species] accessor returns the this value, whatever it is.
         /// </summary>
-        [JSProperty(Name = "@@species")]
         public FunctionInstance Species
         {
             get { return this; }
@@ -62,32 +71,23 @@ namespace Jurassic.Library
         /// are key-value pairs (2-element Arrays). Each key-value pair is added to the new Map.
         /// <c>null</c> is treated as undefined. </param>
         /// <returns> A new Map object, either empty or initialised with the given values. </returns>
-        [JSConstructorFunction]
         public MapInstance Construct(object iterable)
         {
-            // Create a new set.
-            var result = new MapInstance(this.InstancePrototype);
+            return Construct(this, iterable);
+        }
 
-            // If iterable is not null or undefined, then iterate through the values and add them to the set.
-            if (iterable != Undefined.Value && iterable != Null.Value)
-            {
-                var iterator = TypeUtilities.RequireIterator(Engine, iterable);
-
-                // Get a reference to the set function.
-                var setFunc = result["set"] as FunctionInstance;
-                if (setFunc == null)
-                    throw new JavaScriptException(ErrorType.TypeError, "Missing 'set' function");
-
-                // Call the set function for each value.
-                foreach (var value in TypeUtilities.Iterate(Engine, iterator))
-                {
-                    var obj = value as ObjectInstance;
-                    if (obj == null)
-                        throw new JavaScriptException(ErrorType.TypeError, $"Expected iterator return value to be an object, but was {value}");
-                    setFunc.Call(result, obj[0], obj[1]);
-                }
-            }
-
+        /// <summary>
+        /// Creates a new Map, with the prototype of new.target, and adds the values of the
+        /// iterable by calling its set() method.
+        /// </summary>
+        /// <param name="newTarget"> The value of new.target. </param>
+        /// <param name="iterable"> The values to add (undefined or null for none). </param>
+        /// <returns> The new Map. </returns>
+        [JSConstructorFunction]
+        private MapInstance Construct(FunctionInstance newTarget, object iterable)
+        {
+            var result = new MapInstance(newTarget["prototype"] as ObjectInstance ?? this.InstancePrototype);
+            IteratorRecord.AddEntriesFromIterable(Engine, result, iterable, "set", keyValuePairs: true);
             return result;
         }
 

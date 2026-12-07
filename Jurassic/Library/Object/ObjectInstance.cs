@@ -273,9 +273,60 @@ namespace Jurassic.Library
         {
             get
             {
-                // Enumerate named properties.
-                return this.schema.EnumeratePropertyNames();
+                // Enumerate named properties: array indices in ascending order, then strings,
+                // then symbols, in the order they were added (OrdinaryOwnPropertyKeys).
+                return this.schema.GetOrderedPropertyNames();
             }
+        }
+
+        /// <summary>
+        /// Orders property keys that are in creation order as OrdinaryOwnPropertyKeys does: array
+        /// indices in ascending numeric order, then strings, then symbols.
+        /// </summary>
+        /// <param name="keys"> The property keys, in creation order. </param>
+        /// <returns> The ordered keys. </returns>
+        internal static List<object> OrderPropertyKeys(IEnumerable<object> keys)
+        {
+            var result = new List<object>(keys);
+
+            // Usually the keys are already in order.
+            bool seenSymbol = false, ordered = true;
+            foreach (var key in result)
+            {
+                if (key is Symbol)
+                    seenSymbol = true;
+                else if (seenSymbol || ArrayInstance.ParseArrayIndex(key) != uint.MaxValue)
+                {
+                    ordered = false;
+                    break;
+                }
+            }
+            if (ordered)
+                return result;
+
+            var indices = new List<KeyValuePair<uint, object>>();
+            var strings = new List<object>();
+            var symbols = new List<object>();
+            foreach (var key in result)
+            {
+                if (key is Symbol)
+                    symbols.Add(key);
+                else
+                {
+                    uint index = ArrayInstance.ParseArrayIndex(key);
+                    if (index != uint.MaxValue)
+                        indices.Add(new KeyValuePair<uint, object>(index, key));
+                    else
+                        strings.Add(key);
+                }
+            }
+            indices.Sort((a, b) => a.Key.CompareTo(b.Key));
+            result.Clear();
+            foreach (var index in indices)
+                result.Add(index.Value);
+            result.AddRange(strings);
+            result.AddRange(symbols);
+            return result;
         }
 
 
@@ -627,6 +678,8 @@ namespace Jurassic.Library
         public virtual bool SetPropertyValue(uint index, object value, object thisValue, bool throwOnError)
         {
             string indexStr = index.ToString();
+            if (thisValue != null && thisValue != this)
+                return SetPropertyValueWithReceiver(indexStr, value, thisValue, throwOnError);
             if (!SetPropertyValueIfExists(indexStr, value, thisValue, throwOnError, out bool exists))
                 return false;
             if (exists == false)
@@ -676,6 +729,8 @@ namespace Jurassic.Library
             if (arrayIndex != uint.MaxValue)
                 return SetPropertyValue(arrayIndex, value, thisValue, throwOnError);
 
+            if (thisValue != null && thisValue != this)
+                return SetPropertyValueWithReceiver(key, value, thisValue, throwOnError);
             if (!SetPropertyValueIfExists(key, value, thisValue, throwOnError, out bool exists))
                 return false;
             if (exists == false)
@@ -720,6 +775,9 @@ namespace Jurassic.Library
         /// occurred; <c>true</c> otherwise. </returns>
         public virtual bool SetPropertyValue(PropertyReference propertyReference, object value, object thisValue, bool throwOnError)
         {
+            if (thisValue != null && thisValue != this)
+                return SetPropertyValueWithReceiver(propertyReference.Name, value, thisValue, throwOnError);
+
             // Check if anything has changed.
             if (propertyReference.CachedSchema == this.schema)
             {
@@ -819,6 +877,21 @@ namespace Jurassic.Library
             ObjectInstance prototypeObject = this.prototype;
             while (prototypeObject != null)
             {
+                // A typed array handles numeric keys itself (its [[Set]] is called with this
+                // object as the receiver).
+                if (prototypeObject is TypedArrayInstance typedArray && TypedArrayInstance.IsNumericKey(key))
+                {
+                    exists = true;
+                    return typedArray.SetPropertyValue(key, value, thisValue, throwOnError);
+                }
+
+                // A proxy handles [[Set]] itself (its set trap is called).
+                if (prototypeObject is IProxyInstance)
+                {
+                    exists = true;
+                    return prototypeObject.SetPropertyValue(key, value, thisValue, throwOnError);
+                }
+
                 var descriptor = prototypeObject.GetOwnPropertyDescriptor(key);
                 if (descriptor.Exists == true)
                 {
@@ -856,6 +929,58 @@ namespace Jurassic.Library
             return true;
         }
         
+        /// <summary>
+        /// Implements OrdinarySet for a receiver that is not this object (e.g. from Reflect.set,
+        /// a proxy without a set trap, or a property set through the prototype chain).
+        /// </summary>
+        /// <param name="key"> The property key. </param>
+        /// <param name="value"> The value to set. </param>
+        /// <param name="receiver"> The receiver (the this value of a setter). </param>
+        /// <param name="throwOnError"> <c>true</c> to throw a TypeError if the property cannot
+        /// be set. </param>
+        /// <returns> <c>false</c> if the property could not be set. </returns>
+        internal bool SetPropertyValueWithReceiver(object key, object value, object receiver, bool throwOnError)
+        {
+            value = value ?? Undefined.Value;
+            var ownDescriptor = GetOwnPropertyDescriptor(key);
+            if (!ownDescriptor.Exists)
+            {
+                var parent = this.Prototype;
+                if (parent != null)
+                    return parent.SetPropertyValue(key, value, receiver, throwOnError);
+                ownDescriptor = new PropertyDescriptor(Undefined.Value, PropertyAttributes.FullAccess);
+            }
+            if (ownDescriptor.IsAccessor)
+            {
+                var setter = ((PropertyAccessorValue)ownDescriptor.Value).Setter;
+                if (setter == null)
+                    return SetFailed(key, throwOnError);
+                setter.CallLateBound(receiver, value);
+                return true;
+            }
+            if (!ownDescriptor.IsWritable || !(receiver is ObjectInstance receiverObject))
+                return SetFailed(key, throwOnError);
+            var existingDescriptor = receiverObject.GetOwnPropertyDescriptor(key);
+            if (existingDescriptor.Exists)
+            {
+                if (existingDescriptor.IsAccessor || !existingDescriptor.IsWritable)
+                    return SetFailed(key, throwOnError);
+                return receiverObject.DefineProperty(key, new PropertyDescriptor(value, existingDescriptor.Attributes), throwOnError);
+            }
+            return receiverObject.DefineProperty(key, new PropertyDescriptor(value, PropertyAttributes.FullAccess), throwOnError);
+        }
+
+        /// <summary>
+        /// Throws a TypeError if <paramref name="throwOnError"/> is <c>true</c>, and otherwise
+        /// returns <c>false</c>.
+        /// </summary>
+        private static bool SetFailed(object key, bool throwOnError)
+        {
+            if (throwOnError)
+                throw new JavaScriptException(ErrorType.TypeError, $"Cannot assign to property '{TypeConverter.ToString(key)}'.");
+            return false;
+        }
+
         /// <summary>
         /// Deletes the property with the given array index.
         /// </summary>
@@ -1119,9 +1244,13 @@ namespace Jurassic.Library
                 default:
                     throw new InvalidOperationException($"Unsupported PrimitiveTypeHint value '{typeHint}'.");
             }
-            object toPrimitiveResult;
-            if (TryCallMemberFunction(out toPrimitiveResult, Symbol.ToPrimitive, hintStr) == true)
+            // GetMethod: undefined and null are skipped, other non-callable values throw.
+            var toPrimitive = GetPropertyValue(Symbol.ToPrimitive);
+            if (toPrimitive != null && toPrimitive != Undefined.Value && toPrimitive != Null.Value)
             {
+                if (!(toPrimitive is FunctionInstance toPrimitiveFunction))
+                    throw new JavaScriptException(ErrorType.TypeError, "Symbol.toPrimitive is not a function.");
+                object toPrimitiveResult = toPrimitiveFunction.CallLateBound(this, hintStr);
                 // Return value must be primitive.
                 if (TypeUtilities.IsPrimitive(toPrimitiveResult) == false)
                     throw new JavaScriptException(ErrorType.TypeError, "Cannot convert object to primitive value.");
@@ -1360,31 +1489,122 @@ namespace Jurassic.Library
                 return "[object Null]";
             var obj = TypeConverter.ToObject(engine, thisObject);
 
-            // ES6 - if the value of @@toStringTag is a string, use it to form the result.
-            object tag = obj.GetPropertyValue(Symbol.ToStringTag);
-            if (tag is string)
-                return $"[object {tag}]";
+            // The built-in tag (IsArray sees through proxies, and throws for a revoked proxy).
+            string builtinTag;
+            if (ArrayConstructor.IsArray(obj))
+                builtinTag = "Array";
+            else if (obj is StringInstance)
+                builtinTag = "String";
+            else if (obj is ArgumentsInstance)
+                builtinTag = "Arguments";
+            else if (obj is FunctionInstance)
+                builtinTag = "Function";
+            else if (obj is ErrorInstance)
+                builtinTag = "Error";
+            else if (obj is BooleanInstance)
+                builtinTag = "Boolean";
+            else if (obj is NumberInstance)
+                builtinTag = "Number";
+            else if (obj is DateInstance)
+                builtinTag = "Date";
+            else if (obj is RegExpInstance)
+                builtinTag = "RegExp";
+            else
+                builtinTag = "Object";
 
-            // Fall back to previous behaviour.
-            if (obj is ArrayInstance)
-                return "[object Array]";
-            if (obj is StringInstance)
-                return "[object String]";
-            if (obj is ArgumentsInstance)
-                return "[object Arguments]";
-            if (obj is FunctionInstance)
-                return "[object Function]";
-            if (obj is ErrorInstance)
-                return "[object Error]";
-            if (obj is BooleanInstance)
-                return "[object Boolean]";
-            if (obj is NumberInstance)
-                return "[object Number]";
-            if (obj is DateInstance)
-                return "[object Date]";
-            if (obj is RegExpInstance)
-                return "[object RegExp]";
-            return "[object Object]";
+            // If the value of @@toStringTag is a string, use it to form the result.
+            object tag = obj.GetPropertyValue(Symbol.ToStringTag);
+            if (tag is string || tag is ConcatenatedString)
+                return $"[object {tag}]";
+            return $"[object {builtinTag}]";
+        }
+
+        /// <summary>
+        /// Defines a getter on the object (Annex B.2.2.2).
+        /// </summary>
+        /// <param name="engine"> The current script environment. </param>
+        /// <param name="thisObject"> The value of the "this" keyword. </param>
+        /// <param name="key"> The property key. </param>
+        /// <param name="getter"> The getter function. </param>
+        [JSInternalFunction(Name = "__defineGetter__", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static void DefineGetter(ScriptEngine engine, object thisObject, object key, object getter)
+        {
+            DefineAccessor(engine, thisObject, key, getter, "get");
+        }
+
+        /// <summary>
+        /// Defines a setter on the object (Annex B.2.2.3).
+        /// </summary>
+        /// <param name="engine"> The current script environment. </param>
+        /// <param name="thisObject"> The value of the "this" keyword. </param>
+        /// <param name="key"> The property key. </param>
+        /// <param name="setter"> The setter function. </param>
+        [JSInternalFunction(Name = "__defineSetter__", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static void DefineSetter(ScriptEngine engine, object thisObject, object key, object setter)
+        {
+            DefineAccessor(engine, thisObject, key, setter, "set");
+        }
+
+        /// <summary>
+        /// Implements __defineGetter__ and __defineSetter__.
+        /// </summary>
+        private static void DefineAccessor(ScriptEngine engine, object thisObject, object key, object function, string kind)
+        {
+            var obj = TypeConverter.ToObject(engine, thisObject);
+            if (!(function is FunctionInstance))
+                throw new JavaScriptException(ErrorType.TypeError, $"Object.prototype.__define{(kind == "get" ? "Getter" : "Setter")}__: expecting function.");
+            var attributes = engine.Object.Construct();
+            attributes[kind] = function;
+            attributes["enumerable"] = true;
+            attributes["configurable"] = true;
+            ObjectConstructor.DefineProperty(obj, key, attributes);
+        }
+
+        /// <summary>
+        /// Gets the getter of a property of the object or its prototype chain (Annex B.2.2.4).
+        /// </summary>
+        /// <param name="engine"> The current script environment. </param>
+        /// <param name="thisObject"> The value of the "this" keyword. </param>
+        /// <param name="key"> The property key. </param>
+        /// <returns> The getter, or <c>undefined</c>. </returns>
+        [JSInternalFunction(Name = "__lookupGetter__", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object LookupGetter(ScriptEngine engine, object thisObject, object key)
+        {
+            return LookupAccessor(engine, thisObject, key, getter: true);
+        }
+
+        /// <summary>
+        /// Gets the setter of a property of the object or its prototype chain (Annex B.2.2.5).
+        /// </summary>
+        /// <param name="engine"> The current script environment. </param>
+        /// <param name="thisObject"> The value of the "this" keyword. </param>
+        /// <param name="key"> The property key. </param>
+        /// <returns> The setter, or <c>undefined</c>. </returns>
+        [JSInternalFunction(Name = "__lookupSetter__", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        public static object LookupSetter(ScriptEngine engine, object thisObject, object key)
+        {
+            return LookupAccessor(engine, thisObject, key, getter: false);
+        }
+
+        /// <summary>
+        /// Implements __lookupGetter__ and __lookupSetter__.
+        /// </summary>
+        private static object LookupAccessor(ScriptEngine engine, object thisObject, object key, bool getter)
+        {
+            var obj = TypeConverter.ToObject(engine, thisObject);
+            key = TypeConverter.ToPropertyKey(key);
+            while (obj != null)
+            {
+                var descriptor = obj.GetOwnPropertyDescriptor(key);
+                if (descriptor.Exists)
+                {
+                    if (!descriptor.IsAccessor)
+                        return Undefined.Value;
+                    return (object)(getter ? descriptor.Getter : descriptor.Setter) ?? Undefined.Value;
+                }
+                obj = obj.Prototype;
+            }
+            return Undefined.Value;
         }
 
 

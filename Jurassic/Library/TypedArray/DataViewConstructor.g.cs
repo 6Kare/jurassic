@@ -24,13 +24,13 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((DataViewConstructor)thisObj).Construct(null, 0, null);
+					return ((DataViewConstructor)thisObj).Construct(newTarget, Undefined.Value, Undefined.Value, Undefined.Value);
 				case 1:
-					return ((DataViewConstructor)thisObj).Construct(TypeUtilities.IsUndefined(args[0]) ? null : TypeConverter.ToObject<ArrayBufferInstance>(engine, args[0]), 0, null);
+					return ((DataViewConstructor)thisObj).Construct(newTarget, args[0], Undefined.Value, Undefined.Value);
 				case 2:
-					return ((DataViewConstructor)thisObj).Construct(TypeUtilities.IsUndefined(args[0]) ? null : TypeConverter.ToObject<ArrayBufferInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? 0 : TypeConverter.ToInteger(args[1]), null);
+					return ((DataViewConstructor)thisObj).Construct(newTarget, args[0], args[1], Undefined.Value);
 				default:
-					return ((DataViewConstructor)thisObj).Construct(TypeUtilities.IsUndefined(args[0]) ? null : TypeConverter.ToObject<ArrayBufferInstance>(engine, args[0]), TypeUtilities.IsUndefined(args[1]) ? 0 : TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? (int?)null : TypeConverter.ToInteger(args[2]));
+					return ((DataViewConstructor)thisObj).Construct(newTarget, args[0], args[1], args[2]);
 			}
 		}
 	}

@@ -59,5 +59,10 @@
         /// An array of unsigned 64-bit integer elements, which are BigInts.
         /// </summary>
         BigUint64Array,
+
+        /// <summary>
+        /// An array of 16-bit floating point elements (ES2025).
+        /// </summary>
+        Float16Array,
     }
 }

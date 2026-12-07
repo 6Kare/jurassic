@@ -40,6 +40,59 @@
         }
 
         /// <summary>
+        /// Adds the values of an iterable to a new Map, Set, WeakMap or WeakSet by calling its
+        /// adder method (AddEntriesFromIterable), closing the iterator if anything throws.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="target"> The new collection. </param>
+        /// <param name="iterable"> The values to add; nothing is added if it is undefined or
+        /// null. </param>
+        /// <param name="adderName"> The name of the adder method: "set" or "add". </param>
+        /// <param name="keyValuePairs"> <c>true</c> if each value is a [key, value] pair. </param>
+        internal static void AddEntriesFromIterable(ScriptEngine engine, ObjectInstance target, object iterable, string adderName, bool keyValuePairs)
+        {
+            if (iterable == Undefined.Value || iterable == Null.Value)
+                return;
+            if (!(target[adderName] is FunctionInstance adder))
+                throw new JavaScriptException(ErrorType.TypeError, $"'{adderName}' is not a function.");
+            var iterator = ForOf(engine, iterable);
+            while (iterator.MoveNext())
+            {
+                try
+                {
+                    var value = iterator.Current;
+                    if (keyValuePairs)
+                    {
+                        if (!(value is ObjectInstance entry))
+                            throw new JavaScriptException(ErrorType.TypeError, $"Iterator value {TypeConverter.ToString(value)} is not an entry object.");
+                        var key = entry[0];
+                        adder.CallLateBound(target, key, entry[1]);
+                    }
+                    else
+                        adder.CallLateBound(target, value);
+                }
+                catch
+                {
+                    iterator.CloseOnThrow();
+                    throw;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Gets an iterator by calling the given @@iterator method (GetIteratorFromMethod).
+        /// </summary>
+        /// <param name="obj"> The object to iterate over. </param>
+        /// <param name="method"> The @@iterator method of the object. </param>
+        /// <returns> The iterator. </returns>
+        public static IteratorRecord FromMethod(object obj, FunctionInstance method)
+        {
+            if (!(method.CallLateBound(obj) is ObjectInstance iterator))
+                throw new JavaScriptException(ErrorType.TypeError, "The result of the Symbol.iterator method is not an object.");
+            return new IteratorRecord { Iterator = iterator, NextMethod = iterator["next"] };
+        }
+
+        /// <summary>
         /// Calls the next() method of the iterator (IteratorStep), and stores the value in
         /// <see cref="Current"/>.  The iterator is not closed if this throws.
         /// </summary>

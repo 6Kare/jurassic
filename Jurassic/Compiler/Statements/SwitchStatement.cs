@@ -56,6 +56,7 @@ namespace Jurassic.Compiler
             // Generate code for the start of the statement.
             var statementLocals = new StatementLocals() { NonDefaultBreakStatementBehavior = true };
             GenerateStartOfStatement(generator, optimizationInfo, statementLocals);
+            ResetCompletionValue(generator, optimizationInfo);
 
             // We need a label for each case clause and one for the default case.
             var jumpTargets = new ILLabel[this.CaseClauses.Count];

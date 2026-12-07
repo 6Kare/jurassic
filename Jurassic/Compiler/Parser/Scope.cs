@@ -36,15 +36,22 @@ namespace Jurassic.Compiler
 
             // The statically-determined storage type for the variable.
             public PrimitiveType Type = PrimitiveType.Any;
+
+            // Indicates the variable is the name of a function expression, inside the function:
+            // an immutable binding (assigning to it throws in strict mode code and is ignored
+            // otherwise), unless a parameter or var declaration redeclares it.
+            public bool IsFunctionName;
         }
 
+        // The functions declared in this scope, which are initialized when the scope is entered.
         private Dictionary<string, FunctionExpression> hoistedFunctions;
-
-        // The scope each hoisted function was declared in.
-        private Dictionary<string, Scope> hoistedFunctionDeclaringScopes;
 
         // The var names declared only by functions declared in a block (Annex B.3.3).
         private HashSet<string> blockFunctionOnlyNames;
+
+        // For a var scope: the block scopes that declare functions which may also have a var
+        // binding in this scope (Annex B.3.3), by name.
+        private Dictionary<string, List<Scope>> annexBFunctionBlocks;
 
         /// <summary>
         /// The kind of a lexical declaration, for the redeclaration checks of the parser.
@@ -147,7 +154,10 @@ namespace Jurassic.Compiler
             var result = new Scope(null, (argumentNames != null ? argumentNames.Count() : 0) + 3);
             result.Type = ScopeType.TopLevelFunction;
             if (functionName != null)
+            {
                 result.DeclareVariable(KeywordToken.Var, functionName);
+                result.variables[functionName].IsFunctionName = true;
+            }
             if (declareArguments)
                 result.DeclareVariable(KeywordToken.Var, "arguments");
             if (argumentNames != null)
@@ -269,6 +279,16 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Returns <c>true</c> if the given variable is the name of the function expression this
+        /// scope belongs to (and has not been redeclared).
+        /// </summary>
+        /// <param name="name"> The name of the variable. </param>
+        internal bool IsFunctionNameBinding(string name)
+        {
+            return this.variables.TryGetValue(name, out var variable) && variable.IsFunctionName;
+        }
+
+        /// <summary>
         /// Declares a variable or function in this scope.  This will be initialized with the value
         /// of the given expression.
         /// </summary>
@@ -291,17 +311,14 @@ namespace Jurassic.Compiler
                     declarationScope = declarationScope.ParentScope;
             }
 
-            if (declarationScope != null && keyword == KeywordToken.Var && hoistedFunction == null)
+            if (declarationScope != null && keyword == KeywordToken.Var)
                 declarationScope.blockFunctionOnlyNames?.Remove(name);
+            // A declaration with the name of the function replaces the function name binding.
+            if (declarationScope != null && declarationScope.variables.TryGetValue(name, out var existingVariable))
+                existingVariable.IsFunctionName = false;
+
             if (declarationScope != null && !declarationScope.variables.ContainsKey(name))
             {
-                if (hoistedFunction != null && this.Type == ScopeType.Block)
-                {
-                    if (declarationScope.blockFunctionOnlyNames == null)
-                        declarationScope.blockFunctionOnlyNames = new HashSet<string>();
-                    declarationScope.blockFunctionOnlyNames.Add(name);
-                }
-
                 // This is a local variable that has not been declared before.
                 var variable = new DeclaredVariable()
                 {
@@ -315,17 +332,91 @@ namespace Jurassic.Compiler
 
             if (hoistedFunction != null)
             {
-                var hoistedScope = this;
-                while (hoistedScope != null && hoistedScope.Type == ScopeType.Block)
-                    hoistedScope = hoistedScope.ParentScope;
-                if (hoistedScope.hoistedFunctions == null)
-                {
-                    hoistedScope.hoistedFunctions = new Dictionary<string, FunctionExpression>();
-                    hoistedScope.hoistedFunctionDeclaringScopes = new Dictionary<string, Scope>();
-                }
-                hoistedScope.hoistedFunctions[name] = hoistedFunction;
-                hoistedScope.hoistedFunctionDeclaringScopes[name] = this;
+                if (declarationScope.hoistedFunctions == null)
+                    declarationScope.hoistedFunctions = new Dictionary<string, FunctionExpression>();
+                declarationScope.hoistedFunctions[name] = hoistedFunction;
             }
+        }
+
+        /// <summary>
+        /// Declares a function in this block scope: a lexical binding of the block, which is
+        /// initialized when the block is entered.
+        /// </summary>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="function"> The function. </param>
+        internal void DeclareBlockFunction(string name, FunctionExpression function)
+        {
+            if (!this.variables.ContainsKey(name))
+            {
+                this.variables.Add(name, new DeclaredVariable()
+                {
+                    Scope = this,
+                    Index = this.variables.Count,
+                    Keyword = KeywordToken.Let,
+                    Name = name,
+                });
+            }
+            if (this.hoistedFunctions == null)
+                this.hoistedFunctions = new Dictionary<string, FunctionExpression>();
+            this.hoistedFunctions[name] = function;
+        }
+
+        /// <summary>
+        /// For a function declared in this block scope in non-strict code, declares a var binding
+        /// in the enclosing var scope, unless that would conflict with a lexical declaration
+        /// (Annex B.3.3).  Whether it conflicts is only known once all the code is parsed.
+        /// </summary>
+        /// <param name="name"> The name of the function. </param>
+        internal void DeclareAnnexBFunctionVar(string name)
+        {
+            var varScope = GetVarScope();
+            if (!varScope.variables.ContainsKey(name))
+            {
+                varScope.variables.Add(name, new DeclaredVariable()
+                {
+                    Scope = varScope,
+                    Index = varScope.variables.Count,
+                    Keyword = KeywordToken.Var,
+                    Name = name,
+                });
+                if (varScope.blockFunctionOnlyNames == null)
+                    varScope.blockFunctionOnlyNames = new HashSet<string>();
+                varScope.blockFunctionOnlyNames.Add(name);
+            }
+            if (varScope.annexBFunctionBlocks == null)
+                varScope.annexBFunctionBlocks = new Dictionary<string, List<Scope>>();
+            if (!varScope.annexBFunctionBlocks.TryGetValue(name, out var blocks))
+                varScope.annexBFunctionBlocks.Add(name, blocks = new List<Scope>());
+            blocks.Add(this);
+        }
+
+        /// <summary>
+        /// Gets the scope that var declarations in this scope belong to.
+        /// </summary>
+        private Scope GetVarScope()
+        {
+            var scope = this;
+            while (scope.ParentScope != null && (scope.Type == ScopeType.Block || scope.Type == ScopeType.With))
+                scope = scope.ParentScope;
+            return scope;
+        }
+
+        /// <summary>
+        /// Generates code that copies the value of a function declared in this block scope to
+        /// the var binding of the same name, at the point of the declaration (Annex B.3.3).
+        /// </summary>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        internal void GenerateAnnexBFunctionBinding(string name, ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            var varScope = GetVarScope();
+            if (varScope.HoistingConflicts(name, this.ParentScope))
+                return;
+            var blockBinding = new NameExpression(this, name);
+            blockBinding.GenerateCode(generator, optimizationInfo);
+            EmitConversion.ToAny(generator, blockBinding.ResultType);
+            new NameExpression(varScope, name).GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
         }
 
         /// <summary>
@@ -342,11 +433,12 @@ namespace Jurassic.Compiler
 
             // A function declared in a block creates no var binding if hoisting it would conflict
             // with a let, const or class declaration (Annex B.3.3).
-            if (this.blockFunctionOnlyNames != null && this.hoistedFunctionDeclaringScopes != null)
+            if (this.blockFunctionOnlyNames != null && this.annexBFunctionBlocks != null)
             {
                 foreach (var name in this.blockFunctionOnlyNames)
                 {
-                    if (this.hoistedFunctionDeclaringScopes.TryGetValue(name, out var declaringScope) && HoistingConflicts(name, declaringScope))
+                    if (this.annexBFunctionBlocks.TryGetValue(name, out var blocks) &&
+                        blocks.All(block => HoistingConflicts(name, block.ParentScope)))
                         this.variables.Remove(name);
                 }
             }
@@ -541,19 +633,15 @@ namespace Jurassic.Compiler
             {
                 foreach (var nameAndValue in this.hoistedFunctions)
                 {
-                    // A function declared in a block is not hoisted if that would conflict with
-                    // a let, const or class declaration in an enclosing scope (Annex B.3.3).
-                    if (HoistingConflicts(nameAndValue.Key, this.hoistedFunctionDeclaringScopes[nameAndValue.Key]))
-                        continue;
-
                     // Make sure the scope is valid.
                     nameAndValue.Value.Scope.GenerateScopeCreation(generator, optimizationInfo);
 
                     // Create the function.
                     nameAndValue.Value.GenerateCode(generator, optimizationInfo);
 
-                    // Assign it to the variable.
-                    var name = new NameExpression(this, nameAndValue.Key);
+                    // Assign it to the variable (which, for a function declared in a block, is a
+                    // lexical binding of the block).
+                    var name = new NameExpression(this, nameAndValue.Key) { IsInitialization = this.Type == ScopeType.Block };
                     name.GenerateSet(generator, optimizationInfo, nameAndValue.Value.ResultType);
                 }
 

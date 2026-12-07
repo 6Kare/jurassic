@@ -568,6 +568,19 @@ namespace Jurassic.Library
             return (double)(float)number;
         }
 
+        /// <summary>
+        /// Returns the result of converting the double precision number to the nearest half
+        /// precision (IEEE 754 binary16) equivalent.
+        /// </summary>
+        /// <param name="number"> The number to operate on. </param>
+        /// <returns> The result of converting the double precision number to the nearest half
+        /// precision equivalent. </returns>
+        [JSInternalFunction(Name = "f16round")]
+        public static double F16round(double number)
+        {
+            return (double)(Half)number;
+        }
+
         private static readonly int[] clz32Table = new int[] {
             32, 31,  0, 16,  0, 30,  3,  0, 15,  0,  0,  0, 29, 10,  2,  0,
              0,  0, 12, 14, 21,  0, 19,  0,  0, 28,  0, 25,  0,  9,  1,  0,

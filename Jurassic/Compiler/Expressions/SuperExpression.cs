@@ -12,7 +12,7 @@ namespace Jurassic.Compiler
         /// </summary>
         public override PrimitiveType ResultType
         {
-            get { return PrimitiveType.Object; }
+            get { return PrimitiveType.Any; }     // null if the home object has no prototype.
         }
 
         /// <summary>

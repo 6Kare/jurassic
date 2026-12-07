@@ -207,6 +207,16 @@ namespace Jurassic.Compiler
 
             // If we have allocated an IL variable, use it.
             var variableInfo = Scope.FindStaticVariable(Name);
+
+            // The name of a function expression is immutable within the function.
+            if (variableInfo != null && variableInfo.IsFunctionName && !this.IsInitialization)
+            {
+                generator.Pop();
+                if (optimizationInfo.StrictMode)
+                    EmitHelpers.EmitThrow(generator, ErrorType.TypeError, $"Illegal assignment to constant variable '{Name}'.");
+                return;
+            }
+
             if (variableInfo != null && variableInfo.Store != null)
             {
                 if (!this.IsInitialization && variableInfo.Keyword != KeywordToken.Var)

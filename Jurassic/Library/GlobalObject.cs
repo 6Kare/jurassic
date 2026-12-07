@@ -181,6 +181,27 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Evaluates the given javascript source code for a direct call to eval().
+        /// </summary>
+        /// <param name="engine"> The associated script engine. </param>
+        /// <param name="code"> The source code to evaluate. </param>
+        /// <param name="scope"> The containing scope. </param>
+        /// <param name="callerContext"> The execution context of the code that called eval(),
+        /// which provides 'this', 'super' and 'new.target'. </param>
+        /// <param name="strictMode"> Indicates whether the eval statement is being called from
+        /// strict mode code. </param>
+        /// <returns> The value of the last statement that was executed, or <c>undefined</c> if
+        /// there were no executed statements. </returns>
+        internal static object DirectEval(ScriptEngine engine, object code, RuntimeScope scope, Compiler.ExecutionContext callerContext, bool strictMode)
+        {
+            if (scope == null)
+                throw new ArgumentNullException(nameof(scope));
+            if (TypeUtilities.IsString(code) == false)
+                return code;
+            return engine.Eval(TypeConverter.ToString(code), scope, callerContext, strictMode);
+        }
+
+        /// <summary>
         /// Determines whether the given number is finite.
         /// </summary>
         /// <param name="value"> The number to test. </param>

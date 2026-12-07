@@ -135,6 +135,7 @@ namespace Jurassic.Library
         private List<string> groupNames;                    // index = group number - 1
         private Dictionary<string, List<int>> groupNumbers; // name -> group numbers
         private int groupCount;                             // groups opened so far
+        private int lookbehindDepth;                        // > 0 inside a lookbehind
 
         // The names of the groups in the current alternative of each enclosing disjunction.
         private readonly List<HashSet<string>> namesInAlternative = new List<HashSet<string>>();
@@ -304,6 +305,7 @@ namespace Jurassic.Library
         private void ParseTerm()
         {
             int start = output.Length;
+            int groupsBefore = groupCount;
             char c = Peek();
             switch (c)
             {
@@ -333,18 +335,22 @@ namespace Jurassic.Library
                         int length = lookbehind ? 4 : 3;
                         output.Append(pattern, pos, length);
                         pos += length;
+                        if (lookbehind)
+                            lookbehindDepth++;
                         ParseGroupBody();
+                        if (lookbehind)
+                            lookbehindDepth--;
                         output.Append(')');
 
                         // Annex B: a lookahead can be quantified if the u flag is not set.
                         if (!lookbehind && !unicode)
-                            ParseQuantifier(start);
+                            ParseQuantifier(start, groupsBefore);
                         return;
                     }
                     break;
             }
             ParseAtom();
-            ParseQuantifier(start);
+            ParseQuantifier(start, groupsBefore);
         }
 
         /// <summary>
@@ -367,7 +373,10 @@ namespace Jurassic.Library
         /// <summary>
         /// Parses an optional quantifier after the atom that was output from the given position.
         /// </summary>
-        private void ParseQuantifier(int atomStart)
+        /// <param name="atomStart"> The position of the atom in the output. </param>
+        /// <param name="groupsBefore"> The number of groups before the atom (the atom contains
+        /// the groups after it). </param>
+        private void ParseQuantifier(int atomStart, int groupsBefore)
         {
             if (AtEnd)
                 return;
@@ -405,7 +414,19 @@ namespace Jurassic.Library
                 pos++;
                 quantifier += "?";
             }
-            output.Insert(atomStart, "(?:");
+            // In JavaScript the groups in a quantified atom are reset at the start of each
+            // iteration; .NET keeps the captures of earlier iterations, so pop them. A lookbehind
+            // is matched from right to left, so there the reset goes after the atom.
+            var reset = new StringBuilder();
+            for (int group = groupsBefore + 1; group <= groupCount; group++)
+                reset.Append("(?(").Append(group).Append(")(?<-").Append(group).Append(">))");
+            if (lookbehindDepth > 0)
+            {
+                output.Insert(atomStart, "(?:");
+                output.Append(reset);
+            }
+            else
+                output.Insert(atomStart, "(?:" + reset);
             output.Append(')');
             output.Append(quantifier);
         }
@@ -581,7 +602,7 @@ namespace Jurassic.Library
             if (!any)
                 throw Error("Invalid group");
             pos++;
-            output.Append(ignoreCase == savedIgnoreCase ? "(?:" : (ignoreCase ? "(?i:" : "(?-i:"));
+            output.Append("(?:");
             ParseGroupBody();
             output.Append(')');
             ignoreCase = savedIgnoreCase;
@@ -744,7 +765,7 @@ namespace Jurassic.Library
         /// </summary>
         private void AppendBackreference(IList<int> numbers)
         {
-            output.Append("(?:");
+            output.Append(ignoreCase ? "(?i:" : "(?:");
             for (int i = 0; i < numbers.Count; i++)
             {
                 if (i > 0)
@@ -1070,6 +1091,8 @@ namespace Jurassic.Library
         /// </summary>
         private void AppendSet(CodePointSet set, bool negated)
         {
+            if (ignoreCase)
+                set = CaseFolding.Close(set, unicode);
             if (!unicode)
             {
                 if (set.IsEmpty)
@@ -1100,6 +1123,18 @@ namespace Jurassic.Library
         /// </summary>
         private void AppendLiteral(int codePoint)
         {
+            if (ignoreCase)
+            {
+                var equivalents = CaseFolding.GetEquivalents(codePoint, unicode);
+                if (equivalents != null)
+                {
+                    var set = new CodePointSet();
+                    foreach (int equivalent in equivalents)
+                        set.Add(equivalent);
+                    AppendSet(set, negated: false);
+                    return;
+                }
+            }
             if (codePoint > 0xFFFF)
             {
                 string s = char.ConvertFromUtf32(codePoint);
@@ -1379,6 +1414,109 @@ namespace Jurassic.Library
     }
 
     /// <summary>
+    /// Case-insensitive matching per the Canonicalize operation of the spec: without the u flag
+    /// characters are compared by their simple uppercase mapping (but a non-ASCII character
+    /// does not match an ASCII one); with the u flag by simple case folding.
+    /// </summary>
+    internal static class CaseFolding
+    {
+        private static Dictionary<int, int[]> legacyClasses, unicodeClasses;
+        private static readonly object initLock = new object();
+
+        /// <summary>
+        /// Returns the characters that match the given character case-insensitively (including
+        /// itself), or <c>null</c> if it only matches itself.
+        /// </summary>
+        public static int[] GetEquivalents(int codePoint, bool unicode)
+        {
+            return GetClasses(unicode).TryGetValue(codePoint, out var result) ? result : null;
+        }
+
+        /// <summary>
+        /// Returns the set with all the case-insensitive equivalents of its characters added.
+        /// </summary>
+        public static CodePointSet Close(CodePointSet set, bool unicode)
+        {
+            var result = new CodePointSet().Add(set);
+            foreach (var pair in GetClasses(unicode))
+            {
+                if (set.Contains(pair.Key))
+                {
+                    foreach (int equivalent in pair.Value)
+                        result.Add(equivalent);
+                }
+            }
+            return result;
+        }
+
+        private static Dictionary<int, int[]> GetClasses(bool unicode)
+        {
+            var result = unicode ? unicodeClasses : legacyClasses;
+            if (result != null)
+                return result;
+            lock (initLock)
+            {
+                result = unicode ? unicodeClasses : legacyClasses;
+                if (result != null)
+                    return result;
+                var groups = new Dictionary<int, List<int>>();
+                int max = unicode ? 0x1FFFF : 0xFFFF;
+                for (int c = 0; c <= max; c++)
+                {
+                    if (c >= 0xD800 && c <= 0xDFFF)
+                        continue;
+                    int canonical = unicode ? Fold(c) : CanonicalizeLegacy(c);
+                    if (!groups.TryGetValue(canonical, out var list))
+                        groups[canonical] = list = new List<int>();
+                    list.Add(c);
+                }
+                result = new Dictionary<int, int[]>();
+                foreach (var list in groups.Values)
+                {
+                    if (list.Count < 2)
+                        continue;
+                    var array = list.ToArray();
+                    foreach (int c in array)
+                        result[c] = array;
+                }
+                if (unicode)
+                    unicodeClasses = result;
+                else
+                    legacyClasses = result;
+                return result;
+            }
+        }
+
+        /// <summary>
+        /// Canonicalize without the u flag: the simple uppercase mapping, unless the full
+        /// mapping is more than one character or maps a non-ASCII character to an ASCII one.
+        /// </summary>
+        private static int CanonicalizeLegacy(int c)
+        {
+            // Characters whose full uppercase mapping has more than one character (the others in
+            // SpecialCasing.txt have no simple uppercase mapping).
+            if ((c >= 0x1F80 && c <= 0x1FAF) || c == 0x1FB3 || c == 0x1FBC || c == 0x1FC3 || c == 0x1FCC || c == 0x1FF3 || c == 0x1FFC)
+                return c;
+            int upper = char.ToUpperInvariant((char)c);
+            if (c >= 128 && upper < 128)
+                return c;
+            return upper;
+        }
+
+        /// <summary>
+        /// Simple case folding (approximated by the lowercase of the uppercase mapping).
+        /// </summary>
+        private static int Fold(int c)
+        {
+            // U+0130 and U+0131 only have Turkic (T) or full (F) foldings.
+            if (c == 0x130 || c == 0x131)
+                return c;
+            var rune = new Rune(c);
+            return Rune.ToLowerInvariant(Rune.ToUpperInvariant(rune)).Value;
+        }
+    }
+
+    /// <summary>
     /// A set of code points, stored as sorted, non-overlapping ranges.
     /// </summary>
     internal sealed class CodePointSet
@@ -1393,6 +1531,25 @@ namespace Jurassic.Library
             .Add(0x202F).Add(0x205F).Add(0x3000).Add(0xFEFF);
 
         public bool IsEmpty => ranges.Count == 0;
+
+        /// <summary>
+        /// Determines whether the set contains the given code point.
+        /// </summary>
+        public bool Contains(int codePoint)
+        {
+            int low = 0, high = ranges.Count - 1;
+            while (low <= high)
+            {
+                int middle = (low + high) / 2;
+                if (codePoint < ranges[middle].Start)
+                    high = middle - 1;
+                else if (codePoint > ranges[middle].End)
+                    low = middle + 1;
+                else
+                    return true;
+            }
+            return false;
+        }
 
         public CodePointSet Add(int codePoint) => Add(codePoint, codePoint);
 
