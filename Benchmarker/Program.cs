@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Jurassic;
@@ -8,171 +9,160 @@ namespace Benchmarker
 {
     class Program
     {
-        private class Series
+        private static readonly string[] AllSuites = { "sunspider", "v8", "ubench", "features", "host" };
+
+        // The directories of the script suites, relative to the Files directory.
+        private static readonly Dictionary<string, string> ScriptSuiteDirectories = new Dictionary<string, string>
         {
-            private List<double> samples = new List<double>();
+            { "sunspider", "sunspider-0.9.1" },
+            { "v8", "v8" },
+            { "ubench", "ubench" },
+            { "features", "features" },
+        };
 
-            public void AddSample(double value)
-            {
-                this.samples.Add(value);
-            }
-
-            public double Mean
-            {
-                get
-                {
-                    double total = 0;
-                    foreach (var sample in this.samples)
-                        total += sample;
-                    return total / this.samples.Count;
-                }
-            }
-
-            public double StandardDeviation
-            {
-                get
-                {
-                    double mean = this.Mean;
-                    double result = 0;
-                    foreach (var sample in this.samples)
-                        result += (sample - mean) * (sample - mean);
-                    result /= this.samples.Count - 1;
-                    result = Math.Sqrt(result);
-                    return result;
-                }
-            }
-        }
-
-        // Init took 61.3242ms
-        // Init took 102.1342ms
-        // 
-        // 3d-cube - 331.0ms ± 2.4ms
-        // 3d-morph - 168.8ms ± 5.9ms
-        // 3d-raytrace - 343.2ms ± 10.9ms
-        // access-binary-trees - 213.3ms ± 1.2ms
-        // access-fannkuch - 391.3ms ± 1.2ms
-        // access-nbody - 177.3ms ± 2.1ms
-        // access-nsieve - 336.9ms ± 19.2ms
-        // bitops-3bit-bits-in-byte - 24.4ms ± 0.9ms
-        // bitops-bits-in-byte - 22.9ms ± 0.2ms
-        // bitops-bitwise-and - 40.5ms ± 0.4ms
-        // bitops-nsieve-bits - 222.6ms ± 2.5ms
-        // controlflow-recursive - 39.4ms ± 1.4ms
-        // crypto-aes - 310.7ms ± 2.2ms
-        // crypto-md5 - 202.9ms ± 1.1ms
-        // crypto-sha1 - 113.4ms ± 1.6ms
-        // date-format-tofte - 2,508.9ms ± 14.3ms
-        // date-format-xparb - 143.6ms ± 1.6ms
-        // math-cordic - 122.5ms ± 1.5ms
-        // math-partial-sums - 65.9ms ± 0.2ms
-        // math-spectral-norm - 104.9ms ± 0.9ms
-        // regexp-dna - 465.3ms ± 6.0ms
-        // string-base64 - 260.1ms ± 0.8ms
-        // string-fasta - 176.8ms ± 1.1ms
-        // string-tagcloud - 416.7ms ± 2.3ms
-        // string-unpack-code - 555.2ms ± 22.6ms
-        // string-validate-input - 163.0ms ± 6.9ms
-        // Total elapsed time: 7,921.4ms
-
-        static void Main(string[] args)
+        /// <summary>
+        /// Usage: Benchmarker [--suite a,b] [--filter text] [--iterations n] [--warmup n]
+        /// [--json file] [--list]
+        /// </summary>
+        static int Main(string[] args)
         {
             // Up the thread priority so nothing gets in the way of the benchmarking.
             System.Threading.Thread.CurrentThread.Priority = System.Threading.ThreadPriority.AboveNormal;
 
-            // 61.3242ms
-            var stopWatch = System.Diagnostics.Stopwatch.StartNew();
-            var initEngine = new ScriptEngine();
-            double initMs = stopWatch.Elapsed.TotalMilliseconds;
-            Console.WriteLine($"Init took {initMs}ms");
+            var suites = GetOption(args, "--suite")?.Split(',') ?? AllSuites;
+            var filter = GetOption(args, "--filter");
+            int iterations = int.Parse(GetOption(args, "--iterations") ?? "5");
+            int warmup = int.Parse(GetOption(args, "--warmup") ?? "1");
+            var jsonPath = GetOption(args, "--json");
+            foreach (var suite in suites)
+                if (!AllSuites.Contains(suite))
+                    throw new ArgumentException($"Unknown suite '{suite}'. The suites are: {string.Join(", ", AllSuites)}.");
 
-            // 144.1342ms.
-            stopWatch = System.Diagnostics.Stopwatch.StartNew();
-            for (int i = 0; i < 1000; i++)
+            // Process-cold timings: the first engine and the first script include the JIT
+            // compilation of the engine and the compiler.
+            var stopwatch = Stopwatch.StartNew();
+            var coldEngine = new ScriptEngine();
+            double coldEngineMs = stopwatch.Elapsed.TotalMilliseconds;
+            stopwatch.Restart();
+            coldEngine.Execute("var o = { a: [1, 2, 3] }; for (var i = 0; i < 10; i++) o.a.push(i * 2); JSON.stringify(o);");
+            double coldScriptMs = stopwatch.Elapsed.TotalMilliseconds;
+
+            // Collect the benchmarks.
+            var benchmarks = new List<Benchmark>();
+            var filesDirectory = Path.Combine(FindProjectDirectory(), "Files");
+            foreach (var suite in suites)
             {
-                initEngine = new ScriptEngine();
-            }
-            double initX1000Ms = stopWatch.Elapsed.TotalMilliseconds;
-            Console.WriteLine($"Init x 1000 took {initX1000Ms}ms");
-
-            // Sunspider.
-            var files = Directory.GetFiles(Path.Combine(FindProjectDirectory(), "Files", "sunspider-0.9.1"), "*.js");
-            Array.Sort(files, StringComparer.Ordinal);
-            var results = new Series[files.Length];
-            for (int j = 0; j < 5; j++)
-            {
-                Console.WriteLine("Beginning phase #{0}...", j + 1);
-
-                for (int i = 0; i < files.Length; i++)
+                if (suite == "host")
+                    benchmarks.AddRange(HostBenchmarks.Create());
+                else
                 {
-                    // Get the script path.
-                    var path = files[i];
-
-                    // Indicate we are running the test.
-                    Console.Write("Running {0}... ", Path.GetFileNameWithoutExtension(path));
-
-                    // Initialize the script engine.
-                    var engine = new ScriptEngine();
-
-                    // Load the javascript source into a string (so no I/O during benchmarking).
-                    var script = File.ReadAllText(path);
-
-                    // Start timing.
-                    var timer = System.Diagnostics.Stopwatch.StartNew();
-
-                    // Execute the script.
-                    engine.Execute(new StringScriptSource(script, path));
-
-                    // Stop timing.
-                    double elapsed = timer.Elapsed.TotalMilliseconds;
-
-                    // Add the result to the prior result (but throw away the first result).
-                    if (results[i] == null)
-                        results[i] = new Series();
-                    else
-                        results[i].AddSample(elapsed);
-
-                    // Output the result to the screen.
-                    Console.WriteLine("{0:n1}ms", elapsed);
+                    var files = Directory.GetFiles(Path.Combine(filesDirectory, ScriptSuiteDirectories[suite]), "*.js");
+                    Array.Sort(files, StringComparer.Ordinal);
+                    foreach (var path in files)
+                        benchmarks.Add(new ScriptBenchmark(suite, Path.GetFileNameWithoutExtension(path), path, File.ReadAllText(path)));
                 }
-
-                Console.WriteLine();
             }
-
-            // Print the results.
-            Console.WriteLine("Summary");
-            Console.WriteLine();
-            double total = 0;
-            for (int i = 0; i < files.Length; i++)
+            if (filter != null)
+                benchmarks = benchmarks.Where(b => b.FullName.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (args.Contains("--list"))
             {
-                total += results[i].Mean;
-                Console.WriteLine("{0} - {1:n1}ms \u00B1 {2:n1}ms",
-                    Path.GetFileNameWithoutExtension(files[i]),
-                    results[i].Mean, results[i].StandardDeviation);
+                foreach (var benchmark in benchmarks)
+                    Console.WriteLine(benchmark.FullName);
+                return 0;
             }
-            Console.WriteLine("Total elapsed time: {0:n1}ms", total);
 
-            // Optionally save the results in a machine-readable form, for comparing runs.
-            int jsonIndex = Array.IndexOf(args, "--json");
-            if (jsonIndex >= 0 && jsonIndex + 1 < args.Length)
+            Console.WriteLine($"First engine: {coldEngineMs:n1} ms, first script: {coldScriptMs:n1} ms");
+            Console.WriteLine($"{benchmarks.Count} benchmarks, {warmup} warm-up and {iterations} measured iterations each; median times in ms.");
+            Console.WriteLine();
+            Console.WriteLine($"{"benchmark",-44} {"compile",9} {"first",9} {"run",9}");
+
+            var results = new List<(Benchmark Benchmark, Dictionary<string, PhaseResult> Phases, string Error)>();
+            int failures = 0;
+            foreach (var benchmark in benchmarks)
+            {
+                var phases = new Dictionary<string, PhaseResult>();
+                string error = null;
+                try
+                {
+                    for (int i = 0; i < warmup + iterations; i++)
+                    {
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                        bool measured = i >= warmup;
+                        benchmark.RunIteration((phase, ms) =>
+                        {
+                            if (!measured)
+                                return;
+                            if (!phases.TryGetValue(phase, out var result))
+                                phases.Add(phase, result = new PhaseResult());
+                            result.Samples.Add(ms);
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    error = ex.GetType().Name + ": " + ex.Message;
+                    failures++;
+                }
+                results.Add((benchmark, phases, error));
+                if (error != null)
+                    Console.WriteLine($"{benchmark.FullName,-44} FAILED {error}");
+                else
+                    Console.WriteLine($"{benchmark.FullName,-44} {Format(phases, "compile"),9} {Format(phases, "first"),9} {Format(phases, "run"),9}");
+            }
+
+            // Totals per suite (sums of the medians).
+            Console.WriteLine();
+            foreach (var group in results.Where(r => r.Error == null).GroupBy(r => r.Benchmark.Suite))
+            {
+                double Sum(string phase) => group.Sum(r => r.Phases.TryGetValue(phase, out var p) ? p.Median : 0);
+                Console.WriteLine($"{"total " + group.Key,-44} {Sum("compile"),9:n1} {Sum("first"),9:n1} {Sum("run"),9:n1}");
+            }
+            if (failures > 0)
+                Console.WriteLine($"{failures} benchmark(s) failed.");
+
+            if (jsonPath != null)
             {
                 var report = new
                 {
+                    schema = 2,
                     runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription,
                     os = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
                     timestamp = DateTimeOffset.UtcNow,
-                    initMs,
-                    initX1000Ms,
-                    totalMs = total,
-                    tests = files.Select((f, i) => new
+                    warmup,
+                    iterations,
+                    coldEngineMs,
+                    coldScriptMs,
+                    benchmarks = results.Select(r => new
                     {
-                        name = Path.GetFileNameWithoutExtension(f),
-                        meanMs = results[i].Mean,
-                        stdDevMs = results[i].StandardDeviation,
+                        suite = r.Benchmark.Suite,
+                        name = r.Benchmark.Name,
+                        error = r.Error,
+                        phases = r.Phases.ToDictionary(p => p.Key, p => new
+                        {
+                            min = p.Value.Min,
+                            median = p.Value.Median,
+                            mean = p.Value.Mean,
+                            stdDev = p.Value.StandardDeviation,
+                            samples = p.Value.Samples,
+                        }),
                     }).ToArray(),
                 };
-                File.WriteAllText(args[jsonIndex + 1], System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-                Console.WriteLine("Results written to {0}", Path.GetFullPath(args[jsonIndex + 1]));
+                File.WriteAllText(jsonPath, System.Text.Json.JsonSerializer.Serialize(report, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+                Console.WriteLine("Results written to {0}", Path.GetFullPath(jsonPath));
             }
+            return failures == 0 ? 0 : 1;
+        }
+
+        private static string GetOption(string[] args, string name)
+        {
+            int index = Array.IndexOf(args, name);
+            return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
+        }
+
+        private static string Format(Dictionary<string, PhaseResult> phases, string phase)
+        {
+            return phases.TryGetValue(phase, out var result) ? result.Median.ToString("n1") : "";
         }
 
         /// <summary>

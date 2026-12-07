@@ -1,0 +1,334 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
+using System.Threading.Tasks;
+using Jurassic;
+using Jurassic.Library;
+
+namespace Benchmarker
+{
+    /// <summary>
+    /// A benchmark of the host API: the setup (not timed) creates the state, then the action is
+    /// timed as the "run" phase.
+    /// </summary>
+    internal sealed class HostBenchmark : Benchmark
+    {
+        private readonly Func<Action> setup;
+
+        /// <param name="name"> The name of the benchmark. </param>
+        /// <param name="setup"> Prepares an iteration and returns the action to time. </param>
+        public HostBenchmark(string name, Func<Action> setup)
+            : base("host", name)
+        {
+            this.setup = setup;
+        }
+
+        public override void RunIteration(Action<string, double> record)
+        {
+            var action = this.setup();
+            record("run", Time(action));
+        }
+    }
+
+    /// <summary>
+    /// The benchmarks of the host API (the ways an application such as Emakin uses the engine).
+    /// </summary>
+    internal static class HostBenchmarks
+    {
+        public static IEnumerable<Benchmark> Create()
+        {
+            // Engine creation.
+            yield return new HostBenchmark("engine-create-x500", () => () =>
+            {
+                for (int i = 0; i < 500; i++)
+                    new ScriptEngine();
+            });
+
+            // Evaluating many small expressions (each one is compiled).
+            yield return new HostBenchmark("evaluate-expression-x500", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.SetGlobalValue("x", 5);
+                return () =>
+                {
+                    for (int i = 0; i < 500; i++)
+                        Check(engine.Evaluate("x * 2 + 1"), 11);
+                };
+            });
+            yield return new HostBenchmark("execute-statements-x200", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.Execute("var total = 0;");
+                return () =>
+                {
+                    for (int i = 0; i < 200; i++)
+                        engine.Execute("var o = { a: 1, b: [1, 2] }; total += o.a + o.b.length;");
+                    Check(engine.GetGlobalValue("total"), 600);
+                };
+            });
+
+            // A compiled expression evaluated many times.
+            yield return new HostBenchmark("compiled-eval-x200000", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.SetGlobalValue("x", 5);
+                var compiled = CompiledEval.Compile(new StringScriptSource("x * 2 + 1"));
+                return () =>
+                {
+                    for (int i = 0; i < 200000; i++)
+                        Check(compiled.Evaluate(engine), 11);
+                };
+            });
+
+            // Global variables and calls from the host.
+            yield return new HostBenchmark("global-values-x500000", () =>
+            {
+                var engine = new ScriptEngine();
+                return () =>
+                {
+                    for (int i = 0; i < 500000; i++)
+                    {
+                        engine.SetGlobalValue("v", i);
+                        Check(engine.GetGlobalValue("v"), i);
+                    }
+                };
+            });
+            yield return new HostBenchmark("call-global-function-x300000", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.Execute("function add(a, b) { return a + b; }");
+                return () =>
+                {
+                    for (int i = 0; i < 300000; i++)
+                        Check(engine.CallGlobalFunction("add", i, 1), i + 1);
+                };
+            });
+            yield return new HostBenchmark("function-call-x500000", () =>
+            {
+                var engine = new ScriptEngine();
+                var function = (FunctionInstance)engine.Evaluate("(function (o) { return o.a + 1; })");
+                var argument = engine.Object.Construct();
+                argument["a"] = 1;
+                return () =>
+                {
+                    for (int i = 0; i < 500000; i++)
+                        Check(function.Call(Undefined.Value, argument), 2);
+                };
+            });
+
+            // Objects created by the host and read by scripts.
+            yield return new HostBenchmark("host-object-create-x40000", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.Execute("function sum(o) { return o.a + o.b + o.c + o.items.length; }");
+                return () =>
+                {
+                    for (int i = 0; i < 40000; i++)
+                    {
+                        var o = engine.Object.Construct();
+                        o["a"] = 1;
+                        o["b"] = 2;
+                        o["c"] = "x";
+                        o["items"] = engine.Array.New(new object[] { 1, 2, 3 });
+                        Check(engine.CallGlobalFunction("sum", o), "3x3");
+                    }
+                };
+            });
+
+            // .NET classes exposed to scripts.
+            yield return new HostBenchmark("clr-object-instance-methods", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.SetGlobalValue("host", new HostObject(engine));
+                var script = CompiledScript.Compile(new StringScriptSource(@"
+                    var s = 0;
+                    for (var i = 0; i < 300000; i++)
+                        s = host.add(s, host.version);
+                    if (s !== 1500000) throw new Error('wrong result: ' + s);"));
+                return () => script.Execute(engine);
+            });
+            yield return new HostBenchmark("clr-exposed-types", () =>
+            {
+                var engine = new ScriptEngine { EnableExposedClrTypes = true };
+                engine.SetGlobalValue("builder", new StringBuilder());
+                engine.SetGlobalValue("point", new Point { X = 1, Y = 2 });
+                var script = CompiledScript.Compile(new StringScriptSource(@"
+                    builder.Clear();
+                    var s = 0;
+                    for (var i = 0; i < 5000; i++) {
+                        builder.Append('x');
+                        s += point.X + point.Length();
+                    }
+                    if (builder.Length !== 5000) throw new Error('wrong length');"));
+                return () => script.Execute(engine);
+            });
+
+            // JSON text passed between the host and scripts.
+            yield return new HostBenchmark("json-roundtrip-x20", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.Execute("function roundtrip(s) { var o = JSON.parse(s); o.count++; return JSON.stringify(o); }");
+                var json = CreateJson();
+                return () =>
+                {
+                    for (int i = 0; i < 20; i++)
+                        engine.CallGlobalFunction("roundtrip", json);
+                };
+            });
+
+            // Exceptions thrown by scripts and caught by the host.
+            yield return new HostBenchmark("script-exception-x5000", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.Execute("function fail(i) { throw new TypeError('failed ' + i); }");
+                return () =>
+                {
+                    for (int i = 0; i < 5000; i++)
+                    {
+                        try
+                        {
+                            engine.CallGlobalFunction("fail", i);
+                            throw new InvalidOperationException("No exception.");
+                        }
+                        catch (JavaScriptException)
+                        {
+                        }
+                    }
+                };
+            });
+
+            // The event queue, run by the host.
+            yield return new HostBenchmark("event-queue-x200000", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.Execute("var count = 0; function tick() { count++; }");
+                var tick = (FunctionInstance)engine.GetGlobalValue("tick");
+                return () =>
+                {
+                    for (int i = 0; i < 200000; i++)
+                        engine.EnqueueEvent(() => tick.Call(Undefined.Value));
+                    while (engine.ExecuteNextEventQueueAction())
+                    {
+                    }
+                    Check(engine.GetGlobalValue("count"), 200000);
+                };
+            });
+            yield return new HostBenchmark("promise-from-host-x10000", () =>
+            {
+                var engine = new ScriptEngine();
+                engine.Execute("var total = 0; async function handle(p) { const value = await p; total += value; }");
+                var handle = (FunctionInstance)engine.GetGlobalValue("handle");
+                return () =>
+                {
+                    for (int i = 0; i < 10000; i++)
+                        handle.Call(Undefined.Value, engine.Promise.Resolve(1));
+                    while (engine.ExecuteNextEventQueueAction())
+                    {
+                    }
+                    Check(engine.GetGlobalValue("total"), 10000);
+                };
+            });
+
+            // Modules: a chain of 100 modules loaded, linked and evaluated in a new engine.
+            yield return new HostBenchmark("module-chain-100", () =>
+            {
+                var engine = new ScriptEngine { ModuleLoader = new GraphModuleLoader(100) };
+                return () =>
+                {
+                    var ns = engine.EvaluateModuleAndWait(new StringScriptSource("import { value } from 'm0'; export const result = value;", "main"), "main");
+                    Check(ns.GetExport("result"), 100);
+                };
+            });
+            yield return new HostBenchmark("module-import-cached-x20000", () =>
+            {
+                var engine = new ScriptEngine { ModuleLoader = new GraphModuleLoader(5) };
+                engine.ImportModuleAndWait("m0");
+                return () =>
+                {
+                    for (int i = 0; i < 20000; i++)
+                        Check(engine.ImportModuleAndWait("m0").GetExport("value"), 5);
+                };
+            });
+        }
+
+        private static string CreateJson()
+        {
+            var builder = new StringBuilder("{\"count\":0,\"items\":[");
+            for (int i = 0; i < 1000; i++)
+            {
+                if (i > 0)
+                    builder.Append(',');
+                builder.Append(FormattableString.Invariant($"{{\"id\":{i},\"name\":\"item {i}\",\"price\":{i * 1.5},\"tags\":[\"a\",\"b\"],\"active\":{(i % 2 == 0 ? "true" : "false")}}}"));
+            }
+            builder.Append("]}");
+            return builder.ToString();
+        }
+
+        /// <summary>
+        /// Throws if a result is not the expected value (so a broken benchmark is not measured).
+        /// </summary>
+        private static void Check(object actual, object expected)
+        {
+            if (TypeConverter.ToString(actual) != TypeConverter.ToString(expected))
+                throw new InvalidOperationException($"Expected {expected} but got {actual}.");
+        }
+
+        /// <summary>
+        /// An object with methods implemented in .NET.
+        /// </summary>
+        private sealed class HostObject : ObjectInstance
+        {
+            public HostObject(ScriptEngine engine)
+                : base(engine)
+            {
+                this.PopulateFunctions();
+                this.DefineProperty("version", new PropertyDescriptor(5, PropertyAttributes.Sealed), true);
+            }
+
+            [JSFunction(Name = "add")]
+            public static double Add(double a, double b)
+            {
+                return a + b;
+            }
+        }
+
+        public sealed class Point
+        {
+            public double X { get; set; }
+            public double Y { get; set; }
+
+            public double Length()
+            {
+                return Math.Sqrt(this.X * this.X + this.Y * this.Y);
+            }
+        }
+
+        /// <summary>
+        /// A loader for a chain of modules: m0 imports m1, ..., the last one exports value = n;
+        /// each module adds one.
+        /// </summary>
+        private sealed class GraphModuleLoader : ModuleLoader
+        {
+            private readonly int count;
+
+            public GraphModuleLoader(int count)
+            {
+                this.count = count;
+            }
+
+            public override string Resolve(string specifier, string referrerId, IReadOnlyDictionary<string, string> attributes)
+            {
+                return specifier;
+            }
+
+            public override ValueTask<ScriptSource> Load(string moduleId, IReadOnlyDictionary<string, string> attributes)
+            {
+                int index = int.Parse(moduleId.Substring(1));
+                string code = index == this.count - 1
+                    ? "export const value = 1; export function helper(x) { return x; }"
+                    : $"import {{ value as next, helper }} from 'm{index + 1}'; export * from 'm{index + 1}'; export const value = helper(next) + 1;";
+                return new ValueTask<ScriptSource>(new StringScriptSource(code, moduleId));
+            }
+        }
+    }
+}
