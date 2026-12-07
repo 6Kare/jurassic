@@ -145,6 +145,189 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void UncapturedVariables()
+        {
+            // Variables mixed: only the ones used by nested functions are shared with them.
+            Assert.AreEqual("10,10,20,4", Evaluate(@"
+                (function () {
+                    var a = 1, b = 2;
+                    var g = () => a;
+                    a = 10; b = 20;
+                    var h = () => late;
+                    var late = 4;
+                    return [g(), a, b, h()].join();
+                })()"));
+
+            // let in loops: each iteration has its own binding if it is captured.
+            Assert.AreEqual("0,3,6|3", Evaluate(@"
+                (function () {
+                    var fs = [], n = 0;
+                    for (let i = 0; i < 3; i++) { let j = i * 2; fs.push(() => i + j); }
+                    for (let k = 0; k < 3; k++) n++;
+                    return fs.map(f => f()).join() + '|' + n;
+                })()"));
+
+            // Recursion: each call has its own variables.
+            Assert.AreEqual(3, Evaluate(@"
+                (function f(n) { var x = n; if (n > 0) f(n - 1); return x; })(3)"));
+
+            // The arguments object, mapped to the parameters in sloppy mode.
+            Assert.AreEqual("5,7,3,object,2,1", Evaluate(@"
+                [
+                    (function (a) { var g = () => arguments[0]; a = 5; return g(); })(1),
+                    (function (a) { arguments[0] = 7; return a; })(1),
+                    (function (a) { a = 3; return arguments[0]; })(1),
+                    (function () { var arguments; return typeof arguments; })(),
+                    (function (a = 1) { var arguments; return arguments.length; })(1, 2),
+                    (function (a, g = () => a) { var a = 5; return g(); })(1),
+                ].join()"));
+
+            // Direct eval and with statements.
+            Assert.AreEqual("2,3,4,2,9,1,8,1,5", Evaluate(@"
+                function other() { return eval('1'); }
+                [
+                    (function () { var x = 1; eval('x = 2'); return x; })(),
+                    (function () { var x = 1; (function () { eval('x = 3'); })(); return x; })(),
+                    (function () { var x = 1; { let y = 4; x = eval('y'); } return x; })(),
+                    (function (a) { return (() => eval('arguments.length'))(); })(1, 2),
+                    (function (a) { return (() => eval('a'))(); })(9),
+                    (function (a = eval('arguments.length')) { return a; })(undefined),
+                    (function () { var x = 8; return other() * x; })(),
+                    (function () { var x = 1, o = { x: 2 }; with (o) { x = 5; } return x + ',' + o.x; })(),
+                ].join()"));
+
+            // Generators, classes, private names, catch parameters, the function name binding,
+            // destructured parameters and the temporal dead zone.
+            Assert.AreEqual("1,2|1|C|1|120|3|ReferenceError|ReferenceError", Evaluate(@"
+                function* gen() { let x = 1; yield x; x++; yield x; }
+                class A { #p = 1; m() { return (() => this.#p)(); } }
+                [
+                    [...gen()].join(),
+                    new A().m(),
+                    (function () { class C { static m() { return C.name; } } return C.m(); })(),
+                    (function () { try { throw 1; } catch (e) { return (() => e)(); } })(),
+                    (function fact(n) { return n <= 1 ? 1 : n * (() => fact(n - 1))(); })(5),
+                    (function ({ a }, [b]) { return (() => a + b)(); })({ a: 1 }, [2]),
+                    (function () { try { x; } catch (e) { return e.name; } let x = 1; })(),
+                    (function () { var g = () => x; try { g(); } catch (e) { return e.name; } let x; })(),
+                ].join('|')"));
+
+            // Blocks in global code.
+            Assert.AreEqual("1,2", Evaluate(@"
+                { let gb = 1; var gr = (() => gb)(); }
+                { let gl = 2; var gr2 = gl; }
+                gr + ',' + gr2"));
+        }
+
+        [TestMethod]
+        public void CapturedVariableSlots()
+        {
+            // Bindings several scopes and functions away, read and written by closures.
+            Assert.AreEqual("6,7|10", Evaluate(@"
+                (function () {
+                    var a = 1;
+                    { let b = 2;
+                        { let c = 3;
+                            var f = function () { return () => { a += b + c; return a; }; };
+                        }
+                    }
+                    var g = f();
+                    return [g(), (a++, a)].join() + '|' + (function () { { let d = 3; return (() => a + d)(); } })();
+                })()"));
+
+            // Constants, the temporal dead zone and function name bindings, from closures.
+            Assert.AreEqual("TypeError|ReferenceError|ReferenceError|function|TypeError", Evaluate(@"
+                [
+                    (function () { const c = 1; try { (() => { c = 2; })(); } catch (e) { return e.name; } })(),
+                    (function () { try { (() => x)(); } catch (e) { return e.name; } let x = 1; })(),
+                    (function () { try { (() => { x = 2; })(); } catch (e) { return e.name; } let x = 1; })(),
+                    (function fn() { (() => { fn = 1; })(); return typeof fn; })(),
+                    (function fs() { 'use strict'; try { (() => { fs = 1; })(); } catch (e) { return e.name; } })(),
+                ].join('|')"));
+
+            // A var declared by eval code between the closure and the binding shadows it.
+            Assert.AreEqual("outer,eval", Evaluate(@"
+                (function () {
+                    var v = 'outer';
+                    return [(function () { return (() => v)(); })(),
+                            (function () { eval('var v = ""eval""'); return (() => v)(); })()].join();
+                })()"));
+
+            // Per-iteration bindings of loops, kept by closures.
+            Assert.AreEqual("0,1,2|a,b|x,y", Evaluate(@"
+                (function () {
+                    var fs = [], gs = [], hs = [];
+                    for (let i = 0; i < 3; i++) fs.push(() => i);
+                    for (const k of ['a', 'b']) gs.push(() => k);
+                    for (let p in { x: 1, y: 2 }) hs.push(() => p);
+                    return [fs, gs, hs].map(list => list.map(f => f()).join()).join('|');
+                })()"));
+
+            // Generators, classes and catch parameters.
+            Assert.AreEqual("1,2,3|5|err|7", Evaluate(@"
+                (function () {
+                    var n = 0;
+                    function* gen() { while (n < 3) yield (() => ++n)(); }
+                    class P { #v = 5; get() { return (() => this.#v)(); } }
+                    var r = [[...gen()].join(), new P().get()];
+                    try { throw 'err'; } catch (e) { r.push((() => e)()); }
+                    try { throw 1; } catch (e) { eval('var e = 7'); r.push(e); }
+                    return r.join('|');
+                })()"));
+        }
+
+        [TestMethod]
+        public void GlobalNamesInFunctions()
+        {
+            // Names of enclosing functions, blocks, classes and parameters are not global.
+            Assert.AreEqual("outer,param,block,C,arrow", Evaluate(@"
+                var v = 'global', p = 'global', b = 'global', C = 'global', a = 'global';
+                function f(p) {
+                    var v = 'outer';
+                    var r = [(function () { return v; })(), (() => p)()];
+                    { let b = 'block'; r.push((function () { return b; })()); }
+                    r.push(class C { m() { return C.name; } }.prototype.m());
+                    var g = a => () => a;
+                    r.push(g('arrow')());
+                    return r;
+                }
+                f('param').join()"));
+
+            // An undeclared name assigned in a function creates a global property.
+            Assert.AreEqual("3,3", Evaluate(@"
+                function setU() { u1 = 1; u1 += 2; return u1; }
+                [setU(), globalThis.u1].join()"));
+
+            // A function inside with() looks the name up in the object.
+            Assert.AreEqual("object,global", Evaluate(@"
+                var w = 'global';
+                var o = { w: 'object' };
+                var r;
+                with (o) { r = [(function () { return w; })()]; }
+                delete o.w;
+                with (o) { r.push((function () { return w; })()); }
+                r.join()"));
+
+            // A direct eval in another function of the script can declare the name.
+            Assert.AreEqual("eval", Evaluate(@"
+                var e = 'global';
+                function outer() { eval('var e = ""eval""'); return (function () { return e; })(); }
+                outer()"));
+
+            // The Function constructor: the global scope is the parent.
+            Assert.AreEqual("global", Evaluate(@"
+                var fc = 'global';
+                function local() { var fc = 'local'; return new Function('return fc')(); }
+                local()"));
+
+            // A function in a class field initializer.
+            Assert.AreEqual("field", Evaluate(@"
+                var x = 'global';
+                function make() { var x = 'field'; return new (class { v = (() => x)(); })().v; }
+                make()"));
+        }
+
+        [TestMethod]
         public void GlobalLexicalShadowing()
         {
             // A global let declared by a later script shadows the property of the global object

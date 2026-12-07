@@ -1968,6 +1968,7 @@ namespace Jurassic.Compiler
             var functionName = functionType == FunctionDeclarationType.Expression && codeContext == CodeContext.Function &&
                 name.HasStaticName && name.StaticName.Length > 0 ? name.StaticName : null;
             var scope = Scope.CreateFunctionScope(functionName, null);
+            scope.LexicalParentScope = this.currentScope;
 
             // Replace scope and methodOptimizationHints.
             var originalScope = this.currentScope;
@@ -2619,7 +2620,10 @@ namespace Jurassic.Compiler
                             // A direct eval call can add var bindings to any enclosing function
                             // scope at runtime.
                             if (identifierName == "eval")
+                            {
                                 this.initialScope.GetRootScope().MayHaveDirectEval = true;
+                                this.currentScope.MarkDirectEval();
+                            }
                         }
                     }
                     else if (this.nextToken is PrivateNameToken privateNameToken)
@@ -3650,6 +3654,7 @@ namespace Jurassic.Compiler
 
             // Parse the parameters in the scope of the arrow function.
             var scope = Scope.CreateFunctionScope(null, null, declareArguments: false);
+            scope.LexicalParentScope = this.currentScope;
             var originalScope = this.currentScope;
             var originalMethodOptimizationHints = this.methodOptimizationHints;
             var newMethodOptimizationHints = new MethodOptimizationHints();
@@ -3686,6 +3691,7 @@ namespace Jurassic.Compiler
             if (isAsync && parameterName == "await")
                 throw new SyntaxErrorException("Async function parameters cannot contain 'await'.", this.LineNumber, this.SourcePath);
             var scope = Scope.CreateFunctionScope(null, null, declareArguments: false);
+            scope.LexicalParentScope = this.currentScope;
             scope.DeclareVariable(KeywordToken.Var, parameterName);
             var arguments = new List<FunctionArgument> { new FunctionArgument { Name = parameterName } };
             return ParseArrowFunctionBody(scope, arguments, new MethodOptimizationHints(), startPosition, endTokens, isAsync);
@@ -4133,6 +4139,7 @@ namespace Jurassic.Compiler
                 // The initializer is evaluated like a method with no parameters which returns
                 // the value, with 'this' set to the object being constructed (or the class).
                 var scope = Scope.CreateFunctionScope(string.Empty, null);
+                scope.LexicalParentScope = this.currentScope;
                 this.methodOptimizationHints.HasNestedFunction = true;
                 var functionParser = CreateFunctionBodyParser(this, scope, new MethodOptimizationHints(), CodeContext.ClassFunction);
                 functionParser.argumentsNotAllowed = true;
@@ -4179,6 +4186,7 @@ namespace Jurassic.Compiler
             // class.
             this.Expect(PunctuatorToken.LeftBrace);
             var scope = Scope.CreateFunctionScope(string.Empty, null);
+            scope.LexicalParentScope = this.currentScope;
             this.methodOptimizationHints.HasNestedFunction = true;
             var functionParser = CreateFunctionBodyParser(this, scope, new MethodOptimizationHints(), CodeContext.ClassFunction);
             functionParser.argumentsNotAllowed = true;

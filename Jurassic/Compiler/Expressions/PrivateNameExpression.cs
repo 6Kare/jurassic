@@ -18,6 +18,7 @@ namespace Jurassic.Compiler
         {
             this.Scope = scope ?? throw new ArgumentNullException(nameof(scope));
             this.Name = name ?? throw new ArgumentNullException(nameof(name));
+            scope.RecordReference(name);
         }
 
         /// <summary>

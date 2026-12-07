@@ -197,6 +197,10 @@ namespace Jurassic.Compiler
         internal static MethodInfo ExecutionContext_CreateUnmappedArgumentsInstance;
         internal static MethodInfo ExecutionContext_ParentScope;
         internal static MethodInfo ExecutionContext_CreateRuntimeScope;
+        internal static MethodInfo ExecutionContext_CreateRuntimeScopeWithLayout;
+        internal static MethodInfo RuntimeScope_GetSlotValue;
+        internal static MethodInfo RuntimeScope_SetSlotValue;
+        internal static MethodInfo RuntimeScope_InitializeSlotValue;
         internal static MethodInfo ExecutionContext_GetFrame;
 
         internal static FieldInfo SuspendableFrame_State;
@@ -441,6 +445,10 @@ namespace Jurassic.Compiler
             ExecutionContext_CreateUnmappedArgumentsInstance = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateUnmappedArgumentsInstance), typeof(RuntimeScope), typeof(object[]));
             ExecutionContext_ParentScope = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.ParentScope));
             ExecutionContext_CreateRuntimeScope = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateRuntimeScope), typeof(RuntimeScope), typeof(ScopeType), typeof(string[]), typeof(string[]), typeof(string[]), typeof(string[]));
+            ExecutionContext_CreateRuntimeScopeWithLayout = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateRuntimeScope), typeof(RuntimeScope), typeof(RuntimeScope.Layout));
+            RuntimeScope_GetSlotValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetSlotValue), typeof(RuntimeScope), typeof(int), typeof(int), typeof(string), typeof(bool), typeof(int), typeof(string));
+            RuntimeScope_SetSlotValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetSlotValue), typeof(RuntimeScope), typeof(int), typeof(int), typeof(string), typeof(object), typeof(bool), typeof(int), typeof(string));
+            RuntimeScope_InitializeSlotValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.InitializeSlotValue), typeof(RuntimeScope), typeof(int), typeof(int), typeof(string), typeof(object), typeof(int), typeof(string));
             ExecutionContext_GetFrame = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.Frame));
 
             // SuspendableFrame

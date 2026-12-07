@@ -25,6 +25,10 @@ namespace Jurassic.Compiler
             // The index of the variable (in the order it was added).
             public int Index;
 
+            // The index of the variable in the slots of the RuntimeScope of the scope (see
+            // RuntimeScope.Layout), or -1.
+            public int SlotIndex = -1;
+
             // The keyword that was used to declare the variable (var, let or const).
             public KeywordToken Keyword;
 
@@ -45,7 +49,21 @@ namespace Jurassic.Compiler
             // Indicates the variable is the implicit "arguments" binding of a function (not a
             // parameter or a declaration in the function body).
             public bool IsImplicitArguments;
+
+            // Set by the capture analysis: the variable is used by a nested function (so it must
+            // be stored in the RuntimeScope), or is used at all.
+            public bool IsCaptured;
+            public bool IsReferenced;
         }
+
+        // The scopes whose parent (or, for a function scope, lexical parent) is this scope.
+        private List<Scope> childScopes;
+
+        // The names used in this scope (by name expressions created by the parser).
+        private List<string> references;
+
+        // For the root scope: whether the capture analysis was done.
+        private bool captureAnalysisDone;
 
         // The functions declared in this scope, which are initialized when the scope is entered.
         private Dictionary<string, FunctionExpression> hoistedFunctions;
@@ -167,13 +185,146 @@ namespace Jurassic.Compiler
         internal bool MayHaveDirectEval { get; set; }
 
         /// <summary>
-        /// Returns the outermost scope (the scope with no parent).
+        /// Indicates whether the source code of this scope (including nested scopes and
+        /// functions) may contain a direct eval call, which can use any of its variables.
+        /// </summary>
+        internal bool ContainsDirectEval { get; private set; }
+
+        /// <summary>
+        /// Records that the source code of this scope may contain a direct eval call: marks this
+        /// scope and the scopes enclosing it.
+        /// </summary>
+        internal void MarkDirectEval()
+        {
+            for (var scope = this; scope != null && !scope.ContainsDirectEval; scope = scope.EnclosingScope)
+                scope.ContainsDirectEval = true;
+        }
+
+        /// <summary>
+        /// For the scope of a function (which has no parent scope: a function is compiled on its
+        /// own), the scope in which the function is defined in the same source code, if it is
+        /// known; <c>null</c> otherwise (e.g. for the Function constructor).
+        /// </summary>
+        internal Scope LexicalParentScope
+        {
+            get { return this.lexicalParentScope; }
+            set
+            {
+                this.lexicalParentScope = value;
+                value?.AddChildScope(this);
+            }
+        }
+        private Scope lexicalParentScope;
+
+        private void AddChildScope(Scope scope)
+        {
+            (this.childScopes ??= new List<Scope>()).Add(scope);
+        }
+
+        /// <summary>
+        /// Records that the given name is used in this scope, for the capture analysis.  Called
+        /// for the names in the source code (not for the names used by generated code, which are
+        /// always in the same function as their declaration).
+        /// </summary>
+        /// <param name="name"> The name. </param>
+        internal void RecordReference(string name)
+        {
+            (this.references ??= new List<string>()).Add(name);
+        }
+
+        /// <summary>
+        /// Finds, for every name used in the source code this scope belongs to, the variable it
+        /// refers to, and marks the variables used by nested functions as captured.  Done once,
+        /// before any code is generated, when the whole source code has been parsed.
+        /// </summary>
+        private void EnsureCaptureAnalysis()
+        {
+            var root = GetRootScope();
+            if (root.captureAnalysisDone)
+                return;
+            root.captureAnalysisDone = true;
+            var pending = new Stack<Scope>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                var scope = pending.Pop();
+                if (scope.references != null)
+                {
+                    foreach (var name in scope.references)
+                    {
+                        bool crossedFunction = false;
+                        for (var declaring = scope; declaring != null; )
+                        {
+                            if (declaring.variables.TryGetValue(name, out var variable))
+                            {
+                                variable.IsReferenced = true;
+                                if (crossedFunction)
+                                    variable.IsCaptured = true;
+                                break;
+                            }
+                            if (declaring.ParentScope != null)
+                                declaring = declaring.ParentScope;
+                            else
+                            {
+                                declaring = declaring.LexicalParentScope;
+                                crossedFunction = true;
+                            }
+                        }
+                    }
+                }
+                if (scope.childScopes != null)
+                {
+                    foreach (var child in scope.childScopes)
+                        pending.Push(child);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Indicates whether the arguments object of the function of this scope (a function scope)
+        /// may be used: its "arguments" var binding (or the copy of it in a separate body scope) is
+        /// used by the function or a nested arrow function, or the function may contain a direct
+        /// eval call.
+        /// </summary>
+        internal bool MayUseArgumentsObject
+        {
+            get
+            {
+                if (this.ContainsDirectEval)
+                    return true;
+                EnsureCaptureAnalysis();
+                if (this.variables.TryGetValue("arguments", out var variable) && variable.Keyword == KeywordToken.Var && variable.IsReferenced)
+                    return true;
+                if (this.childScopes != null)
+                {
+                    foreach (var child in this.childScopes)
+                    {
+                        if (child.bodyParameterNames != null && child.variables.TryGetValue("arguments", out variable) &&
+                            variable.Keyword == KeywordToken.Var && variable.IsReferenced)
+                            return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Returns the enclosing scope in the source code: the parent scope or, for a function
+        /// scope, the scope the function is defined in (<c>null</c> if there is none).
+        /// </summary>
+        private Scope EnclosingScope
+        {
+            get { return this.ParentScope ?? this.LexicalParentScope; }
+        }
+
+        /// <summary>
+        /// Returns the outermost scope of the source code (the scope with no enclosing scope).
         /// </summary>
         internal Scope GetRootScope()
         {
             var scope = this;
-            while (scope.ParentScope != null)
-                scope = scope.ParentScope;
+            while (scope.EnclosingScope != null)
+                scope = scope.EnclosingScope;
             return scope;
         }
 
@@ -182,16 +333,17 @@ namespace Jurassic.Compiler
         /// object or a global lexical binding declared by another script: no enclosing scope
         /// declares it (except as a var or function of the global code itself), none is a with()
         /// scope, the code is global code (not eval or module code) and has no direct eval call.
+        /// The enclosing scopes include those of the functions the code is nested in.
         /// </summary>
         /// <param name="name"> The name. </param>
         internal bool IsGlobalName(string name)
         {
             var scope = this;
-            while (scope.ParentScope != null)
+            while (scope.EnclosingScope != null)
             {
                 if (scope.Type == ScopeType.With || scope.HasDeclaredVariable(name))
                     return false;
-                scope = scope.ParentScope;
+                scope = scope.EnclosingScope;
             }
             if (scope.Type != ScopeType.Global || scope.IsModule || scope.MayHaveDirectEval)
                 return false;
@@ -327,6 +479,7 @@ namespace Jurassic.Compiler
         {
             this.ParentScope = parentScope;
             this.variables = new Dictionary<string, DeclaredVariable>(declaredVariableCount);
+            parentScope?.AddChildScope(this);
         }
 
         /// <summary>
@@ -390,6 +543,40 @@ namespace Jurassic.Compiler
                 scope = scope.ParentScope;
             }
             return null;
+        }
+
+        /// <summary>
+        /// Determines whether the given name, used in this scope, refers to a slot of the
+        /// RuntimeScope of an enclosing scope (possibly of an enclosing function) that is known
+        /// when the code is generated: no with statement or direct eval call can add a binding
+        /// in between.  The code for the scopes in between must have been generated already.
+        /// </summary>
+        /// <param name="name"> The name. </param>
+        /// <param name="hops"> The number of RuntimeScope instances between the one of this
+        /// scope (see GenerateReference) and the one that holds the binding. </param>
+        /// <param name="index"> The index of the binding in its RuntimeScope. </param>
+        /// <returns> <c>true</c> if the name refers to a slot. </returns>
+        internal bool TryGetSlotAccess(string name, out int hops, out int index)
+        {
+            hops = 0;
+            index = -1;
+            for (var scope = this; scope != null; scope = scope.EnclosingScope)
+            {
+                if (!scope.GenerateScopeCreationWasCalled || scope.Type == ScopeType.With)
+                    return false;
+                if (scope.variables.TryGetValue(name, out var variable))
+                {
+                    if (variable.Store != null || variable.SlotIndex < 0)
+                        return false;
+                    index = variable.SlotIndex;
+                    return true;
+                }
+                if (scope.ContainsDirectEval)
+                    return false;
+                if (scope.GeneratedRuntimeScope != null)
+                    hops++;
+            }
+            return false;
         }
 
         /// <summary>
@@ -618,12 +805,17 @@ namespace Jurassic.Compiler
                 return;
 
             // If there is no eval(), no arguments usage and no nested functions, then we can use
-            // IL variables instead of using RuntimeScope.
-            if ((Type == ScopeType.TopLevelFunction || Type == ScopeType.Block) &&
-                optimizationInfo.OptimizeDeclarativeScopes)
+            // IL variables instead of using RuntimeScope.  With nested functions, the variables
+            // they do not use can still be IL variables (see CanStoreUncapturedVariablesInLocals).
+            bool allInLocals = (Type == ScopeType.TopLevelFunction || Type == ScopeType.Block) &&
+                optimizationInfo.OptimizeDeclarativeScopes;
+            bool uncapturedInLocals = !allInLocals && CanStoreUncapturedVariablesInLocals(optimizationInfo);
+            if (allInLocals || uncapturedInLocals)
             {
                 foreach (var variable in this.variables.Values)
                 {
+                    if (!allInLocals && variable.IsCaptured)
+                        continue;
                     variable.Store = generator.DeclareVariable(variable.Type, variable.Name);
                     if (variable.Type == PrimitiveType.Any)
                     {
@@ -643,10 +835,11 @@ namespace Jurassic.Compiler
                         generator.StoreVariable(variable.Store);
                     }
                 }
-                return;
+                if (allInLocals || !this.variables.Values.Any(v => v.IsCaptured))
+                    return;
             }
 
-            // The fallback: use RuntimeScope.
+            // The fallback: use RuntimeScope (for all the variables, or for the captured ones).
             EmitHelpers.LoadExecutionContext(generator);
 
             // parentScope
@@ -660,6 +853,8 @@ namespace Jurassic.Compiler
             var constList = new List<DeclaredVariable>();
             foreach (var variable in this.variables.Values)
             {
+                if (uncapturedInLocals && !variable.IsCaptured)
+                    continue;
                 if (variable.Keyword == KeywordToken.Var)
                     varList.Add(variable);
                 else if (variable.Keyword == KeywordToken.Const)
@@ -671,9 +866,36 @@ namespace Jurassic.Compiler
             letList.Sort((a, b) => a.Index - b.Index);
             constList.Sort((a, b) => a.Index - b.Index);
 
-            // scopeType (a separate function body scope is the variable environment of the
+            // The scope type (a separate function body scope is the variable environment of the
             // function, like the function scope).
-            generator.LoadEnumValue(this.bodyParameterNames != null ? ScopeType.TopLevelFunction : Type);
+            var runtimeScopeType = this.bodyParameterNames != null ? ScopeType.TopLevelFunction : Type;
+
+            // The bindings of a function or block scope are in slots: compiled code can then
+            // access them by index (see TryGetSlotAccess).
+            bool useLayout = (Type == ScopeType.TopLevelFunction || Type == ScopeType.Block) && !IsModule;
+            if (useLayout)
+            {
+                var slotVariables = varList.Concat(letList).Concat(constList).ToList();
+                for (int i = 0; i < slotVariables.Count; i++)
+                    slotVariables[i].SlotIndex = i;
+                var varRedeclarableNames = this.lexicalDeclarations?
+                    .Where(nameAndKind => nameAndKind.Value == LexicalDeclarationKind.SimpleCatchParameter &&
+                        this.variables.TryGetValue(nameAndKind.Key, out var variable) && variable.SlotIndex >= 0)
+                    .Select(nameAndKind => nameAndKind.Key).ToArray();
+                var layout = new RuntimeScope.Layout(runtimeScopeType,
+                    varList.Select(v => v.Name).ToArray(), letList.Select(v => v.Name).ToArray(), constList.Select(v => v.Name).ToArray(),
+                    varList.Where(v => v.IsFunctionName).Select(v => v.Name).ToArray(), varRedeclarableNames);
+
+                // executionContext.CreateRuntimeScope(parentScope, layout)
+                EmitHelpers.LoadConstant(generator, optimizationInfo, layout, typeof(RuntimeScope.Layout));
+                generator.Call(ReflectionHelpers.ExecutionContext_CreateRuntimeScopeWithLayout);
+                GeneratedRuntimeScope = generator.DeclareVariable(typeof(RuntimeScope), "scope");
+                generator.StoreVariable(GeneratedRuntimeScope);
+                return;
+            }
+
+            // scopeType
+            generator.LoadEnumValue(runtimeScopeType);
 
             // varNames
             LoadNames(generator, optimizationInfo, varList);
@@ -732,6 +954,24 @@ namespace Jurassic.Compiler
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Indicates whether the variables of this scope that no nested function uses can be
+        /// stored in IL variables, the others being stored in the RuntimeScope: the scope is a
+        /// function or block scope of a function (or of global code) that is not suspendable, has
+        /// no with statement and no arguments object, and the scope contains no direct eval call.
+        /// </summary>
+        private bool CanStoreUncapturedVariablesInLocals(OptimizationInfo optimizationInfo)
+        {
+            if ((Type != ScopeType.TopLevelFunction && Type != ScopeType.Block) || IsModule)
+                return false;
+            if (optimizationInfo.Suspendable != null || optimizationInfo.MethodOptimizationHints.HasWith || optimizationInfo.UsesArgumentsObject)
+                return false;
+            if (this.ContainsDirectEval)
+                return false;
+            EnsureCaptureAnalysis();
+            return true;
         }
 
         /// <summary>

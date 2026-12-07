@@ -126,6 +126,13 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Indicates whether the function being generated has an arguments object (whose
+        /// properties may be mapped to the parameters by name), in which case its variables are
+        /// all stored in the RuntimeScope.
+        /// </summary>
+        public bool UsesArgumentsObject { get; set; }
+
+        /// <summary>
         /// Indicates that the given expression can choose to not generate a return value.
         /// </summary>
         public Expression IgnoreReturnValue { get; set; }

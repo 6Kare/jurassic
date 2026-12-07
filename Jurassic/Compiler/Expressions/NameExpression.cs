@@ -22,6 +22,7 @@ namespace Jurassic.Compiler
                 throw new ArgumentNullException(nameof(name));
             this.Scope = scope;
             this.Name = name;
+            scope.RecordReference(name);
         }
 
         /// <summary>
@@ -116,7 +117,9 @@ namespace Jurassic.Compiler
                 if (this.IsInTemporalDeadZone || this.IsInitialization)
                     return false;
                 var variableInfo = Scope.FindStaticVariable(Name);
-                return variableInfo == null || variableInfo.Store == null;
+                if (variableInfo != null && variableInfo.Store != null)
+                    return false;
+                return !Scope.TryGetSlotAccess(Name, out _, out _);
             }
         }
 
@@ -273,6 +276,20 @@ namespace Jurassic.Compiler
                 return;
             }
 
+            // A binding of an enclosing scope with a known position: RuntimeScope.GetSlotValue().
+            if (Scope.TryGetSlotAccess(Name, out int hops, out int index))
+            {
+                Scope.GenerateReference(generator, optimizationInfo);
+                generator.LoadInt32(hops);
+                generator.LoadInt32(index);
+                generator.LoadString(Name);
+                generator.LoadBoolean(optimizationInfo.StrictMode);
+                generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
+                generator.LoadStringOrNull(optimizationInfo.Source.Path);
+                generator.Call(ReflectionHelpers.RuntimeScope_GetSlotValue);
+                return;
+            }
+
             // A global variable: RuntimeScope.GetGlobalValue() with the cache of this site.
             var site = GetGlobalSite();
             if (site != null)
@@ -398,6 +415,27 @@ namespace Jurassic.Compiler
                 generator.Call(site != null ? ReflectionHelpers.RuntimeScope_SetGlobalBindingValue : ReflectionHelpers.RuntimeScope_SetBindingValue);
                 generator.ReleaseTemporaryVariable(value);
                 ReleaseResolvedBinding(generator);
+                return;
+            }
+
+            // A binding of an enclosing scope with a known position: RuntimeScope.SetSlotValue()
+            // or RuntimeScope.InitializeSlotValue().
+            if (Scope.TryGetSlotAccess(Name, out int hops, out int index))
+            {
+                var slotValue = generator.CreateTemporaryVariable(valueType);
+                generator.StoreVariable(slotValue);
+                Scope.GenerateReference(generator, optimizationInfo);
+                generator.LoadInt32(hops);
+                generator.LoadInt32(index);
+                generator.LoadString(Name);
+                generator.LoadVariable(slotValue);
+                EmitConversion.ToAny(generator, valueType);
+                if (!this.IsInitialization)
+                    generator.LoadBoolean(optimizationInfo.StrictMode);
+                generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
+                generator.LoadStringOrNull(optimizationInfo.Source.Path);
+                generator.Call(this.IsInitialization ? ReflectionHelpers.RuntimeScope_InitializeSlotValue : ReflectionHelpers.RuntimeScope_SetSlotValue);
+                generator.ReleaseTemporaryVariable(slotValue);
                 return;
             }
 

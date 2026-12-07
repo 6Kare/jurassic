@@ -464,6 +464,13 @@ namespace Jurassic.Compiler
                 optimizationInfo.Suspendable.EmitMethodStart(generator);
             }
 
+            // The arguments object is created only if it may be used.  Its properties can be
+            // mapped to the parameters, so the variables are then all stored in the RuntimeScope.
+            // Arrow functions use the arguments object of the enclosing function.
+            optimizationInfo.UsesArgumentsObject = this.Kind != FunctionKind.Arrow &&
+                this.Arguments.SelectMany(a => a.BoundNames).Contains("arguments") == false &&
+                !this.BaseScope.HasLexicalArgumentsDeclaration && this.BaseScope.MayUseArgumentsObject;
+
             // Initialize the scope (note: the initial scope for a function is always declarative).
             this.BaseScope.GenerateScopeCreation(generator, optimizationInfo);
 
@@ -488,9 +495,7 @@ namespace Jurassic.Compiler
             }
 
             // Transfer the arguments object into the scope.
-            // Arrow functions use the arguments object of the enclosing function.
-            if (this.Kind != FunctionKind.Arrow && this.MethodOptimizationHints.HasArguments == true && this.Arguments.SelectMany(a => a.BoundNames).Contains("arguments") == false &&
-                !this.BaseScope.HasLexicalArgumentsDeclaration)
+            if (optimizationInfo.UsesArgumentsObject)
             {
                 // executionContext.CreateArgumentsInstance(object[] arguments)
                 // The arguments object is not mapped to the parameters if the parameter list is

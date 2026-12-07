@@ -1,6 +1,8 @@
 ﻿using Jurassic.Library;
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Jurassic.Compiler
 {
@@ -59,7 +61,7 @@ namespace Jurassic.Compiler
     public sealed class RuntimeScope
     {
         [Flags]
-        private enum LocalFlags
+        internal enum LocalFlags
         {
             Deletable = 1,
             ReadOnly = 2,
@@ -96,7 +98,7 @@ namespace Jurassic.Compiler
             }
         }
 
-        private struct LocalValue
+        internal struct LocalValue
         {
             public LocalFlags Flags;
 
@@ -108,7 +110,99 @@ namespace Jurassic.Compiler
             }
         }
 
+        /// <summary>
+        /// The bindings declared by a function or block scope of compiled code: their names, in
+        /// the order of the slots of the RuntimeScope instances created for the scope, and their
+        /// initial state.  Created once, when the code is generated, and shared by every
+        /// instance (and every engine).
+        /// </summary>
+        internal sealed class Layout
+        {
+            internal readonly ScopeType ScopeType;
+            internal readonly string[] Names;
+            internal readonly Dictionary<string, int> Indices;
+            internal readonly LocalValue[] InitialValues;
+
+            /// <summary>
+            /// Creates a layout.
+            /// </summary>
+            /// <param name="scopeType"> The type of the scope. </param>
+            /// <param name="varNames"> The var names, first in the slots. </param>
+            /// <param name="letNames"> The let and class names, after the var names. </param>
+            /// <param name="constNames"> The const names, last in the slots. </param>
+            /// <param name="functionNames"> The name binding of a function expression (immutable), or <c>null</c>. </param>
+            /// <param name="varRedeclarableNames"> The names a var declaration in eval code may
+            /// redeclare (simple catch parameters, Annex B.3.4), or <c>null</c>. </param>
+            internal Layout(ScopeType scopeType, string[] varNames, string[] letNames, string[] constNames,
+                string[] functionNames, string[] varRedeclarableNames)
+            {
+                this.ScopeType = scopeType;
+                var names = new List<string>();
+                var initialValues = new List<LocalValue>();
+                foreach (var name in varNames ?? Array.Empty<string>())
+                {
+                    names.Add(name);
+                    initialValues.Add(new LocalValue { Value = Undefined.Value });
+                }
+                foreach (var name in letNames ?? Array.Empty<string>())
+                {
+                    names.Add(name);
+                    initialValues.Add(new LocalValue { Flags = LocalFlags.Lexical });
+                }
+                foreach (var name in constNames ?? Array.Empty<string>())
+                {
+                    names.Add(name);
+                    initialValues.Add(new LocalValue { Flags = LocalFlags.ReadOnly | LocalFlags.Lexical });
+                }
+                this.Names = names.ToArray();
+                this.InitialValues = initialValues.ToArray();
+                this.Indices = new Dictionary<string, int>(this.Names.Length);
+                for (int i = 0; i < this.Names.Length; i++)
+                    this.Indices[this.Names[i]] = i;
+                foreach (var name in functionNames ?? Array.Empty<string>())
+                    this.InitialValues[this.Indices[name]].Flags |= LocalFlags.FunctionName;
+                foreach (var name in varRedeclarableNames ?? Array.Empty<string>())
+                    this.InitialValues[this.Indices[name]].Flags &= ~LocalFlags.Lexical;
+            }
+
+            /// <summary>
+            /// Gets the index of the slot of the given name, or -1.
+            /// </summary>
+            internal int IndexOf(string name)
+            {
+                return this.Indices.TryGetValue(name, out int index) ? index : -1;
+            }
+        }
+
+        // The bindings declared by the code of the scope (see Layout), or null.
+        private Layout layout;
+        private LocalValue[] slots;
+
+        // The other bindings (global, module and with scopes, and those created at runtime, such
+        // as the var bindings of eval code), or null.
         private Dictionary<string, LocalValue> values;
+
+        /// <summary>
+        /// Indicates whether the scope may have bindings of its own.
+        /// </summary>
+        private bool HasLocals
+        {
+            get { return this.slots != null || this.values != null; }
+        }
+
+        /// <summary>
+        /// Returns a reference to the binding of this scope with the given name, or a null
+        /// reference (see <see cref="Unsafe.IsNullRef"/>).  The reference is valid until a
+        /// binding is added to or removed from the scope.
+        /// </summary>
+        private ref LocalValue FindLocal(string name)
+        {
+            if (this.layout != null && this.layout.Indices.TryGetValue(name, out int index))
+                return ref this.slots[index];
+            if (this.values != null)
+                return ref CollectionsMarshal.GetValueRefOrNullRef(this.values, name);
+            return ref Unsafe.NullRef<LocalValue>();
+        }
 
         // For the global scope: the names of the let, const and class bindings (and imports) in
         // values, as a set shared by engines (see GlobalLexicalNames).
@@ -183,11 +277,12 @@ namespace Jurassic.Compiler
                         {
                             if (scope.ScopeObject == null || scope.ScopeType == ScopeType.Global)
                             {
-                                if (scope.values != null && !(scope.ScopeType == ScopeType.Global && Engine.AllowGlobalLexicalRedeclaration))
+                                if (scope.HasLocals && !(scope.ScopeType == ScopeType.Global && Engine.AllowGlobalLexicalRedeclaration))
                                 {
                                     foreach (var name in varNames)
                                     {
-                                        if (scope.values.TryGetValue(name, out var existing) &&
+                                        ref var existing = ref scope.FindLocal(name);
+                                        if (!Unsafe.IsNullRef(ref existing) &&
                                             (scope.ScopeType == ScopeType.Global || existing.Flags.HasFlag(LocalFlags.Lexical)))
                                             throw new JavaScriptException(ErrorType.SyntaxError, $"Identifier '{name}' has already been declared.");
                                     }
@@ -203,7 +298,7 @@ namespace Jurassic.Compiler
                         if (varEnv.values == null)
                             varEnv.values = new Dictionary<string, LocalValue>();
                         foreach (var name in varNames)
-                            if (!varEnv.values.ContainsKey(name))
+                            if (Unsafe.IsNullRef(ref varEnv.FindLocal(name)))
                                 varEnv.values[name] = new LocalValue { Value = Undefined.Value, Flags = LocalFlags.Deletable };
                     }
                     else
@@ -233,6 +328,21 @@ namespace Jurassic.Compiler
                 foreach (string variableName in constNames)
                     values[variableName] = new LocalValue { Flags = LocalFlags.ReadOnly | LocalFlags.Lexical };
             }
+        }
+
+        /// <summary>
+        /// Creates a new RuntimeScope instance for a function or block scope of compiled code.
+        /// </summary>
+        /// <param name="engine"> The associated script engine. </param>
+        /// <param name="parent"> The parent scope. </param>
+        /// <param name="layout"> The bindings declared by the code of the scope. </param>
+        internal RuntimeScope(ScriptEngine engine, RuntimeScope parent, Layout layout)
+        {
+            this.Engine = engine;
+            this.Parent = parent;
+            this.ScopeType = layout.ScopeType;
+            this.layout = layout;
+            this.slots = (LocalValue[])layout.InitialValues.Clone();
         }
 
         /// <summary>
@@ -434,7 +544,8 @@ namespace Jurassic.Compiler
         internal bool TryGetLocalBindingValue(string name, out object value)
         {
             value = null;
-            if (this.values == null || !this.values.TryGetValue(name, out var localValue))
+            ref var localValue = ref FindLocal(name);
+            if (Unsafe.IsNullRef(ref localValue))
                 return false;
             if ((localValue.Flags & LocalFlags.Import) != 0)
             {
@@ -541,7 +652,7 @@ namespace Jurassic.Compiler
             var scope = this;
             do
             {
-                if (scope.values != null && scope.values.ContainsKey(variableName))
+                if (scope.HasLocals && !Unsafe.IsNullRef(ref scope.FindLocal(variableName)))
                     return scope;
                 if (scope.ScopeObject != null && scope.ScopeObject.HasProperty(variableName))
                 {
@@ -574,7 +685,8 @@ namespace Jurassic.Compiler
         {
             if (binding == null)
                 throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
-            if (binding.values != null && binding.values.TryGetValue(variableName, out var localValue))
+            ref var localValue = ref binding.FindLocal(variableName);
+            if (!Unsafe.IsNullRef(ref localValue))
             {
                 if (localValue.Value == null)
                     throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{variableName}' before initialization.", lineNumber, sourcePath);
@@ -624,7 +736,7 @@ namespace Jurassic.Compiler
                 scope.ScopeObject.SetPropertyValue(variableName, value, throwOnError: false);
                 return;
             }
-            if (binding.values != null && binding.values.ContainsKey(variableName))
+            if (!Unsafe.IsNullRef(ref binding.FindLocal(variableName)))
             {
                 binding.SetValueCore(variableName, value, strictMode, lineNumber, sourcePath);
                 return;
@@ -634,7 +746,7 @@ namespace Jurassic.Compiler
                 // A deletable binding (declared by eval) was deleted: create it again.
                 if (strictMode)
                     throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
-                binding.values[variableName] = new LocalValue { Value = value, Flags = LocalFlags.Deletable };
+                (binding.values ??= new Dictionary<string, LocalValue>())[variableName] = new LocalValue { Value = value, Flags = LocalFlags.Deletable };
                 return;
             }
             // The object of a with() statement is checked again (the property may have been
@@ -646,6 +758,108 @@ namespace Jurassic.Compiler
                     throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
             }
             binding.ScopeObject.SetPropertyValue(variableName, value, throwOnError: strictMode);
+        }
+
+        //     SLOTS
+        //_________________________________________________________________________________________
+
+        // The code generated for a name declared by an enclosing function or block scope of
+        // compiled code (see Scope.TryGetSlotAccess) calls these methods with the number of
+        // scopes between the current scope and the scope of the binding, and the index of the
+        // binding in the layout of that scope.  If the scope found is not the expected one (the
+        // name in its layout differs), the name is looked up as usual.
+
+        /// <summary>
+        /// Returns the scope <paramref name="hops"/> levels above the given scope, if it has the
+        /// binding <paramref name="name"/> at <paramref name="index"/>; <c>null</c> otherwise.
+        /// </summary>
+        private static RuntimeScope FindSlotScope(RuntimeScope scope, int hops, int index, string name)
+        {
+            for (; hops > 0 && scope != null; hops--)
+                scope = scope.Parent;
+            if (scope != null && scope.layout != null && (uint)index < (uint)scope.slots.Length && scope.layout.Names[index] == name)
+                return scope;
+            return null;
+        }
+
+        /// <summary>
+        /// Returns the value of a binding declared by compiled code.
+        /// </summary>
+        /// <param name="scope"> The current scope. </param>
+        /// <param name="hops"> The number of scopes between the current scope and the scope of the binding. </param>
+        /// <param name="index"> The index of the binding in the scope. </param>
+        /// <param name="name"> The name of the binding. </param>
+        /// <param name="strictMode"> Indicates whether the code is strict mode code. </param>
+        /// <param name="lineNumber"> The line number in the source file. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        /// <returns> The value of the binding. </returns>
+        internal static object GetSlotValue(RuntimeScope scope, int hops, int index, string name, bool strictMode, int lineNumber, string sourcePath)
+        {
+            var binding = FindSlotScope(scope, hops, index, name);
+            if (binding == null)
+                return strictMode ? scope.GetValueStrict(name, lineNumber, sourcePath) : scope.GetValue(name, lineNumber, sourcePath);
+            var value = binding.slots[index].Value;
+            if (value == null)
+                throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{name}' before initialization.", lineNumber, sourcePath);
+            return value;
+        }
+
+        /// <summary>
+        /// Sets the value of a binding declared by compiled code (an assignment).
+        /// </summary>
+        /// <param name="scope"> The current scope. </param>
+        /// <param name="hops"> The number of scopes between the current scope and the scope of the binding. </param>
+        /// <param name="index"> The index of the binding in the scope. </param>
+        /// <param name="name"> The name of the binding. </param>
+        /// <param name="value"> The new value. </param>
+        /// <param name="strictMode"> Indicates whether the code is strict mode code. </param>
+        /// <param name="lineNumber"> The line number in the source file. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        internal static void SetSlotValue(RuntimeScope scope, int hops, int index, string name, object value, bool strictMode, int lineNumber, string sourcePath)
+        {
+            var binding = FindSlotScope(scope, hops, index, name);
+            if (binding == null)
+            {
+                scope.SetValueCore(name, value, strictMode, lineNumber, sourcePath);
+                return;
+            }
+            ref var slot = ref binding.slots[index];
+            if (slot.Flags != 0)
+            {
+                if (slot.Value == null)
+                    throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{name}' before initialization.", lineNumber, sourcePath);
+                if ((slot.Flags & LocalFlags.ReadOnly) != 0)
+                    throw new JavaScriptException(ErrorType.TypeError, $"Illegal assignment to constant variable '{name}'.", lineNumber, sourcePath);
+                if ((slot.Flags & LocalFlags.FunctionName) != 0)
+                {
+                    if (strictMode)
+                        throw new JavaScriptException(ErrorType.TypeError, $"Illegal assignment to constant variable '{name}'.", lineNumber, sourcePath);
+                    return;
+                }
+            }
+            slot.Value = value ?? Undefined.Value;
+        }
+
+        /// <summary>
+        /// Initializes a binding declared by compiled code (the declaration of a let, const or
+        /// class binding, or the initialization of a var binding).
+        /// </summary>
+        /// <param name="scope"> The current scope. </param>
+        /// <param name="hops"> The number of scopes between the current scope and the scope of the binding. </param>
+        /// <param name="index"> The index of the binding in the scope. </param>
+        /// <param name="name"> The name of the binding. </param>
+        /// <param name="value"> The initial value. </param>
+        /// <param name="lineNumber"> The line number in the source file. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        internal static void InitializeSlotValue(RuntimeScope scope, int hops, int index, string name, object value, int lineNumber, string sourcePath)
+        {
+            var binding = FindSlotScope(scope, hops, index, name);
+            if (binding == null)
+            {
+                scope.InitializeValue(name, value, lineNumber, sourcePath);
+                return;
+            }
+            binding.slots[index].Value = value ?? Undefined.Value;
         }
 
         //     GLOBAL VARIABLE SITES
@@ -779,7 +993,7 @@ namespace Jurassic.Compiler
         {
             for (var scope = this; scope != null; scope = scope.Parent)
             {
-                if (scope.values != null && scope.values.ContainsKey(name))
+                if (scope.HasLocals && !Unsafe.IsNullRef(ref scope.FindLocal(name)))
                     return true;
             }
             return false;
@@ -801,7 +1015,8 @@ namespace Jurassic.Compiler
             var scope = this;
             do
             {
-                if (scope.values != null && scope.values.TryGetValue(variableName, out var localValue))
+                ref var localValue = ref scope.FindLocal(variableName);
+                if (!Unsafe.IsNullRef(ref localValue))
                 {
                     if (localValue.Value == null)
                         throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{variableName}' before initialization.", lineNumber, sourcePath);
@@ -879,8 +1094,9 @@ namespace Jurassic.Compiler
         /// <param name="variableName"> The name of the function. </param>
         internal void MarkFunctionNameBinding(string variableName)
         {
-            if (this.values != null && this.values.TryGetValue(variableName, out var localValue))
-                this.values[variableName] = new LocalValue { Value = localValue.Value, Flags = localValue.Flags | LocalFlags.FunctionName };
+            ref var localValue = ref FindLocal(variableName);
+            if (!Unsafe.IsNullRef(ref localValue))
+                localValue.Flags |= LocalFlags.FunctionName;
         }
 
         /// <summary>
@@ -890,8 +1106,9 @@ namespace Jurassic.Compiler
         /// <param name="variableName"> The name of the binding. </param>
         internal void MarkVarRedeclarableBinding(string variableName)
         {
-            if (this.values != null && this.values.TryGetValue(variableName, out var localValue))
-                this.values[variableName] = new LocalValue { Value = localValue.Value, Flags = localValue.Flags & ~LocalFlags.Lexical };
+            ref var localValue = ref FindLocal(variableName);
+            if (!Unsafe.IsNullRef(ref localValue))
+                localValue.Flags &= ~LocalFlags.Lexical;
         }
 
         /// <summary>
@@ -902,6 +1119,8 @@ namespace Jurassic.Compiler
         internal RuntimeScope CreatePerIterationCopy()
         {
             var copy = (RuntimeScope)MemberwiseClone();
+            if (this.slots != null)
+                copy.slots = (LocalValue[])this.slots.Clone();
             if (this.values != null)
                 copy.values = new Dictionary<string, LocalValue>(this.values);
             return copy;
@@ -915,6 +1134,15 @@ namespace Jurassic.Compiler
         internal RuntimeScope CreateUninitializedCopy()
         {
             var copy = (RuntimeScope)MemberwiseClone();
+            if (this.slots != null)
+            {
+                copy.slots = (LocalValue[])this.slots.Clone();
+                for (int i = 0; i < copy.slots.Length; i++)
+                {
+                    if ((copy.slots[i].Flags & LocalFlags.Lexical) != 0)
+                        copy.slots[i].Value = null;
+                }
+            }
             if (this.values != null)
             {
                 copy.values = new Dictionary<string, LocalValue>(this.values.Count);
@@ -966,7 +1194,8 @@ namespace Jurassic.Compiler
             var scope = this;
             do
             {
-                if (scope.values != null && scope.values.TryGetValue(variableName, out var localValue))
+                ref var localValue = ref scope.FindLocal(variableName);
+                if (!Unsafe.IsNullRef(ref localValue))
                 {
                     if (!initialize)
                     {
@@ -981,7 +1210,7 @@ namespace Jurassic.Compiler
                             return;
                         }
                     }
-                    scope.values[variableName] = new LocalValue { Value = value, Flags = localValue.Flags };
+                    localValue.Value = value;
                     return;
                 }
                 if (scope.ScopeObject != null)
@@ -1034,8 +1263,10 @@ namespace Jurassic.Compiler
             var binding = ResolveBinding(variableName);
             if (binding == null)
                 return true;
-            if (binding.values != null && binding.values.TryGetValue(variableName, out var localValue))
+            ref var localValue = ref binding.FindLocal(variableName);
+            if (!Unsafe.IsNullRef(ref localValue))
             {
+                // Only the bindings created at runtime (in values) can be deletable.
                 if (localValue.Flags.HasFlag(LocalFlags.Deletable))
                 {
                     binding.values.Remove(variableName);

@@ -386,5 +386,18 @@ namespace Jurassic.Compiler
                 return parent.DeclareGlobalBindings(varNames, letNames, constNames, functionNames);
             return new RuntimeScope(Engine, parent, scopeType, varNames, letNames, constNames, functionNames);
         }
+
+        /// <summary>
+        /// Creates a new RuntimeScope instance for a function or block scope of compiled code,
+        /// with the bindings of the given layout.
+        /// </summary>
+        /// <param name="parent"> The parent scope, or <c>null</c> to use the ParentScope from this
+        /// execution context. </param>
+        /// <param name="layout"> The bindings declared by the code of the scope. </param>
+        /// <returns> A new RuntimeScope instance. </returns>
+        internal RuntimeScope CreateRuntimeScope(RuntimeScope parent, RuntimeScope.Layout layout)
+        {
+            return new RuntimeScope(Engine, parent ?? ParentScope, layout);
+        }
     }
 }
