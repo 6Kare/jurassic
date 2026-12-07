@@ -124,7 +124,7 @@ namespace UnitTests
             Assert.AreEqual(true, Evaluate("function* g() { } Object.getPrototypeOf(Object.getPrototypeOf(g)) === Function.prototype"));
             Assert.AreEqual("TypeError", EvaluateExceptionType("function* g() { } new g()"));
             Assert.AreEqual("TypeError", EvaluateExceptionType("function* g() { } g().next.call({})"));
-            Assert.AreEqual("function* g(a) {\n yield a; \n}", Evaluate("function* g(a) { yield a; } g.toString()"));
+            Assert.AreEqual("function* g(a) { yield a; }", Evaluate("function* g(a) { yield a; } g.toString()"));
         }
 
         [TestMethod]
@@ -139,7 +139,7 @@ namespace UnitTests
                 var GF = Object.getPrototypeOf(function* () { }).constructor;
                 var g = new GF('a', 'yield a * 2');
                 [Array.from(g(5)).join(), g.name, g.length, Object.getPrototypeOf(g) === GF.prototype].join()"));
-            Assert.AreEqual("function* anonymous(a) {\nyield a\n}", Evaluate("Object.getPrototypeOf(function* () { }).constructor('a', 'yield a').toString()"));
+            Assert.AreEqual("function* anonymous(a\n) {\nyield a\n}", Evaluate("Object.getPrototypeOf(function* () { }).constructor('a', 'yield a').toString()"));
             Assert.AreEqual(true, Evaluate("var GF = Object.getPrototypeOf(function* () { }).constructor; class MyGF extends GF { } Object.getPrototypeOf(new MyGF('yield 1')) === MyGF.prototype"));
             Assert.AreEqual("SyntaxError", EvaluateExceptionType("Object.getPrototypeOf(function* () { }).constructor('yield', '')"));
             Assert.AreEqual("TypeError", EvaluateExceptionType("new (Object.getPrototypeOf(function* () { }).constructor('yield 1'))()"));

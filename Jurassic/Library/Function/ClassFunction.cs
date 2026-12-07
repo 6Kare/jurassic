@@ -269,8 +269,12 @@ namespace Jurassic.Library
         /// <returns> A string representing this object. </returns>
         public override string ToString()
         {
-            // TODO: fix this.
-            return "class";
+            return this.SourceText ?? string.Format("function {0}() {{ [native code] }}", this.Name);
         }
+
+        /// <summary>
+        /// Gets or sets the source text of the class, or <c>null</c> if it is not known.
+        /// </summary>
+        internal string SourceText { get; set; }
     }
 }

@@ -207,6 +207,7 @@ namespace Jurassic.Compiler
         internal static MethodInfo RuntimeScope_SetValueStrict;
         internal static MethodInfo RuntimeScope_InitializeValue;
         internal static MethodInfo RuntimeScope_CreatePerIterationCopy;
+        internal static MethodInfo RuntimeScope_MarkFunctionNameBinding;
         internal static MethodInfo RuntimeScope_Delete;
         internal static MethodInfo RuntimeScope_With;
         internal static MethodInfo RuntimeScope_ImplicitThis;
@@ -383,7 +384,7 @@ namespace Jurassic.Compiler
             ReflectionHelpers_CopyRestProperties = GetStaticMethod(typeof(ReflectionHelpers), nameof(CopyRestProperties), typeof(ScriptEngine), typeof(object), typeof(List<object>));
 
             // Classes
-            ReflectionHelpers_ConstructClass = GetStaticMethod(typeof(ReflectionHelpers), "ConstructClass", typeof(ScriptEngine), typeof(string), typeof(object), typeof(UserDefinedFunction));
+            ReflectionHelpers_ConstructClass = GetStaticMethod(typeof(ReflectionHelpers), "ConstructClass", typeof(ScriptEngine), typeof(string), typeof(object), typeof(UserDefinedFunction), typeof(string));
             ReflectionHelpers_SetClassValue = GetStaticMethod(typeof(ReflectionHelpers), "SetClassValue", typeof(ObjectInstance), typeof(object), typeof(object));
             ReflectionHelpers_SetClassGetter = GetStaticMethod(typeof(ReflectionHelpers), "SetClassGetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
             ReflectionHelpers_SetClassSetter = GetStaticMethod(typeof(ReflectionHelpers), "SetClassSetter", typeof(ObjectInstance), typeof(object), typeof(UserDefinedFunction));
@@ -434,6 +435,7 @@ namespace Jurassic.Compiler
             RuntimeScope_SetValueStrict = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetValueStrict), typeof(string), typeof(object), typeof(int), typeof(string));
             RuntimeScope_InitializeValue = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.InitializeValue), typeof(string), typeof(object), typeof(int), typeof(string));
             RuntimeScope_CreatePerIterationCopy = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.CreatePerIterationCopy));
+            RuntimeScope_MarkFunctionNameBinding = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.MarkFunctionNameBinding), typeof(string));
             RuntimeScope_Delete = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.Delete), typeof(string));
             RuntimeScope_With = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.With), typeof(object));
             RuntimeScope_ImplicitThis = GetInstanceMethod(typeof(RuntimeScope), "get_" + nameof(RuntimeScope.ImplicitThis));
@@ -817,6 +819,27 @@ namespace Jurassic.Compiler
         /// <param name="constructor"></param>
         /// <returns></returns>
         public static FunctionInstance ConstructClass(ScriptEngine engine, string name, object extends, UserDefinedFunction constructor)
+        {
+            return ConstructClass(engine, name, extends, constructor, sourceText: null);
+        }
+
+        /// <summary>
+        /// Creates a class function.
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="name"> The class name. </param>
+        /// <param name="extends"> The value of the extends clause, or <c>null</c> if there is none. </param>
+        /// <param name="constructor"> The constructor, or <c>null</c> for the default constructor. </param>
+        /// <param name="sourceText"> The source text of the class, or <c>null</c>. </param>
+        /// <returns> The class function. </returns>
+        public static FunctionInstance ConstructClass(ScriptEngine engine, string name, object extends, UserDefinedFunction constructor, string sourceText)
+        {
+            var result = ConstructClassCore(engine, name, extends, constructor);
+            result.SourceText = sourceText;
+            return result;
+        }
+
+        private static ClassFunction ConstructClassCore(ScriptEngine engine, string name, object extends, UserDefinedFunction constructor)
         {
             if (extends == null)
             {

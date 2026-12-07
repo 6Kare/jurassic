@@ -180,7 +180,7 @@ namespace Jurassic.Library
         /// <returns> A string representing this object. </returns>
         public override string ToString()
         {
-            return this.TargetFunction.ToString();
+            return "function () { [native code] }";
         }
     }
 }

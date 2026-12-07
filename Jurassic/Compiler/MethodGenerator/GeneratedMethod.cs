@@ -50,6 +50,16 @@ namespace Jurassic.Compiler
         } = -1;
 
         /// <summary>
+        /// Gets or sets the source text of the function with this body (returned by
+        /// Function.prototype.toString), or <c>null</c> if it is not known.
+        /// </summary>
+        public string SourceText
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
         /// Gets or sets the disassembled IL code for the method.
         /// </summary>
         public string DisassembledIL

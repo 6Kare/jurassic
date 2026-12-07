@@ -83,6 +83,8 @@ namespace Jurassic.Library
             {
                 propertyKey = TypeConverter.ToPropertyKey(propertyKey);
                 var defaults = targetObjectInstance.GetOwnPropertyDescriptor(propertyKey);
+                if (!defaults.Exists)
+                    defaults = PropertyDescriptor.Undefined;
                 if (!(attributes is ObjectInstance))
                     throw new JavaScriptException(ErrorType.TypeError, $"Invalid property descriptor '{attributes}'.");
                 var descriptor = PropertyDescriptor.FromObject((ObjectInstance)attributes, defaults);

@@ -89,7 +89,7 @@ namespace UnitTests
             Assert.AreEqual("TypeError", EvaluateExceptionType("new (() => 1)()"));
             Assert.AreEqual(3, Evaluate("(x => x).length + (() => 0).length + ((a, b) => 0).length"));
             Assert.AreEqual(true, Evaluate("Object.getPrototypeOf(() => 1) === Function.prototype"));
-            Assert.AreEqual("(a) => a + 1", Evaluate("(a => a + 1).toString()"));
+            Assert.AreEqual("a => a + 1", Evaluate("(a => a + 1).toString()"));
             Assert.AreEqual("(a, b) => { return a; }", Evaluate("((a, b) => { return a; }).toString()"));
         }
 
@@ -97,8 +97,8 @@ namespace UnitTests
         public void FunctionBodyText()
         {
             // The text of a function containing an arrow function or a template literal.
-            Assert.AreEqual("function f() {\n return [1].map(x => x + 1); \n}", Evaluate("function f() { return [1].map(x => x + 1); } f.toString()"));
-            Assert.AreEqual("function f() {\n return `a${1}b`; \n}", Evaluate("function f() { return `a${1}b`; } f.toString()"));
+            Assert.AreEqual("function f() { return [1].map(x => x + 1); }", Evaluate("function f() { return [1].map(x => x + 1); } f.toString()"));
+            Assert.AreEqual("function f() { return `a${1}b`; }", Evaluate("function f() { return `a${1}b`; } f.toString()"));
         }
     }
 }

@@ -563,6 +563,18 @@ namespace Jurassic.Compiler
             // Store the RuntimeScope instance in a variable.
             GeneratedRuntimeScope = generator.DeclareVariable(typeof(RuntimeScope), "scope");
             generator.StoreVariable(GeneratedRuntimeScope);
+
+            // The name of a function expression is immutable (assignments from nested functions
+            // and eval code go through the RuntimeScope).
+            foreach (var variable in varList)
+            {
+                if (variable.IsFunctionName)
+                {
+                    generator.LoadVariable(GeneratedRuntimeScope);
+                    generator.LoadString(variable.Name);
+                    generator.Call(ReflectionHelpers.RuntimeScope_MarkFunctionNameBinding);
+                }
+            }
         }
 
         /// <summary>

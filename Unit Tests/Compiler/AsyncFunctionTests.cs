@@ -143,7 +143,7 @@ namespace UnitTests
             Assert.AreEqual(2, Evaluate("(async function (a, b) { }).length"));
             Assert.AreEqual("f", Evaluate("(async function f() { }).name"));
             Assert.AreEqual("async (a) => a", Evaluate("(async (a) => a).toString()"));
-            Assert.AreEqual("async function f() {\n return 1; \n}", Evaluate("async function f() { return 1; } f.toString()"));
+            Assert.AreEqual("async function f() { return 1; }", Evaluate("async function f() { return 1; } f.toString()"));
         }
 
         [TestMethod]

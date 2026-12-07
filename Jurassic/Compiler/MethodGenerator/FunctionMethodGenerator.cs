@@ -279,6 +279,16 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets the source text of the whole function (from the first token to the
+        /// closing brace or the end of the expression body), or <c>null</c> if it is not known.
+        /// </summary>
+        internal string SourceText
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
         /// Gets a name for the generated method.
         /// </summary>
         /// <returns> A name for the generated method. </returns>

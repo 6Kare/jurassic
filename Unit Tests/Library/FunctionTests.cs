@@ -112,11 +112,11 @@ namespace UnitTests
         [TestMethod]
         public void toString()
         {
-            Assert.AreEqual("function anonymous(a, b) {\nreturn a + b\n}", Evaluate("new Function('a, b', 'return a + b').toString()"));
+            Assert.AreEqual("function anonymous(a, b\n) {\nreturn a + b\n}", Evaluate("new Function('a, b', 'return a + b').toString()"));
             Assert.AreEqual("function atan2() { [native code] }", Evaluate("Math.atan2.toString()"));
-            Assert.AreEqual("function (a, b) {\n return a + b \n}", Evaluate("(function(a, b) { return a + b }).toString()"));
-            Assert.AreEqual("function (a, b) {\n return a + 51 \n}", Evaluate("(function(a, b) { return a + 51 }).toString()"));
-            Assert.AreEqual("function (a, b) {\n function inner() { return a + b } return inner() \n}",
+            Assert.AreEqual("function(a, b) { return a + b }", Evaluate("(function(a, b) { return a + b }).toString()"));
+            Assert.AreEqual("function(a, b) { return a + 51 }", Evaluate("(function(a, b) { return a + 51 }).toString()"));
+            Assert.AreEqual("function(a, b) { function inner() { return a + b } return inner() }",
                 Evaluate("(function(a, b) { function inner() { return a + b } return inner() }).toString()"));
         }
 

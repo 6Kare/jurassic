@@ -41,6 +41,9 @@ namespace Jurassic.Compiler
         private TextReader reader;
         private int lineNumber, columnNumber;
 
+        // Every character read from the input so far (the index of a character is its offset).
+        private readonly StringBuilder sourceText = new StringBuilder();
+
         /// <summary>
         /// Creates a Lexer instance with the given source of text.
         /// </summary>
@@ -87,6 +90,37 @@ namespace Jurassic.Compiler
             get { return this.tokenBufferIndex < this.tokenBuffer.Count ? this.tokenBuffer[this.tokenBufferIndex].ColumnNumber : this.columnNumber; }
         }
 
+        /// <summary>
+        /// Gets the offset (in characters from the start of the input) of the start of the next
+        /// token.
+        /// </summary>
+        public int Offset
+        {
+            get { return this.tokenBufferIndex < this.tokenBuffer.Count ? this.tokenBuffer[this.tokenBufferIndex].Offset : CurrentOffset; }
+        }
+
+        /// <summary>
+        /// Gets the offset of the next character that belongs to a token that has not been read.
+        /// </summary>
+        private int CurrentOffset
+        {
+            get { return this.sourceText.Length - (this.pendingChar >= 0 ? 1 : 0); }
+        }
+
+        /// <summary>
+        /// Gets the source text between the given offsets, or <c>null</c> if the range has not
+        /// been read.
+        /// </summary>
+        /// <param name="start"> The offset of the first character. </param>
+        /// <param name="end"> The offset after the last character. </param>
+        /// <returns> The source text. </returns>
+        public string GetSourceText(int start, int end)
+        {
+            if (start < 0 || end < start || end > this.sourceText.Length)
+                return null;
+            return this.sourceText.ToString(start, end - start);
+        }
+
 
 
         //     LOOKAHEAD
@@ -101,7 +135,7 @@ namespace Jurassic.Compiler
             public Token Token;
 
             // The position of the start of the token.
-            public int LineNumber, ColumnNumber;
+            public int LineNumber, ColumnNumber, Offset;
 
             // The characters that were read to produce the token.
             public string Text;
@@ -181,7 +215,7 @@ namespace Jurassic.Compiler
                 return templateContinuation ? ReadStringLiteral('`') : ReadNextToken();
 
             // Record the token so it can be returned again.
-            int startLine = this.lineNumber, startColumn = this.columnNumber;
+            int startLine = this.lineNumber, startColumn = this.columnNumber, startOffset = CurrentOffset;
             this.lookaheadCapture.Clear();
             var token = templateContinuation ? ReadStringLiteral('`') : ReadNextToken();
             this.tokenBuffer.Add(new BufferedToken
@@ -189,6 +223,7 @@ namespace Jurassic.Compiler
                 Token = token,
                 LineNumber = startLine,
                 ColumnNumber = startColumn,
+                Offset = startOffset,
                 Text = this.lookaheadCapture.ToString(),
                 IsTemplateContinuation = templateContinuation,
                 StrictMode = this.StrictMode,
@@ -241,6 +276,7 @@ namespace Jurassic.Compiler
             int c = this.reader.Read();
             if (c >= 0)
             {
+                this.sourceText.Append((char)c);
                 // During a lookahead the characters are captured when the token is read again.
                 var capture = this.lookaheadDepth > 0 ? this.lookaheadCapture : this.InputCaptureStringBuilder;
                 capture?.Append((char)c);

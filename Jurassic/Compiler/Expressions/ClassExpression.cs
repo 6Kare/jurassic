@@ -107,6 +107,12 @@ namespace Jurassic.Compiler
         public Scope Scope { get; private set; }
 
         /// <summary>
+        /// The source text of the class (returned by Function.prototype.toString), or
+        /// <c>null</c> if it is not known.
+        /// </summary>
+        public string SourceText { get; set; }
+
+        /// <summary>
         /// The class name, or <c>null</c> if none were specified.
         /// </summary>
         public string Name { get; private set; }
@@ -184,7 +190,10 @@ namespace Jurassic.Compiler
             else
                 Constructor.GenerateCode(generator, optimizationInfo);
 
-            // ConstructClass(ScriptEngine engine, string name, object extends, FunctionInstance constructor)
+            // sourceText
+            generator.LoadStringOrNull(SourceText);
+
+            // ConstructClass(ScriptEngine engine, string name, object extends, FunctionInstance constructor, string sourceText)
             generator.CallStatic(ReflectionHelpers.ReflectionHelpers_ConstructClass);
 
             // Create a variable to hold the container instance value.

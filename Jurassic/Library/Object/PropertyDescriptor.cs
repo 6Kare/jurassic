@@ -11,6 +11,21 @@ namespace Jurassic.Library
         private PropertyAttributes attributes;
         private object value;
 
+        // The fields that were absent from the object a descriptor was created from (see
+        // FromObject); zero for every other descriptor, which has all its fields.
+        private AbsentFields absentFields;
+
+        [Flags]
+        private enum AbsentFields : byte
+        {
+            Value = 1,
+            Writable = 2,
+            Get = 4,
+            Set = 8,
+            Enumerable = 16,
+            Configurable = 32,
+        }
+
         /// <summary>
         /// Creates a new PropertyDescriptor instance.
         /// </summary>
@@ -55,7 +70,7 @@ namespace Jurassic.Library
         /// Used to indicate that a property whose value is undefined, and is not writable,
         /// enumerable or configurable.
         /// </summary>
-        internal static readonly PropertyDescriptor Undefined = new PropertyDescriptor(Undefined.Value, PropertyAttributes.Sealed);
+        internal static readonly PropertyDescriptor Undefined = new PropertyDescriptor(Jurassic.Undefined.Value, PropertyAttributes.Sealed);
 
         /// <summary>
         /// Gets a value that indicates whether the property exists.
@@ -97,6 +112,35 @@ namespace Jurassic.Library
         public bool IsConfigurable
         {
             get { return (this.Attributes & PropertyAttributes.Configurable) != 0; }
+        }
+
+        /// <summary>
+        /// Indicates whether the descriptor specifies the writable attribute (a descriptor
+        /// created by <see cref="FromObject"/> only specifies the fields of the object).
+        /// </summary>
+        internal bool HasWritable
+        {
+            get { return (this.absentFields & AbsentFields.Writable) == 0; }
+        }
+
+        /// <summary>
+        /// Indicates whether the descriptor specifies the configurable attribute (a descriptor
+        /// created by <see cref="FromObject"/> only specifies the fields of the object).
+        /// </summary>
+        internal bool HasConfigurable
+        {
+            get { return (this.absentFields & AbsentFields.Configurable) == 0; }
+        }
+
+        /// <summary>
+        /// Returns a copy of this descriptor that specifies all its fields
+        /// (CompletePropertyDescriptor).
+        /// </summary>
+        internal PropertyDescriptor Complete()
+        {
+            var result = this;
+            result.absentFields = 0;
+            return result;
         }
 
         /// <summary>
@@ -253,8 +297,21 @@ namespace Jurassic.Library
             if (isAccessor == true)
                 descriptorValue = new PropertyAccessorValue(getter, setter);
 
-            // Create the new property descriptor.
-            return new PropertyDescriptor(descriptorValue, attributes);
+            // Create the new property descriptor, recording which fields the object specified.
+            var result = new PropertyDescriptor(descriptorValue, attributes);
+            if (!obj.HasProperty("value"))
+                result.absentFields |= AbsentFields.Value;
+            if (!obj.HasProperty("writable"))
+                result.absentFields |= AbsentFields.Writable;
+            if (!obj.HasProperty("get"))
+                result.absentFields |= AbsentFields.Get;
+            if (!obj.HasProperty("set"))
+                result.absentFields |= AbsentFields.Set;
+            if (!obj.HasProperty("enumerable"))
+                result.absentFields |= AbsentFields.Enumerable;
+            if (!obj.HasProperty("configurable"))
+                result.absentFields |= AbsentFields.Configurable;
+            return result;
         }
 
         /// <summary>
@@ -271,16 +328,22 @@ namespace Jurassic.Library
             var result = engine.Object.Construct();
             if (this.IsAccessor == false)
             {
-                result["value"] = this.Value;
-                result["writable"] = this.IsWritable;
+                if ((this.absentFields & AbsentFields.Value) == 0)
+                    result["value"] = this.Value;
+                if ((this.absentFields & AbsentFields.Writable) == 0)
+                    result["writable"] = this.IsWritable;
             }
             else
             {
-                result["get"] = this.Getter;
-                result["set"] = this.Setter;
+                if ((this.absentFields & AbsentFields.Get) == 0)
+                    result["get"] = this.Getter;
+                if ((this.absentFields & AbsentFields.Set) == 0)
+                    result["set"] = this.Setter;
             }
-            result["enumerable"] = this.IsEnumerable;
-            result["configurable"] = this.IsConfigurable;
+            if ((this.absentFields & AbsentFields.Enumerable) == 0)
+                result["enumerable"] = this.IsEnumerable;
+            if ((this.absentFields & AbsentFields.Configurable) == 0)
+                result["configurable"] = this.IsConfigurable;
             return result;
         }
 

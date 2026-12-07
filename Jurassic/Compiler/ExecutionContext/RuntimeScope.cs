@@ -63,6 +63,9 @@ namespace Jurassic.Compiler
         {
             Deletable = 1,
             ReadOnly = 2,
+            // The name of a function expression: assignments are ignored (TypeError in strict
+            // mode).
+            FunctionName = 4,
         }
 
         private struct LocalValue
@@ -415,6 +418,17 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Marks the given variable of this scope as the (immutable) name binding of a function
+        /// expression.
+        /// </summary>
+        /// <param name="variableName"> The name of the function. </param>
+        internal void MarkFunctionNameBinding(string variableName)
+        {
+            if (this.values != null && this.values.TryGetValue(variableName, out var localValue))
+                this.values[variableName] = new LocalValue { Value = localValue.Value, Flags = localValue.Flags | LocalFlags.FunctionName };
+        }
+
+        /// <summary>
         /// Creates a copy of this scope with the same variables and values, for the next
         /// iteration of a for loop that declares let variables (CreatePerIterationEnvironment).
         /// </summary>
@@ -472,6 +486,12 @@ namespace Jurassic.Compiler
                             throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{variableName}' before initialization.", lineNumber, sourcePath);
                         if (localValue.Flags.HasFlag(LocalFlags.ReadOnly))
                             throw new JavaScriptException(ErrorType.TypeError, $"Illegal assignment to constant variable '{variableName}'.", lineNumber, sourcePath);
+                        if (localValue.Flags.HasFlag(LocalFlags.FunctionName))
+                        {
+                            if (strictMode)
+                                throw new JavaScriptException(ErrorType.TypeError, $"Illegal assignment to constant variable '{variableName}'.", lineNumber, sourcePath);
+                            return;
+                        }
                     }
                     scope.values[variableName] = new LocalValue { Value = value, Flags = localValue.Flags };
                     return;

@@ -81,6 +81,10 @@ namespace Jurassic.Library
             this.generatedMethod = context.GeneratedMethod;
             this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
             this.StrictMode = context.StrictMode;
+
+            // The source text of a dynamic function (CreateDynamicFunction).
+            var prefix = isAsync ? (isGenerator ? "async function*" : "async function") : (isGenerator ? "function*" : "function");
+            this.generatedMethod.SourceText = prefix + " " + name + "(" + argumentsText + "\n) {\n" + bodyText + "\n}";
             this.isGenerator = isGenerator;
             this.isAsync = isAsync;
             if (isGenerator || isAsync)
@@ -473,6 +477,10 @@ namespace Jurassic.Library
 
         public override string ToString()
         {
+            // The source text of the function, if it is known.
+            if (this.generatedMethod.SourceText != null)
+                return this.generatedMethod.SourceText;
+
             var prefix = this.isAsync ? "async " : string.Empty;
             if (this.lexicalContext != null)
                 return this.hasExpressionBody ?

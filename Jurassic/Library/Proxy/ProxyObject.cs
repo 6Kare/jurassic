@@ -224,7 +224,7 @@ namespace Jurassic.Library
             var targetDescriptor = target.GetOwnPropertyDescriptor(key);
             if (result is ObjectInstance propertyDescriptorObject)
             {
-                var propertyDescriptor = PropertyDescriptor.FromObject(propertyDescriptorObject, PropertyDescriptor.Undefined);
+                var propertyDescriptor = PropertyDescriptor.FromObject(propertyDescriptorObject, PropertyDescriptor.Undefined).Complete();
                 if (!IsCompatiblePropertyDescriptor(target.IsExtensible, propertyDescriptor, targetDescriptor))
                     throw new JavaScriptException(ErrorType.TypeError, $"'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property '{TypeConverter.ToString(key)}' that is incompatible with the existing property in the proxy target.");
                 if (!propertyDescriptor.IsConfigurable)
@@ -284,17 +284,17 @@ namespace Jurassic.Library
             {
                 if (!IsCompatiblePropertyDescriptor(target.IsExtensible, descriptor, targetDescriptor))
                     throw new JavaScriptException(ErrorType.TypeError, $"'defineProperty' on proxy: trap returned truish for adding property '{TypeConverter.ToString(key)}' that is incompatible with the existing property in the proxy target.");
-                if (descriptor.Exists && !descriptor.IsConfigurable && targetDescriptor.IsConfigurable)
+                if (descriptor.HasConfigurable && !descriptor.IsConfigurable && targetDescriptor.IsConfigurable)
                     throw new JavaScriptException(ErrorType.TypeError, $"'defineProperty' on proxy: trap returned truish for defining non-configurable property '{TypeConverter.ToString(key)}' which is either non-existent or configurable in the proxy target.");
                 if (!targetDescriptor.IsAccessor && !targetDescriptor.IsConfigurable && targetDescriptor.IsWritable)
-                    if (descriptor.Exists && !descriptor.IsWritable)
+                    if (descriptor.HasWritable && !descriptor.IsWritable)
                         throw new JavaScriptException(ErrorType.TypeError, $"'defineProperty' on proxy: trap returned truish for defining non-configurable property '{TypeConverter.ToString(key)}' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.");
             }
             else
             {
                 if (!target.IsExtensible)
                     throw new JavaScriptException(ErrorType.TypeError, $"'defineProperty' on proxy: trap returned truish for adding property '{TypeConverter.ToString(key)}' to the non-extensible proxy target.");
-                if (descriptor.Exists && !descriptor.IsConfigurable)
+                if (descriptor.HasConfigurable && !descriptor.IsConfigurable)
                     throw new JavaScriptException(ErrorType.TypeError, $"'defineProperty' on proxy: trap returned truish for defining non-configurable property '{TypeConverter.ToString(key)}' which is either non-existent or configurable in the proxy target.");
             }
             return true;

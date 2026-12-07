@@ -1316,8 +1316,8 @@ namespace UnitTests
             // Precedence tests.
             Assert.AreEqual("[object Object]", Evaluate("x = {}; x.f = function() { }; (new x.f()).toString()"));
             Assert.AreEqual("TypeError: Objects cannot be constructed from built-in functions.", EvaluateExceptionMessage("(new Function.valueOf)()"));  // new (Function.valueOf) is not a function.
-            Assert.AreEqual("function anonymous() {\n\n}", Evaluate("(new (Function.valueOf())).toString()"));
-            Assert.AreEqual("function anonymous() {\n\n}", Evaluate("((new Function).valueOf()).toString()"));
+            Assert.AreEqual("function anonymous(\n) {\n\n}", Evaluate("(new (Function.valueOf())).toString()"));
+            Assert.AreEqual("function anonymous(\n) {\n\n}", Evaluate("((new Function).valueOf()).toString()"));
             Assert.AreEqual("[object Object]", Evaluate("x = {}; x.f = function() { }; (new (x.f)()).toString()"));
 
             // New user-defined function.

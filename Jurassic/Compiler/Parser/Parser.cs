@@ -132,6 +132,20 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets the source text between the given positions (for Function.prototype.toString),
+        /// or <c>null</c> if it is not known.
+        /// </summary>
+        /// <param name="start"> The position of the first character. </param>
+        /// <param name="end"> The position after the last character. </param>
+        /// <returns> The source text. </returns>
+        private string GetSourceText(SourceCodePosition start, SourceCodePosition end)
+        {
+            if (start.Offset < 0 || end.Offset < 0)
+                return null;
+            return this.lexer.GetSourceText(start.Offset, end.Offset);
+        }
+
+        /// <summary>
         /// Gets the position just after the last character of the previously consumed token.
         /// </summary>
         public SourceCodePosition PositionBeforeWhitespace
@@ -311,14 +325,29 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Determines whether the parameters of the given node, if it is an arrow function,
+        /// contain a name matching the predicate (arrow parameters inherit the [Yield] and
+        /// [Await] parameters of the enclosing context; arrow bodies do not).
+        /// </summary>
+        private static bool ArrowParametersContain(AstNode node, Func<AstNode, bool> contains, string name)
+        {
+            if (!(node is FunctionExpression function) || !function.IsArrowFunction)
+                return false;
+            return function.Arguments.Any(a => a.BoundNames.Contains(name) ||
+                (a.DefaultValue != null && contains(a.DefaultValue)) || (a.Pattern != null && contains(a.Pattern)));
+        }
+
+        /// <summary>
         /// Determines whether the given node contains a yield expression or a reference to
-        /// "yield" (not looking inside nested functions).
+        /// "yield" (not looking inside nested functions, except arrow function parameters).
         /// </summary>
         /// <param name="node"> The node to check. </param>
         /// <returns> <c>true</c> if the node contains "yield". </returns>
         private static bool ContainsYield(AstNode node)
         {
             if (node is YieldExpression || (node is NameExpression name && name.Name == "yield"))
+                return true;
+            if (ArrowParametersContain(node, ContainsYield, "yield"))
                 return true;
             foreach (var child in node.ChildNodes)
                 if (ContainsYield(child))
@@ -328,13 +357,15 @@ namespace Jurassic.Compiler
 
         /// <summary>
         /// Determines whether the given node contains an await expression or a reference to
-        /// "await" (not looking inside nested functions).
+        /// "await" (not looking inside nested functions, except arrow function parameters).
         /// </summary>
         /// <param name="node"> The node to check. </param>
         /// <returns> <c>true</c> if the node contains "await". </returns>
         private static bool ContainsAwait(AstNode node)
         {
             if (node is AwaitExpression || (node is NameExpression name && name.Name == "await"))
+                return true;
+            if (ArrowParametersContain(node, ContainsAwait, "await"))
                 return true;
             foreach (var child in node.ChildNodes)
                 if (ContainsAwait(child))
@@ -357,7 +388,7 @@ namespace Jurassic.Compiler
             this.expressionState = expressionState;
             this.lexer.ParserExpressionState = expressionState;
             this.consumedLineTerminator = false;
-            this.positionBeforeWhitespace = new SourceCodePosition(this.lexer.LineNumber, this.lexer.ColumnNumber);
+            this.positionBeforeWhitespace = new SourceCodePosition(this.lexer.LineNumber, this.lexer.ColumnNumber, this.lexer.Offset);
             this.positionAfterWhitespace = this.positionBeforeWhitespace;
             while (true)
             {
@@ -369,7 +400,7 @@ namespace Jurassic.Compiler
                     break;
                 if (((WhiteSpaceToken)this.nextToken).LineTerminatorCount > 0)
                     this.consumedLineTerminator = true;
-                this.positionAfterWhitespace = new SourceCodePosition(this.lexer.LineNumber, this.lexer.ColumnNumber);
+                this.positionAfterWhitespace = new SourceCodePosition(this.lexer.LineNumber, this.lexer.ColumnNumber, this.lexer.Offset);
             }
         }
 
@@ -1883,6 +1914,8 @@ namespace Jurassic.Compiler
 
             // Transfer state back from the function parser.
             this.nextToken = functionParser.nextToken;
+            this.positionBeforeWhitespace = functionParser.positionBeforeWhitespace;
+            this.positionAfterWhitespace = functionParser.positionAfterWhitespace;
             this.lexer.StrictMode = this.StrictMode;
             this.lexer.InputCaptureStringBuilder = originalBodyTextBuilder;
             if (originalBodyTextBuilder != null)
@@ -1896,7 +1929,7 @@ namespace Jurassic.Compiler
                     throw new SyntaxErrorException("Expected '}'", this.LineNumber, this.SourcePath);
 
                 // Record the end of the function body.
-                endPosition = new SourceCodePosition(this.PositionAfterWhitespace.Line, this.PositionAfterWhitespace.Column + 1);
+                endPosition = new SourceCodePosition(this.PositionAfterWhitespace.Line, this.PositionAfterWhitespace.Column + 1, this.PositionAfterWhitespace.Offset + 1);
             }
             else
             {
@@ -1915,6 +1948,7 @@ namespace Jurassic.Compiler
                 this.SourcePath, new SourceCodeSpan(startPosition, endPosition), options,
                 isMethod: codeContext == CodeContext.ObjectLiteralFunction || codeContext == CodeContext.ClassFunction);
             context.MethodOptimizationHints = functionParser.methodOptimizationHints;
+            context.SourceText = GetSourceText(startPosition, endPosition);
             if (isGenerator)
                 context.Kind = FunctionKind.Generator;
             context.IsAsync = isAsync;
@@ -3456,7 +3490,7 @@ namespace Jurassic.Compiler
                 originalBodyTextBuilder?.Append(bodyTextBuilder);
                 if (this.nextToken != PunctuatorToken.RightBrace)
                     throw new SyntaxErrorException("Expected '}'", this.LineNumber, this.SourcePath);
-                endPosition = new SourceCodePosition(this.PositionAfterWhitespace.Line, this.PositionAfterWhitespace.Column + 1);
+                endPosition = new SourceCodePosition(this.PositionAfterWhitespace.Line, this.PositionAfterWhitespace.Column + 1, this.PositionAfterWhitespace.Offset + 1);
 
                 // The text between the braces.
                 var text = bodyTextBuilder.ToString();
@@ -3497,6 +3531,7 @@ namespace Jurassic.Compiler
             var context = new FunctionMethodGenerator(new PropertyName(string.Empty), FunctionDeclarationType.Expression,
                 arguments, bodyText, body, scope, this.SourcePath, new SourceCodeSpan(startPosition, endPosition), options);
             context.MethodOptimizationHints = functionParser.methodOptimizationHints;
+            context.SourceText = GetSourceText(startPosition, endPosition);
             context.Kind = FunctionKind.Arrow;
             context.IsAsync = isAsync;
             context.HasExpressionBody = conciseBody;
@@ -3679,8 +3714,10 @@ namespace Jurassic.Compiler
                         continue;
                     }
 
-                    // Record the start of the member.
+                    // Record the start of the member.  The source text of a method starts after
+                    // "static".
                     var memberStartPosition = this.PositionAfterWhitespace;
+                    var methodStartPosition = memberStartPosition;
 
                     // Read the name of the next class member.
                     // This will start with 'static', 'get', 'set', 'constructor' or a name.
@@ -3701,7 +3738,10 @@ namespace Jurassic.Compiler
                             this.nextToken == PunctuatorToken.Semicolon || this.nextToken == PunctuatorToken.RightBrace)
                             memberName = new PropertyName("static");
                         else
+                        {
+                            methodStartPosition = this.PositionAfterWhitespace;
                             memberName = ReadPropertyName(PropertyNameContext.AfterStatic).WithFlags(PropertyNameFlags.Static);
+                        }
                     }
                     else
                         memberName = ReadPropertyName(PropertyNameContext.ClassBody);
@@ -3735,7 +3775,7 @@ namespace Jurassic.Compiler
                         functionType: FunctionDeclarationType.Declaration,
                         parentScope: this.currentScope,
                         name: memberName,
-                        startPosition: memberStartPosition,
+                        startPosition: methodStartPosition,
                         codeContext: parserContext,
                         isGenerator: memberName.IsGenerator,
                         isAsync: memberName.IsAsync);
@@ -3779,7 +3819,11 @@ namespace Jurassic.Compiler
                 foreach (var name in privateNames.DeclaredNames)
                     scope.DeclareVariable(KeywordToken.Const, name);
 
-                return new ClassExpression(this.currentScope, className, extends, constructor, members, privateNames.DeclaredNames);
+                return new ClassExpression(this.currentScope, className, extends, constructor, members, privateNames.DeclaredNames)
+                {
+                    SourceText = GetSourceText(startPosition, new SourceCodePosition(this.PositionAfterWhitespace.Line,
+                        this.PositionAfterWhitespace.Column + 1, this.PositionAfterWhitespace.Offset + 1)),
+                };
 
             }
         }
