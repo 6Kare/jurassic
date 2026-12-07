@@ -266,6 +266,20 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Indicates whether this object has a named (non-element) property whose key is an
+        /// array index.
+        /// </summary>
+        internal bool HasArrayIndexNamedProperty
+        {
+            get
+            {
+                // Array indices are ordered before every other key.
+                var keys = this.schema.GetOrderedPropertyNames();
+                return keys.Length > 0 && ArrayInstance.ParseArrayIndex(keys[0]) != uint.MaxValue;
+            }
+        }
+
+        /// <summary>
         /// Gets an enumerable list of every property name associated with this object.
         /// Does not include properties in the prototype chain.
         /// </summary>

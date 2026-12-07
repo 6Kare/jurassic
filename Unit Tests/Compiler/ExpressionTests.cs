@@ -1862,11 +1862,11 @@ namespace UnitTests
             Assert.AreEqual(double.PositiveInfinity, Evaluate("(-0.5) ** -Infinity"));
             Assert.AreEqual(double.PositiveInfinity, Evaluate("Infinity ** 1"));
             Assert.AreEqual(0, Evaluate("Infinity ** -1"));
-            Assert.AreEqual(double.NegativeInfinity, Evaluate("-Infinity ** 1"));
-            Assert.AreEqual(double.PositiveInfinity, Evaluate("-Infinity ** 2"));
+            Assert.AreEqual(double.NegativeInfinity, Evaluate("(-Infinity) ** 1"));
+            Assert.AreEqual(double.PositiveInfinity, Evaluate("(-Infinity) ** 2"));
             Assert.AreEqual(0, Evaluate("(-Infinity) ** -1"));
             Assert.AreEqual(true, Evaluate("Object.is((-Infinity) ** -1, -0)"));
-            Assert.AreEqual(0, Evaluate("-Infinity ** -2"));
+            Assert.AreEqual(0, Evaluate("(-Infinity) ** -2"));
             Assert.AreEqual(0, Evaluate("0 ** 1"));
             Assert.AreEqual(double.PositiveInfinity, Evaluate("0 ** -1"));
             Assert.AreEqual(-0, Evaluate("(-0) ** 1"));
@@ -1876,6 +1876,11 @@ namespace UnitTests
             Assert.AreEqual(double.PositiveInfinity, Evaluate("(-0) ** -2"));
             Assert.AreEqual(double.NaN, Evaluate("(-1) ** 1.5"));
             Assert.AreEqual(double.NaN, Evaluate("(-1) ** -1.5"));
+
+            // A unary operator cannot be used directly before the base of an exponentiation.
+            Assert.AreEqual(-4, Evaluate("-(2 ** 2)"));
+            Assert.AreEqual("SyntaxError: Unary operator used immediately before exponentiation expression. Parentheses must be used to disambiguate operator precedence.", EvaluateExceptionMessage("-2 ** 2"));
+            Assert.AreEqual("SyntaxError: Unary operator used immediately before exponentiation expression. Parentheses must be used to disambiguate operator precedence.", EvaluateExceptionMessage("typeof 2 ** 2"));
         }
 
         [TestMethod]

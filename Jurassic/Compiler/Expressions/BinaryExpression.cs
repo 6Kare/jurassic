@@ -886,6 +886,24 @@ namespace Jurassic.Compiler
                 }
             }
 
+            // The base of ** cannot be a unary expression without parentheses, e.g. "-a ** b".
+            if (this.OperatorType == OperatorType.Exponentiation && this.OperandCount == 2 &&
+                this.GetRawOperand(0) is OperatorExpression baseOperand)
+            {
+                switch (baseOperand.OperatorType)
+                {
+                    case OperatorType.Plus:
+                    case OperatorType.Minus:
+                    case OperatorType.LogicalNot:
+                    case OperatorType.BitwiseNot:
+                    case OperatorType.Typeof:
+                    case OperatorType.Void:
+                    case OperatorType.Delete:
+                    case OperatorType.Await:
+                        throw new SyntaxErrorException("Unary operator used immediately before exponentiation expression. Parentheses must be used to disambiguate operator precedence.", lineNumber, sourcePath);
+                }
+            }
+
             // An arrow function cannot be the operand of a binary operator, e.g. "a in () => {}".
             for (int i = 0; i < this.OperandCount; i++)
             {

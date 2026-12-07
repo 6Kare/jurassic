@@ -970,32 +970,24 @@ namespace Jurassic.Library
         public static object Pop(ObjectInstance thisObj)
         {
             // If the "this" object is an array, use the fast version of this method.
-            if (thisObj is ArrayInstance array && !array.hasSpecialElements)
+            if (thisObj is ArrayInstance array && array.CanUseFastPath)
                 return array.Pop();
 
             // Get the length of the array.
-            uint arrayLength = GetLength(thisObj);
+            double length = GetLengthOfArrayLike(thisObj);
 
             // Return undefined if the array is empty.
-            if (arrayLength == 0)
+            if (length == 0)
             {
-                SetLength(thisObj, 0);
+                SetLengthOrThrow(thisObj, 0);
                 return Undefined.Value;
             }
 
-            // Decrement the array length.
-            arrayLength -= 1;
-
-            // Get the last element of the array.
-            var lastElement = thisObj[arrayLength];
-
-            // Remove the last element from the array.
-            thisObj.Delete(arrayLength, true);
-
-            // Update the length.
-            SetLength(thisObj, arrayLength);
-
-            // Return the last element.
+            // Get and remove the last element, then update the length.
+            double newLength = length - 1;
+            var lastElement = GetElement(thisObj, newLength);
+            DeleteElementOrThrow(thisObj, newLength);
+            SetLengthOrThrow(thisObj, newLength);
             return lastElement;
         }
 
@@ -1005,7 +997,7 @@ namespace Jurassic.Library
         /// <returns> The last element from the array. </returns>
         public object Pop()
         {
-            if (this.hasSpecialElements)
+            if (!this.CanModifyDirectly)
                 return Pop((ObjectInstance)this);
 
             // Return undefined if the array is empty.
@@ -1060,39 +1052,19 @@ namespace Jurassic.Library
         public static double Push(ObjectInstance thisObj, params object[] items)
         {
             // If the "this" object is an array, use the fast version of this method.
-            if (thisObj is ArrayInstance array && !array.hasSpecialElements && items.Length == 1)
+            if (thisObj is ArrayInstance array && array.CanUseFastPath && items.Length == 1)
                 return array.Push(items[0]);
 
             // Get the length of the array.
-            uint arrayLength = GetLength(thisObj);
+            double length = GetLengthOfArrayLike(thisObj);
+            if (length + items.Length > MaxArrayLikeLength)
+                throw new JavaScriptException(ErrorType.TypeError, "Array.prototype.push: the new length exceeds 2^53 - 1.");
 
-            if (arrayLength > uint.MaxValue - items.Length)
-            {
-                // Even though attempting to push more items than can fit in the array raises an
-                // error, the items are still pushed correctly (but the length is stuck at the
-                // maximum).
-                double arrayLength2 = arrayLength;
-                for (int i = 0; i < items.Length; i++)
-                {
-                    // Append the new item to the array.
-                    thisObj.SetPropertyValue((arrayLength2++).ToString(), items[i], thisObj, throwOnError: true);
-                }
-                SetLength(thisObj, uint.MaxValue);
-                throw new JavaScriptException(ErrorType.RangeError, "Invalid array length");
-            }
-
-            // For each item to append.
+            // Append the items, then update the length.
             for (int i = 0; i < items.Length; i++)
-            {
-                // Append the new item to the array.
-                thisObj.SetPropertyValue(arrayLength ++, items[i], thisObj, throwOnError: true);
-            }
-
-            // Update the length property.
-            SetLength(thisObj, arrayLength);
-
-            // Return the new length.
-            return (double)arrayLength;
+                SetElementOrThrow(thisObj, length++, items[i]);
+            SetLengthOrThrow(thisObj, length);
+            return length;
         }
 
         /// <summary>
@@ -1101,7 +1073,7 @@ namespace Jurassic.Library
         /// <param name="item"> The item to append to the array. </param>
         public int Push(object item)
         {
-            if (this.hasSpecialElements)
+            if (!this.CanModifyDirectly)
                 return (int)Push((ObjectInstance)this, item);
 
             if (this.length == uint.MaxValue)
@@ -1142,35 +1114,25 @@ namespace Jurassic.Library
         public static object Shift(ObjectInstance thisObj)
         {
             // Get the length of the array.
-            uint arrayLength = GetLength(thisObj);
+            double length = GetLengthOfArrayLike(thisObj);
 
             // Return undefined if the array is empty.
-            if (arrayLength == 0)
+            if (length == 0)
             {
-                SetLength(thisObj, 0);
+                SetLengthOrThrow(thisObj, 0);
                 return Undefined.Value;
             }
 
             // Get the first element.
-            var firstElement = thisObj[0];
+            var firstElement = GetElement(thisObj, 0);
 
             // Shift all the other elements down one place.
-            for (uint i = 1; i < arrayLength; i++)
-            {
-                object elementValue = thisObj.GetPropertyValue(i);
-                if (elementValue != null)
-                    thisObj[i - 1] = elementValue;
-                else
-                    thisObj.Delete(i - 1, true);
-            }
+            for (double k = 1; k < length; k++)
+                MoveElement(thisObj, k, k - 1);
 
-            // Delete the last element.
-            thisObj.Delete(arrayLength - 1, true);
-
-            // Update the length property.
-            SetLength(thisObj, arrayLength - 1);
-
-            // Return the first element.
+            // Delete the last element and update the length.
+            DeleteElementOrThrow(thisObj, length - 1);
+            SetLengthOrThrow(thisObj, length - 1);
             return firstElement;
         }
 
@@ -1179,13 +1141,9 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="thisObj"> The array that is being operated on. </param>
         /// <returns> An array containing the deleted elements, if any. </returns>
-        [JSInternalFunction(Name = "splice", Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject, Length = 2)]
         public static ObjectInstance Splice(ObjectInstance thisObj)
         {
-            // If the number of actual arguments is 0, then
-            //     Let insertCount be 0.
-            //     Let actualDeleteCount be 0.
-            return Splice(thisObj, 0, 0);
+            return SpliceJS(thisObj);
         }
 
         /// <summary>
@@ -1194,13 +1152,9 @@ namespace Jurassic.Library
         /// <param name="thisObj"> The array that is being operated on. </param>
         /// <param name="start"> The index to start deleting from. </param>
         /// <returns> An array containing the deleted elements, if any. </returns>
-        [JSInternalFunction(Name = "splice", Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject, Length = 2)]
         public static ObjectInstance Splice(ObjectInstance thisObj, int start)
         {
-            // Else if the number of actual arguments is 1, then
-            //     Let insertCount be 0.
-            //     Let actualDeleteCount be len – actualStart.
-            return Splice(thisObj, start, int.MaxValue);
+            return SpliceJS(thisObj, start);
         }
 
         /// <summary>
@@ -1211,53 +1165,99 @@ namespace Jurassic.Library
         /// <param name="deleteCount"> The number of elements to delete. </param>
         /// <param name="items"> The items to insert. </param>
         /// <returns> An array containing the deleted elements, if any. </returns>
-        [JSInternalFunction(Name = "splice", Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject, Length = 2)]
         public static ObjectInstance Splice(ObjectInstance thisObj, int start, int deleteCount, params object[] items)
         {
-            // Get the length of the array.
-            uint arrayLength = GetLength(thisObj);
+            var args = new object[items.Length + 2];
+            args[0] = start;
+            args[1] = deleteCount;
+            Array.Copy(items, 0, args, 2, items.Length);
+            return SpliceJS(thisObj, args);
+        }
 
-            // This method only supports arrays of length up to 2^31-1.
-            if (arrayLength > int.MaxValue)
-                throw new JavaScriptException(ErrorType.RangeError, "The array is too long");
-
-            // Fix the arguments so they are positive and within the bounds of the array.
-            if (start < 0)
-                start = Math.Max((int)arrayLength + start, 0);
+        /// <summary>
+        /// Deletes a range of elements from the array and optionally inserts new elements
+        /// (the JavaScript entry point: start, deleteCount, items...).
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="args"> The start index, the number of elements to delete and the items
+        /// to insert; each is optional. </param>
+        /// <returns> An array containing the deleted elements, if any. </returns>
+        [JSInternalFunction(Name = "splice", Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject, Length = 2)]
+        private static ObjectInstance SpliceJS(ObjectInstance thisObj, params object[] args)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            double actualStart = RelativeIndex(args.Length > 0 ? args[0] : Undefined.Value, length);
+            int itemCount = Math.Max(args.Length - 2, 0);
+            double actualDeleteCount;
+            if (args.Length == 0)
+                actualDeleteCount = 0;
+            else if (args.Length == 1)
+                actualDeleteCount = length - actualStart;
             else
-                start = Math.Min(start, (int)arrayLength);
-            deleteCount = Math.Min(Math.Max(deleteCount, 0), (int)arrayLength - start);
+                actualDeleteCount = Math.Min(Math.Max(ToIntegerOrInfinity(args[1]), 0), length - actualStart);
+            if (length + itemCount - actualDeleteCount > MaxArrayLikeLength)
+                throw new JavaScriptException(ErrorType.TypeError, "Array.prototype.splice: the new length exceeds 2^53 - 1.");
 
-            // Get the deleted items.
-            object[] deletedItems = new object[deleteCount];
+            // Copy the deleted elements to a new array.
+            var deleted = ArraySpeciesCreate(thisObj, actualDeleteCount);
+            double newLength = length - actualDeleteCount + itemCount;
+            if (thisObj is ArrayInstance array && array.CanUseFastPath && !array.denseMayContainHoles &&
+                deleted is ArrayInstance deletedArray && deletedArray.GetType() == typeof(ArrayInstance) &&
+                !deletedArray.hasSpecialElements && deletedArray.IsExtensible && deletedArray.lengthWritable &&
+                deletedArray != array && newLength <= int.MaxValue)
+            {
+                // Fast path: a dense array without holes, accessors or read-only elements.
+                array.SpliceDense((int)actualStart, (int)actualDeleteCount, args, itemCount, deletedArray);
+                return deleted;
+            }
+            for (double k = 0; k < actualDeleteCount; k++)
+            {
+                object element = GetElementIfPresent(thisObj, actualStart + k);
+                if (element != null)
+                    CreateDataPropertyOrThrow(deleted, k, element);
+            }
+            SetLengthOrThrow(deleted, actualDeleteCount);
+
+            // Move the elements after the deleted ones.
+            if (itemCount < actualDeleteCount)
+            {
+                for (double k = actualStart; k < length - actualDeleteCount; k++)
+                    MoveElement(thisObj, k + actualDeleteCount, k + itemCount);
+                for (double k = length; k > newLength; k--)
+                    DeleteElementOrThrow(thisObj, k - 1);
+            }
+            else if (itemCount > actualDeleteCount)
+            {
+                for (double k = length - actualDeleteCount; k > actualStart; k--)
+                    MoveElement(thisObj, k + actualDeleteCount - 1, k + itemCount - 1);
+            }
+
+            // Insert the new elements and update the length.
+            for (int i = 0; i < itemCount; i++)
+                SetElementOrThrow(thisObj, actualStart + i, args[i + 2]);
+            SetLengthOrThrow(thisObj, newLength);
+            return deleted;
+        }
+
+        /// <summary>
+        /// Implements splice for a dense array without holes, accessors or read-only elements.
+        /// </summary>
+        private void SpliceDense(int start, int deleteCount, object[] args, int itemCount, ArrayInstance deleted)
+        {
+            int length = (int)this.length;
             for (int i = 0; i < deleteCount; i++)
-                deletedItems[i] = thisObj[(uint)(start + i)];
+                deleted.StoreElement((uint)i, this.dense[start + i]);
+            deleted.TrySetLength((uint)deleteCount, throwOnError: true);
 
-            // Move the trailing elements.
-            int offset = items.Length - deleteCount;
-            int newLength = (int)arrayLength + offset;
-            if (deleteCount > items.Length)
-            {
-                for (int i = start + items.Length; i < newLength; i++)
-                    thisObj[(uint)i] = thisObj[(uint)(i - offset)];
-
-                // Delete the trailing elements.
-                for (int i = newLength; i < arrayLength; i++)
-                    thisObj.Delete((uint)i, true);
-            }
-            else
-            {
-                for (int i = newLength - 1; i >= start + items.Length; i--)
-                    thisObj[(uint)i] = thisObj[(uint)(i - offset)];
-            }
-            SetLength(thisObj, (uint)newLength);
-
-            // Insert the new elements.
-            for (int i = 0; i < items.Length; i++)
-                thisObj[(uint)(start + i)] = items[i];
-
-            // Return the deleted items.
-            return new ArrayInstanceAdapter(thisObj).ConstructArray(deletedItems);
+            int newLength = length - deleteCount + itemCount;
+            if (newLength > this.dense.Length)
+                ResizeDenseArray((uint)Math.Max((long)this.dense.Length * 2 + 10, newLength), this.length);
+            Array.Copy(this.dense, start + deleteCount, this.dense, start + itemCount, length - start - deleteCount);
+            for (int i = 0; i < itemCount; i++)
+                this.dense[start + i] = args[i + 2];
+            for (int i = newLength; i < length; i++)
+                this.dense[i] = null;
+            this.length = (uint)newLength;
         }
 
         /// <summary>
@@ -1266,12 +1266,23 @@ namespace Jurassic.Library
         /// <param name="thisObj"> The array that is being operated on. </param>
         /// <param name="items"> The items to prepend. </param>
         /// <returns> The new length of the array. </returns>
-        [JSInternalFunction(Name = "unshift", Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject)]
         public static uint Unshift(ObjectInstance thisObj, params object[] items)
+        {
+            return (uint)UnshiftJS(thisObj, items);
+        }
+
+        /// <summary>
+        /// Prepends the given items to the start of the array (the JavaScript entry point).
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="items"> The items to prepend. </param>
+        /// <returns> The new length of the array. </returns>
+        [JSInternalFunction(Name = "unshift", Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject)]
+        private static double UnshiftJS(ObjectInstance thisObj, params object[] items)
         {
             // If the "this" object is an array and the array is dense, use the fast version of this method.
             var array = thisObj as ArrayInstance;
-            if (array != null && array.dense != null && !array.hasSpecialElements)
+            if (array != null && array.dense != null && array.CanUseFastPath)
             {
                 // Dense arrays are supported up to 2^32-1.
                 if (array.length + items.Length > int.MaxValue)
@@ -1303,26 +1314,56 @@ namespace Jurassic.Library
                 return array.length;
             }
 
-            // Get the length of the array.
-            uint arrayLength = GetLength(thisObj);
+            // If the array is sparse, shift the existing elements without visiting the holes.
+            if (array != null && array.sparse != null && array.CanUseFastPath && items.Length > 0)
+            {
+                var shifted = new SparseArray();
+                var overflow = new List<KeyValuePair<double, object>>();
+                foreach (var range in array.sparse.Ranges)
+                {
+                    for (int i = 0; i < range.Length; i++)
+                    {
+                        var value = range.Array[i];
+                        if (value == null)
+                            continue;
+                        double index = (double)range.StartIndex + i + items.Length;
+                        if (index < uint.MaxValue)
+                            shifted[(uint)index] = value;
+                        else
+                            overflow.Add(new KeyValuePair<double, object>(index, value));
+                    }
+                }
+                array.sparse = shifted;
+                for (int i = 0; i < items.Length; i++)
+                    shifted[(uint)i] = items[i];
 
-            // This method supports arrays of length up to 2^32-1.
-            if (uint.MaxValue - arrayLength < items.Length)
-                throw new JavaScriptException(ErrorType.RangeError, "Invalid array length");
+                // Indices of 2^32-1 and above are ordinary properties (and the length update
+                // below then throws a RangeError).
+                foreach (var pair in overflow)
+                    array.SetPropertyValue(IndexToKey(pair.Key), pair.Value, array, throwOnError: true);
+
+                double newArrayLength = (double)array.length + items.Length;
+                SetLengthOrThrow(array, newArrayLength);
+                return newArrayLength;
+            }
+
+            // Get the length of the array.
+            double length = GetLengthOfArrayLike(thisObj);
+            if (items.Length > 0)
+            {
+                if (length + items.Length > MaxArrayLikeLength)
+                    throw new JavaScriptException(ErrorType.TypeError, "Array.prototype.unshift: the new length exceeds 2^53 - 1.");
+
+                // Shift all the items up, then prepend the new items.
+                for (double k = length; k > 0; k--)
+                    MoveElement(thisObj, k - 1, k + items.Length - 1);
+                for (int i = 0; i < items.Length; i++)
+                    SetElementOrThrow(thisObj, i, items[i]);
+            }
 
             // Update the length property.
-            SetLength(thisObj, arrayLength + (uint)items.Length);
-
-            // Shift all the items up.
-            for (int i = (int)arrayLength - 1; i >= 0; i--)
-                thisObj[(uint)(i + items.Length)] = thisObj[(uint)i];
-
-            // Prepend the new items.
-            for (uint i = 0; i < items.Length; i++)
-                thisObj.SetPropertyValue(i, items[i], thisObj, throwOnError: true);
-
-            // Return the new length of the array.
-            return arrayLength + (uint)items.Length;
+            SetLengthOrThrow(thisObj, length + items.Length);
+            return length + items.Length;
         }
 
         /// <summary>
@@ -1472,7 +1513,33 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "reverse", Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject)]
         public static ObjectInstance Reverse(ObjectInstance thisObj)
         {
-            return new ArrayInstanceAdapter(thisObj).Reverse();
+            if (thisObj is ArrayInstance)
+                return new ArrayInstanceAdapter(thisObj).Reverse();
+
+            double length = GetLengthOfArrayLike(thisObj);
+            double middle = Math.Floor(length / 2);
+            for (double lower = 0; lower != middle; lower++)
+            {
+                double upper = length - lower - 1;
+                object lowerValue = GetElementIfPresent(thisObj, lower);
+                object upperValue = GetElementIfPresent(thisObj, upper);
+                if (lowerValue != null && upperValue != null)
+                {
+                    SetElementOrThrow(thisObj, lower, upperValue);
+                    SetElementOrThrow(thisObj, upper, lowerValue);
+                }
+                else if (upperValue != null)
+                {
+                    SetElementOrThrow(thisObj, lower, upperValue);
+                    DeleteElementOrThrow(thisObj, upper);
+                }
+                else if (lowerValue != null)
+                {
+                    DeleteElementOrThrow(thisObj, lower);
+                    SetElementOrThrow(thisObj, upper, lowerValue);
+                }
+            }
+            return thisObj;
         }
 
         /// <summary>
@@ -1486,10 +1553,46 @@ namespace Jurassic.Library
         /// <paramref name="end"/> is less than or equal to <paramref name="start"/> then an empty
         /// array is returned. </param>
         /// <returns> A section of an array. </returns>
-        [JSInternalFunction(Name = "slice", Flags = JSFunctionFlags.HasThisObject, Length = 2)]
         public static ObjectInstance Slice(ObjectInstance thisObj, int start, int end = int.MaxValue)
         {
-            return new ArrayInstanceAdapter(thisObj).Slice(start, end);
+            return SliceJS(thisObj, start, end == int.MaxValue ? Undefined.Value : end);
+        }
+
+        /// <summary>
+        /// Returns a section of an array (the JavaScript entry point).
+        /// </summary>
+        /// <param name="thisObj"> The array that is being operated on. </param>
+        /// <param name="start"> The index of the first element in the section. </param>
+        /// <param name="end"> The index of the element just past the last element in the section. </param>
+        /// <returns> A section of an array. </returns>
+        [JSInternalFunction(Name = "slice", Flags = JSFunctionFlags.HasThisObject, Length = 2)]
+        private static ObjectInstance SliceJS(ObjectInstance thisObj, object start = null, object end = null)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            double k = RelativeIndex(start ?? Undefined.Value, length);
+            double final = end == null || end == Undefined.Value ? length : RelativeIndex(end, length);
+            double count = Math.Max(final - k, 0);
+            var result = ArraySpeciesCreate(thisObj, count);
+            if (thisObj is ArrayInstance array && array.CanUseFastPath && !array.denseMayContainHoles &&
+                result is ArrayInstance resultArray && resultArray.GetType() == typeof(ArrayInstance) &&
+                !resultArray.hasSpecialElements && resultArray.IsExtensible && resultArray.lengthWritable &&
+                resultArray != array && final <= array.length)
+            {
+                // Fast path: a dense array without holes, accessors or read-only elements.
+                for (int i = 0; i < count; i++)
+                    resultArray.StoreElement((uint)i, array.dense[(int)k + i]);
+                resultArray.TrySetLength((uint)count, throwOnError: true);
+                return result;
+            }
+            double n = 0;
+            for (; k < final; k++, n++)
+            {
+                object element = GetElementIfPresent(thisObj, k);
+                if (element != null)
+                    CreateDataPropertyOrThrow(result, n, element);
+            }
+            SetLengthOrThrow(result, n);
+            return result;
         }
 
         /// <summary>
@@ -2495,6 +2598,117 @@ namespace Jurassic.Library
                 throw new JavaScriptException(ErrorType.RangeError, "Invalid array length.");
             uint arrayLength = (uint)length;
             return new ArrayInstance(engine.Array.InstancePrototype, arrayLength, arrayLength);
+        }
+
+        /// <summary>
+        /// Indicates whether the array methods can operate on this array directly: no element
+        /// has an accessor or special attributes, the length is writable, the array is
+        /// extensible and no prototype has elements (which holes would expose).
+        /// </summary>
+        private bool CanUseFastPath
+        {
+            get { return this.CanModifyDirectly && PrototypeChainHasNoElements(this.Prototype); }
+        }
+
+        /// <summary>
+        /// Indicates whether the elements and length of this array can be changed directly: no
+        /// element has an accessor or special attributes, the length is writable and the array
+        /// is extensible. Used by the C# helpers that append to arrays (for example while
+        /// building a new array), which define elements rather than assign them.
+        /// </summary>
+        private bool CanModifyDirectly
+        {
+            get { return !this.hasSpecialElements && this.lengthWritable && this.IsExtensible; }
+        }
+
+        /// <summary>
+        /// Indicates whether the array has at least one element (holes do not count).
+        /// </summary>
+        private bool HasElements()
+        {
+            if (this.dense != null)
+            {
+                for (uint i = 0; i < this.length; i++)
+                    if (this.dense[i] != null)
+                        return true;
+                return false;
+            }
+            foreach (var range in this.sparse.Ranges)
+                for (int i = 0; i < range.Length; i++)
+                    if (range.Array[i] != null)
+                        return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Indicates whether no object in the given prototype chain has an array index property.
+        /// Returns <c>false</c> for objects that cannot be checked cheaply.
+        /// </summary>
+        private static bool PrototypeChainHasNoElements(ObjectInstance prototype)
+        {
+            for (var obj = prototype; obj != null; obj = obj.Prototype)
+            {
+                if (obj is ArrayInstance array)
+                {
+                    // Deleting elements does not shrink the length, so look for actual elements.
+                    if (array.length != 0 && array.HasElements())
+                        return false;
+                }
+                else if (obj.GetType() != typeof(ObjectInstance) || obj.HasArrayIndexNamedProperty)
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Converts a relative index argument (negative values count from the end) to an index
+        /// between 0 and the given length.
+        /// </summary>
+        private static double RelativeIndex(object value, double length)
+        {
+            double relative = ToIntegerOrInfinity(value);
+            if (relative < 0)
+                return Math.Max(length + relative, 0);
+            return Math.Min(relative, length);
+        }
+
+        /// <summary>
+        /// Copies the element at one index to another, or deletes the target if the source does
+        /// not exist (a step of shift, unshift and splice).
+        /// </summary>
+        private static void MoveElement(ObjectInstance obj, double from, double to)
+        {
+            object value = GetElementIfPresent(obj, from);
+            if (value != null)
+                SetElementOrThrow(obj, to, value);
+            else
+                DeleteElementOrThrow(obj, to);
+        }
+
+        /// <summary>
+        /// Implements DeletePropertyOrThrow for an array index.
+        /// </summary>
+        private static void DeleteElementOrThrow(ObjectInstance obj, double index)
+        {
+            if (obj is ArrayInstance && index < uint.MaxValue)
+                obj.Delete((uint)index, throwOnError: true);
+            else
+                obj.Delete(IndexToKey(index), throwOnError: true);
+        }
+
+        /// <summary>
+        /// Sets the length property of an array-like object, throwing if that fails.
+        /// </summary>
+        private static void SetLengthOrThrow(ObjectInstance obj, double length)
+        {
+            if (obj is ArrayInstance array)
+            {
+                if (length > uint.MaxValue)
+                    throw new JavaScriptException(ErrorType.RangeError, "Invalid array length.");
+                array.TrySetLength((uint)length, throwOnError: true);
+            }
+            else
+                obj.SetPropertyValue("length", length, obj, throwOnError: true);
         }
 
         /// <summary>

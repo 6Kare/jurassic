@@ -657,7 +657,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "toLocaleLowerCase", Flags = JSFunctionFlags.HasThisObject)]
         public static string ToLocaleLowerCase(string thisObject)
         {
-            return thisObject.ToLower();
+            return ApplyFinalSigma(thisObject, thisObject.ToLower());
         }
 
         /// <summary>
@@ -678,7 +678,109 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "toLowerCase", Flags = JSFunctionFlags.HasThisObject)]
         public static string ToLowerCase(string thisObject)
         {
-            return thisObject.ToLowerInvariant();
+            return ApplyFinalSigma(thisObject, thisObject.ToLowerInvariant());
+        }
+
+        /// <summary>
+        /// Applies the Final_Sigma rule of the Unicode special casing: a capital sigma at the end
+        /// of a word lowercases to final sigma (U+03C2) instead of U+03C3.
+        /// </summary>
+        /// <param name="original"> The string before lowercasing. </param>
+        /// <param name="lower"> The lowercased string (same length as <paramref name="original"/>). </param>
+        /// <returns> The lowercased string with the final sigmas. </returns>
+        private static string ApplyFinalSigma(string original, string lower)
+        {
+            if (original.IndexOf('\u03A3') < 0 || lower.Length != original.Length)
+                return lower;
+            char[] result = null;
+            for (int i = 0; i < original.Length; i++)
+            {
+                if (original[i] == '\u03A3' && IsFinalSigma(original, i))
+                {
+                    if (result == null)
+                        result = lower.ToCharArray();
+                    result[i] = '\u03C2';
+                }
+            }
+            return result == null ? lower : new string(result);
+        }
+
+        /// <summary>
+        /// Determines whether the capital sigma at the given index is preceded by a cased letter
+        /// and not followed by one, ignoring case-ignorable characters in between.
+        /// </summary>
+        private static bool IsFinalSigma(string s, int index)
+        {
+            int i = index - 1;
+            while (i >= 0)
+            {
+                int start = i > 0 && char.IsLowSurrogate(s[i]) && char.IsHighSurrogate(s[i - 1]) ? i - 1 : i;
+                if (!IsCaseIgnorable(s, start))
+                {
+                    if (!IsCased(s, start))
+                        return false;
+                    break;
+                }
+                i = start - 1;
+            }
+            if (i < 0)
+                return false;
+            i = index + 1;
+            while (i < s.Length)
+            {
+                if (!IsCaseIgnorable(s, i))
+                    return !IsCased(s, i);
+                i += char.IsHighSurrogate(s[i]) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]) ? 2 : 1;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Approximates the Unicode Cased property: uppercase, lowercase and titlecase letters.
+        /// </summary>
+        private static bool IsCased(string s, int index)
+        {
+            var category = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(s, index);
+            return category == System.Globalization.UnicodeCategory.UppercaseLetter ||
+                category == System.Globalization.UnicodeCategory.LowercaseLetter ||
+                category == System.Globalization.UnicodeCategory.TitlecaseLetter;
+        }
+
+        /// <summary>
+        /// Approximates the Unicode Case_Ignorable property: marks, format characters, modifier
+        /// letters and symbols, and the apostrophe, period and colon word-break characters.
+        /// </summary>
+        private static bool IsCaseIgnorable(string s, int index)
+        {
+            switch (s[index])
+            {
+                case '\'':
+                case '.':
+                case ':':
+                case '\u00B7':
+                case '\u0387':
+                case '\u2018':
+                case '\u2019':
+                case '\u2024':
+                case '\u2027':
+                case '\uFE13':
+                case '\uFE52':
+                case '\uFE55':
+                case '\uFF07':
+                case '\uFF0E':
+                case '\uFF1A':
+                    return true;
+            }
+            switch (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(s, index))
+            {
+                case System.Globalization.UnicodeCategory.NonSpacingMark:
+                case System.Globalization.UnicodeCategory.EnclosingMark:
+                case System.Globalization.UnicodeCategory.Format:
+                case System.Globalization.UnicodeCategory.ModifierLetter:
+                case System.Globalization.UnicodeCategory.ModifierSymbol:
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
@@ -706,7 +808,7 @@ namespace Jurassic.Library
             '\x09', '\x0B', '\x0C', '\x20', '\xA0', '\xFEFF',
 
             // Unicode space separator
-            '\u1680', '\u180E', '\u2000', '\u2001',
+            '\u1680', '\u2000', '\u2001',
             '\u2002', '\u2003', '\u2004', '\u2005',
             '\u2006', '\u2007', '\u2008', '\u2009',
             '\u200A', '\u202F', '\u205F', '\u3000', 

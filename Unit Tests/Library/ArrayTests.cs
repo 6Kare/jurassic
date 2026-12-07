@@ -868,8 +868,8 @@ namespace UnitTests
             Assert.AreEqual("3,1,,9,,,,,,,", Evaluate("array.toString()"));
             Assert.AreEqual(false, Evaluate("array.hasOwnProperty(2)"));
 
-            // Check that elements from the prototype are copied into the array
-            // (holes are created using Array.prototype.length).
+            // Without arguments, unshift only sets the length: elements from the prototype are
+            // not copied into the array.
             Evaluate("var array = [1]; array.length = 3");
             Evaluate("Array.prototype[0] = 'one'");
             Evaluate("Array.prototype[2] = 'three'");
@@ -880,7 +880,7 @@ namespace UnitTests
                 Assert.AreEqual("1,,three", Evaluate("array.toString()"));
                 Assert.AreEqual(true, Evaluate("array.hasOwnProperty(0)"));
                 Assert.AreEqual(false, Evaluate("array.hasOwnProperty(1)"));
-                Assert.AreEqual(true, Evaluate("array.hasOwnProperty(2)"));
+                Assert.AreEqual(false, Evaluate("array.hasOwnProperty(2)"));
             }
             finally
             {
@@ -888,7 +888,7 @@ namespace UnitTests
                 Evaluate("delete Array.prototype[2]");
             }
 
-            // Check that elements from the prototype are copied into the array.
+            // Without arguments, unshift does not copy elements from the prototype.
             // (holes are created using [] syntax).
             Evaluate("var array = [1,,,];");
             Evaluate("Array.prototype[0] = 'one'");
@@ -900,7 +900,7 @@ namespace UnitTests
                 Assert.AreEqual("1,,three", Evaluate("array.toString()"));
                 Assert.AreEqual(true, Evaluate("array.hasOwnProperty(0)"));
                 Assert.AreEqual(false, Evaluate("array.hasOwnProperty(1)"));
-                Assert.AreEqual(true, Evaluate("array.hasOwnProperty(2)"));
+                Assert.AreEqual(false, Evaluate("array.hasOwnProperty(2)"));
             }
             finally
             {
@@ -908,7 +908,7 @@ namespace UnitTests
                 Evaluate("delete Array.prototype[2]");
             }
 
-            // Check that elements from the prototype are copied into the array.
+            // Without arguments, unshift does not copy elements from the prototype.
             // (holes are created using delete).
             Evaluate("var array = [1,2,3]; delete array[1]; delete array[2]");
             Evaluate("Array.prototype[0] = 'one'");
@@ -920,7 +920,7 @@ namespace UnitTests
                 Assert.AreEqual("1,,three", Evaluate("array.toString()"));
                 Assert.AreEqual(true, Evaluate("array.hasOwnProperty(0)"));
                 Assert.AreEqual(false, Evaluate("array.hasOwnProperty(1)"));
-                Assert.AreEqual(true, Evaluate("array.hasOwnProperty(2)"));
+                Assert.AreEqual(false, Evaluate("array.hasOwnProperty(2)"));
             }
             finally
             {

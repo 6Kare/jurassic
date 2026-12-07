@@ -12,19 +12,19 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(45)
+			return new List<PropertyNameAndValue>(43)
 			{
 				new PropertyNameAndValue("concat", new ClrStubFunction(engine, "concat", 1, __STUB__Concat), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("pop", new ClrStubFunction(engine, "pop", 0, __STUB__Pop), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("push", new ClrStubFunction(engine, "push", 1, __STUB__Push), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("shift", new ClrStubFunction(engine, "shift", 0, __STUB__Shift), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("splice", new ClrStubFunction(engine, "splice", 2, __STUB__Splice), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("unshift", new ClrStubFunction(engine, "unshift", 1, __STUB__Unshift), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("splice", new ClrStubFunction(engine, "splice", 2, __STUB__SpliceJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("unshift", new ClrStubFunction(engine, "unshift", 1, __STUB__UnshiftJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("flat", new ClrStubFunction(engine, "flat", 0, __STUB__Flat), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("flatMap", new ClrStubFunction(engine, "flatMap", 1, __STUB__FlatMap), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("join", new ClrStubFunction(engine, "join", 1, __STUB__Join), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("reverse", new ClrStubFunction(engine, "reverse", 0, __STUB__Reverse), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("slice", new ClrStubFunction(engine, "slice", 2, __STUB__Slice), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("slice", new ClrStubFunction(engine, "slice", 2, __STUB__SliceJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("sort", new ClrStubFunction(engine, "sort", 1, __STUB__Sort), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toLocaleString", new ClrStubFunction(engine, "toLocaleString", 0, __STUB__ToLocaleString), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toString", new ClrStubFunction(engine, "toString", 0, __STUB__ToString), PropertyAttributes.NonEnumerable),
@@ -95,33 +95,29 @@ namespace Jurassic.Library
 			return Shift(TypeConverter.ToObject(engine, thisObj));
 		}
 
-		private static object __STUB__Splice(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SpliceJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return Splice(TypeConverter.ToObject(engine, thisObj));
-				case 1:
-					return Splice(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToInteger(args[0]));
-				case 2:
-					return Splice(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), new object[0]);
+					return SpliceJS(TypeConverter.ToObject(engine, thisObj), new object[0]);
 				default:
-					return Splice(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), TypeUtilities.SliceArray(args, 2));
+					return SpliceJS(TypeConverter.ToObject(engine, thisObj), args);
 			}
 		}
 
-		private static object __STUB__Unshift(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__UnshiftJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return Unshift(TypeConverter.ToObject(engine, thisObj), new object[0]);
+					return UnshiftJS(TypeConverter.ToObject(engine, thisObj), new object[0]);
 				default:
-					return Unshift(TypeConverter.ToObject(engine, thisObj), args);
+					return UnshiftJS(TypeConverter.ToObject(engine, thisObj), args);
 			}
 		}
 
@@ -173,18 +169,18 @@ namespace Jurassic.Library
 			return Reverse(TypeConverter.ToObject(engine, thisObj));
 		}
 
-		private static object __STUB__Slice(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__SliceJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return Slice(TypeConverter.ToObject(engine, thisObj), 0, int.MaxValue);
+					return SliceJS(TypeConverter.ToObject(engine, thisObj), null, null);
 				case 1:
-					return Slice(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToInteger(args[0]), int.MaxValue);
+					return SliceJS(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0], null);
 				default:
-					return Slice(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToInteger(args[0]), TypeUtilities.IsUndefined(args[1]) ? int.MaxValue : TypeConverter.ToInteger(args[1]));
+					return SliceJS(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1]);
 			}
 		}
 
