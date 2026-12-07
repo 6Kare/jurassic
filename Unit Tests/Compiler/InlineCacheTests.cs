@@ -1,4 +1,7 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Jurassic;
 
@@ -178,6 +181,104 @@ namespace UnitTests
                     Assert.AreEqual(2001000, engine.GetGlobalValue<int>("result"));
                 }
             });
+        }
+
+        [TestMethod]
+        public void SchemasSharedByEngines()
+        {
+            // Objects with the same properties added in the same order have the same schema in
+            // all engines, built-in objects included.
+            var engine1 = new ScriptEngine();
+            var engine2 = new ScriptEngine();
+            Assert.AreSame(engine1.Math.Schema, engine2.Math.Schema);
+            Assert.AreSame(engine1.Array.InstancePrototype.Schema, engine2.Array.InstancePrototype.Schema);
+            Assert.AreSame(engine1.Global.Schema, engine2.Global.Schema);
+            var o1 = (Jurassic.Library.ObjectInstance)engine1.Evaluate("({ a: 1, b: 'x' })");
+            var o2 = (Jurassic.Library.ObjectInstance)engine2.Evaluate("(function () { var o = {}; o.a = 2; o.b = 'y'; return o; })()");
+            Assert.AreSame(o1.Schema, o2.Schema);
+            engine1.Execute("var g = 1;");
+            engine2.Execute("var g = 2;");
+            Assert.AreSame(engine1.Global.Schema, engine2.Global.Schema);
+        }
+
+        [TestMethod]
+        public void CachesDoNotKeepEnginesAlive()
+        {
+            var script = CompiledScript.Compile(new StringScriptSource(@"
+                class P { m() { return 1; } }
+                var r = 0;
+                for (var i = 0; i < 10; i++) r += new P().m() + Math.abs(-i) + [1, 2].indexOf(2);
+                r"));
+            var engines = new List<WeakReference>();
+            for (int i = 0; i < 20; i++)
+                RunInNewEngine(script, engines);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            foreach (var engine in engines)
+                Assert.IsFalse(engine.IsAlive);
+            GC.KeepAlive(script);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RunInNewEngine(CompiledScript script, List<WeakReference> engines)
+        {
+            var engine = new ScriptEngine();
+            script.Execute(engine);
+            engines.Add(new WeakReference(engine));
+        }
+
+        [TestMethod]
+        public void PrototypesComparedBySchema()
+        {
+            // Two prototypes with the same schema: the property is read from the actual one.
+            Assert.AreEqual("a,b", Evaluate(@"
+                function get(o) { return o.m(); }
+                var p1 = { m: function () { return 'a'; } };
+                var p2 = { m: function () { return 'b'; } };
+                [get(Object.create(p1)), get(Object.create(p2))].join()"));
+
+            // A proxy whose target has the same properties as an ordinary prototype.
+            Assert.AreEqual("a,trap", Evaluate(@"
+                function get(o) { return o.m; }
+                var r = [get(Object.create({ m: 'a' }))];
+                r.push(get(Object.create(new Proxy({ m: 'a' }, { get: function () { return 'trap'; } }))));
+                r.join()"));
+
+            // Property creation with a prototype of the same schema that has a setter.
+            Assert.AreEqual("1,setter", Evaluate(@"
+                function set(o) { o.x = 1; return o; }
+                var a = set(Object.create({ y: 0 }));
+                var log = [];
+                var b = set(Object.create(Object.defineProperty({}, 'x', { set: function () { log.push('setter'); }, configurable: true })));
+                [a.x, log[0]].join()"));
+        }
+
+        [TestMethod]
+        public void LargeObjects()
+        {
+            // Objects with many properties get schemas of their own.
+            Assert.AreEqual("299,301,299,true", Evaluate(@"
+                function make(n) { var o = {}; for (var i = 0; i < n; i++) o['p' + i] = i; return o; }
+                function read(o) { return o.p299; }
+                var a = make(300), b = make(300);
+                b.extra = 1;
+                delete a.p0;
+                [read(a), Object.keys(b).length, read(b), !('p0' in a)].join()"));
+        }
+
+        [TestMethod]
+        public void GlobalLexicalRedeclaration()
+        {
+            // A var that replaces a global let (with the redeclaration option), then another let:
+            // the number of global lexical names does not change.
+            var engine = new ScriptEngine { AllowGlobalLexicalRedeclaration = true };
+            engine.Execute("globalThis.q = 'property'; function readQ() { return q; } readQ();");
+            engine.Execute("let a = 1;");
+            Assert.AreEqual("property", engine.Evaluate("readQ()"));
+            engine.Execute("var a = 2;");
+            engine.Execute("let q = 'let';");
+            Assert.AreEqual("let", engine.Evaluate("readQ()"));
         }
     }
 }

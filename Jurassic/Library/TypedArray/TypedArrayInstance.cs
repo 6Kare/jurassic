@@ -34,6 +34,7 @@ namespace Jurassic.Library
         internal TypedArrayInstance(ObjectInstance prototype, TypedArrayType type, ArrayBufferInstance buffer, int byteOffset, int length)
             : base(prototype)
         {
+            UseExoticSchema();
             this.type = type;
             this.buffer = buffer;
             this.byteOffset = byteOffset;

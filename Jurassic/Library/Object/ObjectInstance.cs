@@ -75,7 +75,7 @@ namespace Jurassic.Library
                 throw new ArgumentNullException(nameof(prototype));
             this.prototype = prototype;
             this.engine = prototype.Engine;
-            this.schema = this.engine.EmptySchema;
+            this.schema = HiddenClassSchema.Empty;
         }
 
         /// <summary>
@@ -89,7 +89,20 @@ namespace Jurassic.Library
                 throw new ArgumentNullException(nameof(engine));
             this.engine = engine;
             this.prototype = prototype;
-            this.schema = engine.EmptySchema;
+            this.schema = HiddenClassSchema.Empty;
+        }
+
+        /// <summary>
+        /// Gives this object, which has no properties yet, the schema of exotic objects: called
+        /// by the constructors of objects whose named properties are not only in their schema
+        /// (proxies, typed arrays, module namespaces), so that a schema of an ordinary object
+        /// never applies to them.
+        /// </summary>
+        private protected void UseExoticSchema()
+        {
+            if (this.schema.NextValueIndex != 0)
+                throw new InvalidOperationException("The object already has properties.");
+            this.schema = HiddenClassSchema.ExoticEmpty;
         }
 
         /// <summary>
@@ -574,7 +587,7 @@ namespace Jurassic.Library
 
         /// <summary>
         /// Gets the value of a property from where the given reference found it for objects of
-        /// the same schema, if it is still there (the prototypes are compared by identity).
+        /// the same schema, if it is still there (the prototypes have the same schemas).
         /// </summary>
         /// <param name="propertyReference"> The property reference. </param>
         /// <param name="value"> The value of the property (a getter is called). </param>
@@ -592,7 +605,7 @@ namespace Jurassic.Library
                         continue;
                     var holder = GetCachedHolder(entry);
                     if (holder == null)
-                        break;
+                        continue;
                     value = holder.propertyValues[entry.Index];
                     if (entry.IsAccessor)
                         value = ((PropertyAccessorValue)value).GetValue(this);
@@ -614,8 +627,8 @@ namespace Jurassic.Library
             if (entries != null)
             {
                 foreach (var entry in entries)
-                    if (entry.Schema == this.schema && entry.NewSchema == null)
-                        return GetCachedHolder(entry) != null;
+                    if (entry.Schema == this.schema && entry.NewSchema == null && GetCachedHolder(entry) != null)
+                        return true;
             }
             return false;
         }
@@ -623,7 +636,7 @@ namespace Jurassic.Library
         /// <summary>
         /// Returns the object that holds the property described by a cache entry for an object
         /// of this schema (this object or one of its next two prototypes), or <c>null</c> if the
-        /// prototypes are not the same any more.
+        /// prototypes do not have the schemas of the entry.
         /// </summary>
         /// <param name="entry"> A cache entry for the schema of this object. </param>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -632,12 +645,12 @@ namespace Jurassic.Library
             if (entry.Depth == 0)
                 return this;
             var holder = this.prototype;
-            if (holder != entry.Prototype1 || holder.schema != entry.Prototype1Schema)
+            if (holder == null || holder.schema != entry.Prototype1Schema)
                 return null;
             if (entry.Depth > 1)
             {
                 holder = holder.prototype;
-                if (holder != entry.Prototype2 || holder.schema != entry.Prototype2Schema)
+                if (holder == null || holder.schema != entry.Prototype2Schema)
                     return null;
             }
             return holder;
@@ -645,8 +658,8 @@ namespace Jurassic.Library
 
         /// <summary>
         /// Sets the value of a property using the cache of the given reference: a writable data
-        /// property of this object, or the creation of a property (if the prototypes are the
-        /// same as when it was cached).
+        /// property of this object, or the creation of a property (if the prototypes have the
+        /// same schemas as when it was cached).
         /// </summary>
         /// <param name="propertyReference"> The property reference. </param>
         /// <param name="value"> The new value. </param>
@@ -667,9 +680,8 @@ namespace Jurassic.Library
                         this.propertyValues[entry.Index] = value ?? Undefined.Value;
                         return true;
                     }
-                    if (entry.NewSchema != null)
-                        return TryAddCachedProperty(entry, value);
-                    return false;
+                    if (entry.NewSchema != null && TryAddCachedProperty(entry, value))
+                        return true;
                 }
             }
             return false;
@@ -677,23 +689,29 @@ namespace Jurassic.Library
 
         /// <summary>
         /// Creates a property as described by a cache entry, if the object is extensible and its
-        /// prototype chain is the one the entry was created for.
+        /// prototype chain has the schemas the entry was created for.
         /// </summary>
         private bool TryAddCachedProperty(PropertyReference.CacheEntry entry, object value)
         {
             if ((this.flags & ObjectFlags.Extensible) == 0)
                 return false;
             var prototype1 = this.prototype;
-            if (prototype1 != entry.Prototype1)
-                return false;
-            if (prototype1 != null)
+            if (prototype1 == null)
+            {
+                if (entry.Prototype1Schema != null)
+                    return false;
+            }
+            else
             {
                 if (prototype1.schema != entry.Prototype1Schema)
                     return false;
                 var prototype2 = prototype1.prototype;
-                if (prototype2 != entry.Prototype2)
-                    return false;
-                if (prototype2 != null && (prototype2.schema != entry.Prototype2Schema || prototype2.prototype != null))
+                if (prototype2 == null)
+                {
+                    if (entry.Prototype2Schema != null)
+                        return false;
+                }
+                else if (prototype2.schema != entry.Prototype2Schema || prototype2.prototype != null)
                     return false;
             }
             this.schema = entry.NewSchema;
@@ -749,7 +767,7 @@ namespace Jurassic.Library
                 {
                     if ((info1.Attributes & PropertyAttributes.IsLengthProperty) == 0)
                     {
-                        propertyReference.AddEntry(PropertyReference.CacheEntry.Inherited(this.schema, info1.Index, info1.IsAccessor, prototype1, null));
+                        propertyReference.AddEntry(PropertyReference.CacheEntry.Inherited(this.schema, info1.Index, info1.IsAccessor, prototype1.schema, null));
                         object value = prototype1.propertyValues[info1.Index];
                         return info1.IsAccessor ? ((PropertyAccessorValue)value).GetValue(this) : value;
                     }
@@ -762,7 +780,7 @@ namespace Jurassic.Library
                         var info2 = prototype2.schema.GetPropertyIndexAndAttributes(propertyReference.Name);
                         if (info2.Exists && (info2.Attributes & PropertyAttributes.IsLengthProperty) == 0)
                         {
-                            propertyReference.AddEntry(PropertyReference.CacheEntry.Inherited(this.schema, info2.Index, info2.IsAccessor, prototype1, prototype2));
+                            propertyReference.AddEntry(PropertyReference.CacheEntry.Inherited(this.schema, info2.Index, info2.IsAccessor, prototype1.schema, prototype2.schema));
                             object value = prototype2.propertyValues[info2.Index];
                             return info2.IsAccessor ? ((PropertyAccessorValue)value).GetValue(this) : value;
                         }
@@ -1038,12 +1056,13 @@ namespace Jurassic.Library
 
             // The property is in the prototype chain or does not exist.  If the assignment creates
             // a property of this object, the change of schema is cached, as long as the prototype
-            // chain has at most two (ordinary) objects.
+            // chain has at most two (ordinary) objects, and the new schema is shared (a schema of a
+            // single object must not be given to others).
             var oldSchema = this.schema;
             var prototype1 = this.prototype;
             var prototype2 = prototype1?.prototype;
             bool result = this.SetPropertyValue(propertyReference.Name, value, thisValue, throwOnError);
-            if (this.schema != oldSchema && this.prototype == prototype1 &&
+            if (this.schema != oldSchema && this.schema.IsShared && oldSchema.IsShared && this.prototype == prototype1 &&
                 (prototype1 == null || (HasOrdinaryNamedProperties(prototype1) && prototype1.prototype == prototype2 &&
                     IsWritableOrMissing(prototype1, propertyReference.Name) &&
                     (prototype2 == null || (HasOrdinaryNamedProperties(prototype2) && prototype2.prototype == null &&
@@ -1051,7 +1070,7 @@ namespace Jurassic.Library
             {
                 var addedInfo = this.schema.GetPropertyIndexAndAttributes(propertyReference.Name);
                 if (addedInfo.Exists && addedInfo.Attributes == PropertyAttributes.FullAccess && addedInfo.Index == this.schema.NextValueIndex - 1)
-                    propertyReference.AddEntry(PropertyReference.CacheEntry.Add(oldSchema, this.schema, addedInfo.Index, prototype1, prototype2));
+                    propertyReference.AddEntry(PropertyReference.CacheEntry.Add(oldSchema, this.schema, addedInfo.Index, prototype1?.schema, prototype2?.schema));
             }
             return result;
         }
@@ -1419,7 +1438,7 @@ namespace Jurassic.Library
                 this.flags |= ObjectFlags.HasIndexedProperties;
 
             // Add a new property to the schema.
-            this.schema = this.schema.AddProperty(key, attributes);
+            this.schema = this.schema.AddProperty(key, attributes, keepShared: this is GlobalObject);
 
             // Check if the value array needs to be resized.
             int propertyIndex = this.schema.NextValueIndex - 1;
@@ -1467,14 +1486,16 @@ namespace Jurassic.Library
 
             if (this.propertyValues.Length < properties.Count())
                 this.propertyValues = new object[properties.Count()];
-            var propertyDictionary = new Dictionary<object, SchemaProperty>(properties.Count());
+            // The schema is found (or created) by following the transitions of the shared
+            // schemas, so that the built-in objects of all engines have the same schemas.
+            var schema = this.schema;
             int nextValueIndex = 0;
             foreach (var property in properties)
             {
-                this.propertyValues[nextValueIndex] = property.Value;
-                propertyDictionary.Add(property.Key, new SchemaProperty(nextValueIndex++, property.Attributes));
+                this.propertyValues[nextValueIndex++] = property.Value;
+                schema = schema.AddProperty(property.Key, property.Attributes, keepShared: true);
             }
-            this.schema = new HiddenClassSchema(propertyDictionary, nextValueIndex);
+            this.schema = schema;
         }
 
         /// <summary>

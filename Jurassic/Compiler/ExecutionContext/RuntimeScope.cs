@@ -110,6 +110,22 @@ namespace Jurassic.Compiler
 
         private Dictionary<string, LocalValue> values;
 
+        // For the global scope: the names of the let, const and class bindings (and imports) in
+        // values, as a set shared by engines (see GlobalLexicalNames).
+        private GlobalLexicalNames lexicalNames = GlobalLexicalNames.Empty;
+
+        /// <summary>
+        /// Adds a binding to values, and updates lexicalNames for the global scope.
+        /// </summary>
+        private void SetLexicalValue(string name, LocalValue value)
+        {
+            if (this.values == null)
+                this.values = new Dictionary<string, LocalValue>();
+            if (this.ScopeType == ScopeType.Global && !this.values.ContainsKey(name))
+                this.lexicalNames = this.lexicalNames.Add(name);
+            this.values[name] = value;
+        }
+
         /// <summary>
         /// Gets the global scope of the given engine (the global environment): the global object,
         /// plus the let, const and class bindings declared by the scripts the engine has run.
@@ -301,22 +317,23 @@ namespace Jurassic.Compiler
                 // A var replaces a let, const or class binding of an earlier script if
                 // AllowGlobalLexicalRedeclaration is set.
                 foreach (var name in varNames)
-                    values?.Remove(name);
+                {
+                    if (values != null && values.Remove(name))
+                        lexicalNames = GlobalLexicalNames.CreateUnshared();
+                }
                 DeclareGlobalVarBindings(varNames, functionNames, configurable: false);
             }
             if (letNames != null || constNames != null)
             {
-                if (values == null)
-                    values = new Dictionary<string, LocalValue>();
                 if (letNames != null)
                 {
                     foreach (var name in letNames)
-                        values[name] = new LocalValue { Flags = LocalFlags.Lexical };
+                        SetLexicalValue(name, new LocalValue { Flags = LocalFlags.Lexical });
                 }
                 if (constNames != null)
                 {
                     foreach (var name in constNames)
-                        values[name] = new LocalValue { Flags = LocalFlags.ReadOnly | LocalFlags.Lexical };
+                        SetLexicalValue(name, new LocalValue { Flags = LocalFlags.ReadOnly | LocalFlags.Lexical });
                 }
             }
             return this;
@@ -392,13 +409,11 @@ namespace Jurassic.Compiler
         /// </summary>
         internal void CreateImportBinding(string name, ModuleRecord module, string bindingName)
         {
-            if (this.values == null)
-                this.values = new Dictionary<string, LocalValue>();
-            this.values[name] = new LocalValue
+            SetLexicalValue(name, new LocalValue
             {
                 Value = new ImportBinding { Module = module, BindingName = bindingName },
                 Flags = LocalFlags.Import | LocalFlags.ReadOnly | LocalFlags.Lexical,
-            };
+            });
         }
 
         /// <summary>
@@ -407,9 +422,7 @@ namespace Jurassic.Compiler
         /// </summary>
         internal void CreateImmutableBinding(string name, object value)
         {
-            if (this.values == null)
-                this.values = new Dictionary<string, LocalValue>();
-            this.values[name] = new LocalValue { Value = value, Flags = LocalFlags.ReadOnly | LocalFlags.Lexical };
+            SetLexicalValue(name, new LocalValue { Value = value, Flags = LocalFlags.ReadOnly | LocalFlags.Lexical });
         }
 
         /// <summary>
@@ -641,16 +654,8 @@ namespace Jurassic.Compiler
         // The code generated for a name that always refers to the global environment (see
         // Scope.IsGlobalName) calls these methods with the cache of its site.  The fast paths
         // apply when the name is not a global let, const or class binding (checked with the
-        // number of those bindings) and the property of the global object is where it was the
+        // set of those names) and the property of the global object is where it was the
         // last time; otherwise the general methods are used, and the cache is updated.
-
-        /// <summary>
-        /// Gets the number of let, const and class bindings of a global scope.
-        /// </summary>
-        private int LexicalCount
-        {
-            get { return this.values == null ? 0 : this.values.Count; }
-        }
 
         /// <summary>
         /// Returns the value of a global variable (GetValue of an unresolved reference).
@@ -668,7 +673,7 @@ namespace Jurassic.Compiler
         internal static object GetGlobalValue(ScriptEngine engine, GlobalVariableReference site, bool throwIfUnresolvable, int lineNumber, string sourcePath)
         {
             var global = engine.GlobalScope;
-            if (global != null && site.IsNotLexical(global, global.LexicalCount) &&
+            if (global != null && site.IsNotLexical(global.lexicalNames) &&
                 global.ScopeObject.TryGetCachedPropertyValue(site.Property, out object value))
                 return value;
             return GetGlobalValueSlow(engine, site, throwIfUnresolvable, lineNumber, sourcePath);
@@ -679,7 +684,7 @@ namespace Jurassic.Compiler
             var global = CreateGlobalScope(engine);
             if (global.values == null || !global.values.ContainsKey(site.Name))
             {
-                site.SetNotLexical(global, global.LexicalCount);
+                site.SetNotLexical(global.lexicalNames);
                 object value = global.ScopeObject.GetPropertyValueSlow(site.Property);
                 if (value != null)
                     return value;
@@ -698,7 +703,7 @@ namespace Jurassic.Compiler
         internal static RuntimeScope ResolveGlobalBinding(ScriptEngine engine, GlobalVariableReference site)
         {
             var global = engine.GlobalScope;
-            if (global != null && site.IsNotLexical(global, global.LexicalCount) &&
+            if (global != null && site.IsNotLexical(global.lexicalNames) &&
                 global.ScopeObject.HasCachedProperty(site.Property))
                 return global;
             return CreateGlobalScope(engine).ResolveBinding(site.Name);
@@ -714,12 +719,12 @@ namespace Jurassic.Compiler
             var global = engine.GlobalScope;
             if (binding != null && binding == global)
             {
-                int lexicalCount = global.LexicalCount;
-                if (site.IsNotLexical(global, lexicalCount) && global.ScopeObject.TryGetCachedPropertyValue(site.Property, out object value))
+                var lexicalNames = global.lexicalNames;
+                if (site.IsNotLexical(lexicalNames) && global.ScopeObject.TryGetCachedPropertyValue(site.Property, out object value))
                     return value;
                 if (global.values == null || !global.values.ContainsKey(site.Name))
                 {
-                    site.SetNotLexical(global, lexicalCount);
+                    site.SetNotLexical(lexicalNames);
                     value = global.ScopeObject.GetPropertyValueSlow(site.Property);
                     if (value != null)
                         return value;
@@ -736,7 +741,7 @@ namespace Jurassic.Compiler
         internal static void SetGlobalBindingValue(RuntimeScope binding, ScriptEngine engine, GlobalVariableReference site, object value, bool strictMode, int lineNumber, string sourcePath)
         {
             var global = engine.GlobalScope;
-            if (binding != null && binding == global && site.IsNotLexical(global, global.LexicalCount) &&
+            if (binding != null && binding == global && site.IsNotLexical(global.lexicalNames) &&
                 global.ScopeObject.TrySetCachedPropertyValue(site.Property, value))
                 return;
             global = CreateGlobalScope(engine);
@@ -745,7 +750,7 @@ namespace Jurassic.Compiler
             // Cache where the property is, for the next time.
             if (global.values == null || !global.values.ContainsKey(site.Name))
             {
-                site.SetNotLexical(global, global.LexicalCount);
+                site.SetNotLexical(global.lexicalNames);
                 global.ScopeObject.CacheWritableOwnProperty(site.Property);
             }
         }

@@ -33,24 +33,23 @@ namespace Jurassic.Library
         /// Where the property was found for objects of one schema: an immutable entry.  The
         /// entries of a reference are replaced as a whole with a single reference write, so a
         /// reference shared by several threads (the generated code of a script that runs in
-        /// several engines at once) never sees a half-updated cache.
+        /// several engines at once) never sees a half-updated cache.  An entry refers to schemas
+        /// only, never to objects: schemas are shared by all engines, so an entry applies to the
+        /// objects of every engine, and does not keep an engine alive.
         /// </summary>
         internal sealed class CacheEntry
         {
             private CacheEntry(HiddenClassSchema schema, int index, bool isAccessor, bool isWritableOwnData, HiddenClassSchema newSchema,
-                ObjectInstance prototype1, HiddenClassSchema prototype1Schema,
-                ObjectInstance prototype2, HiddenClassSchema prototype2Schema)
+                int depth, HiddenClassSchema prototype1Schema, HiddenClassSchema prototype2Schema)
             {
                 this.Schema = schema;
                 this.Index = index;
                 this.IsAccessor = isAccessor;
                 this.IsWritableOwnData = isWritableOwnData;
                 this.NewSchema = newSchema;
-                this.Prototype1 = prototype1;
+                this.Depth = depth;
                 this.Prototype1Schema = prototype1Schema;
-                this.Prototype2 = prototype2;
                 this.Prototype2Schema = prototype2Schema;
-                this.Depth = prototype2 != null ? 2 : prototype1 != null ? 1 : 0;
             }
 
             /// <summary>
@@ -58,31 +57,31 @@ namespace Jurassic.Library
             /// </summary>
             public static CacheEntry Own(HiddenClassSchema schema, int index, bool isAccessor, bool isWritable)
             {
-                return new CacheEntry(schema, index, isAccessor, isWritable && !isAccessor, null, null, null, null, null);
+                return new CacheEntry(schema, index, isAccessor, isWritable && !isAccessor, null, 0, null, null);
             }
 
             /// <summary>
-            /// A property of the prototype (if <paramref name="prototype2"/> is <c>null</c>) or of
-            /// the prototype of the prototype.
+            /// A property of the prototype (if <paramref name="prototype2Schema"/> is <c>null</c>)
+            /// or of the prototype of the prototype, given their schemas.
             /// </summary>
             public static CacheEntry Inherited(HiddenClassSchema schema, int index, bool isAccessor,
-                ObjectInstance prototype1, ObjectInstance prototype2)
+                HiddenClassSchema prototype1Schema, HiddenClassSchema prototype2Schema)
             {
                 return new CacheEntry(schema, index, isAccessor, false, null,
-                    prototype1, prototype1.Schema, prototype2, prototype2?.Schema);
+                    prototype2Schema != null ? 2 : 1, prototype1Schema, prototype2Schema);
             }
 
             /// <summary>
             /// The creation of a property by an assignment: an object of the schema becomes an
             /// object of <paramref name="newSchema"/>, with the value at <paramref name="index"/>.
-            /// Valid while the prototype chain (the prototypes, and the prototype of the
-            /// prototype which must be the last one, or <c>null</c>) does not change.
+            /// Valid for an object whose prototype chain has the given schemas: the prototype, and
+            /// the prototype of the prototype which must be the last one (<c>null</c> if there is
+            /// no such object).
             /// </summary>
             public static CacheEntry Add(HiddenClassSchema schema, HiddenClassSchema newSchema, int index,
-                ObjectInstance prototype1, ObjectInstance prototype2)
+                HiddenClassSchema prototype1Schema, HiddenClassSchema prototype2Schema)
             {
-                return new CacheEntry(schema, index, false, false, newSchema,
-                    prototype1, prototype1?.Schema, prototype2, prototype2?.Schema);
+                return new CacheEntry(schema, index, false, false, newSchema, 0, prototype1Schema, prototype2Schema);
             }
 
             /// <summary> The schema of the object the property is read from or written to. </summary>
@@ -106,13 +105,21 @@ namespace Jurassic.Library
             /// prototype of the prototype has it; 0 otherwise. </summary>
             public readonly int Depth;
 
-            /// <summary> The prototype, and its schema (or <c>null</c>). </summary>
-            public readonly ObjectInstance Prototype1;
+            /// <summary> The schema of the prototype (or <c>null</c>). </summary>
             public readonly HiddenClassSchema Prototype1Schema;
 
-            /// <summary> The prototype of the prototype, and its schema (or <c>null</c>). </summary>
-            public readonly ObjectInstance Prototype2;
+            /// <summary> The schema of the prototype of the prototype (or <c>null</c>). </summary>
             public readonly HiddenClassSchema Prototype2Schema;
+
+            /// <summary>
+            /// Indicates whether this entry and the given one are for the same objects (the same
+            /// schema and prototype schemas, and the same kind of access).
+            /// </summary>
+            public bool IsForSameObjects(CacheEntry other)
+            {
+                return this.Schema == other.Schema && this.Prototype1Schema == other.Prototype1Schema &&
+                    this.Prototype2Schema == other.Prototype2Schema && (this.NewSchema == null) == (other.NewSchema == null);
+            }
         }
 
         // The most entries kept: a site that sees objects of more schemas than this replaces
@@ -132,7 +139,7 @@ namespace Jurassic.Library
         }
 
         /// <summary>
-        /// Adds an entry to the cache, replacing the entry for the same schema if there is one,
+        /// Adds an entry to the cache, replacing the entry for the same objects if there is one,
         /// and the oldest entry if there are too many.
         /// </summary>
         /// <param name="entry"> The new entry. </param>
@@ -146,7 +153,7 @@ namespace Jurassic.Library
             }
             int kept = 0;
             foreach (var existing in current)
-                if (existing.Schema != entry.Schema)
+                if (!existing.IsForSameObjects(entry))
                     kept++;
             var result = new CacheEntry[Math.Min(kept, MaxEntries - 1) + 1];
             result[0] = entry;
@@ -155,7 +162,7 @@ namespace Jurassic.Library
             {
                 if (count == result.Length)
                     break;
-                if (existing.Schema != entry.Schema)
+                if (!existing.IsForSameObjects(entry))
                     result[count++] = existing;
             }
             this.entries = result;

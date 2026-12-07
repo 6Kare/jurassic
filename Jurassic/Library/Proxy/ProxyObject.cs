@@ -21,6 +21,7 @@ namespace Jurassic.Library
         internal ProxyObject(ScriptEngine engine, ObjectInstance target, ObjectInstance handler)
             : base(engine)
         {
+            UseExoticSchema();
             // target and handler are both non-null.
             this.target = target;
             this.handler = handler;

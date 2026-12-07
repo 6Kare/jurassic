@@ -1,4 +1,4 @@
-﻿using System;
+﻿﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -8,60 +8,118 @@ namespace Jurassic.Library
     /// <summary>
     /// Represents a container for property names and attributes.
     /// </summary>
-    internal class HiddenClassSchema
+    /// <remarks>
+    /// Schemas are shared by all engines in the process: objects that get the same properties in
+    /// the same order have the same schema, in any engine, so that the caches of generated code
+    /// (which may run in several engines on several threads at once) apply to all of them.  A
+    /// shared schema never changes once it is visible to other threads: its properties
+    /// dictionary is never modified, and its transitions are replaced with a single reference
+    /// write (under a lock).  An object that grows past <see cref="MaxSharedPropertyCount"/>
+    /// properties gets schemas of its own (not shared, and changed in place where possible), so
+    /// that objects used as large maps cost no more than they did before.
+    /// </remarks>
+    internal sealed class HiddenClassSchema
     {
-        // Properties
+        /// <summary>
+        /// The schema of ordinary objects with no properties: the root of the shared schemas.
+        /// </summary>
+        public static readonly HiddenClassSchema Empty = new HiddenClassSchema(new Dictionary<object, SchemaProperty>(), 0, 0, isShared: true);
+
+        /// <summary>
+        /// The schema of exotic objects (proxies, typed arrays, module namespaces) with no
+        /// properties.  It is the root of a separate tree, so that an object with a schema of the
+        /// tree of <see cref="Empty"/> is known to be an ordinary object.
+        /// </summary>
+        public static readonly HiddenClassSchema ExoticEmpty = new HiddenClassSchema(new Dictionary<object, SchemaProperty>(), 0, 0, isShared: true);
+
+        // An object that would get a shared schema with more properties than this gets a schema
+        // of its own instead (except if it asks to keep a shared schema).
+        private const int MaxSharedPropertyCount = 128;
+
+        // A lookup in a schema created by adding a property, whose properties dictionary has not
+        // been created, checks the last added properties: at most this many, and only for the
+        // first few lookups; then the dictionary is created.  (A schema that objects only pass
+        // through while their properties are added does not need a dictionary.)
+        private const int MaxLookupWalk = 8;
+        private const int MaxWalkingLookups = 4;
+
+        // The number of lookups that checked the added properties.  Several threads may update
+        // it at once: an approximate count is enough.
+        private int walkingLookups;
+
+        // Properties.  For a shared schema the dictionary is never modified once it is set.
         private Dictionary<object, SchemaProperty> properties;
 
         // The property names in OrdinaryOwnPropertyKeys order, created on first use.
         private object[] orderedPropertyNames;
 
         // Transitions
-        private struct TransitionInfo
+        private readonly struct TransitionInfo : IEquatable<TransitionInfo>
         {
-            public object Key;
-            public PropertyAttributes Attributes;
+            public TransitionInfo(object key, PropertyAttributes attributes)
+            {
+                this.Key = key;
+                this.Attributes = attributes;
+            }
+
+            public readonly object Key;
+            public readonly PropertyAttributes Attributes;
+
+            public bool Equals(TransitionInfo other)
+            {
+                return this.Attributes == other.Attributes && Equals(this.Key, other.Key);
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is TransitionInfo other && Equals(other);
+            }
+
+            public override int GetHashCode()
+            {
+                return this.Key.GetHashCode() ^ (int)this.Attributes;
+            }
         }
+
+        // The transitions of a shared schema are replaced as a whole (copy on write) under a lock
+        // on the schema, so they can be read without one.  Private schemas have none.
         private Dictionary<TransitionInfo, WeakReference<HiddenClassSchema>> addTransitions;
         private Dictionary<object, WeakReference<HiddenClassSchema>> deleteTransitions;
         private Dictionary<TransitionInfo, WeakReference<HiddenClassSchema>> modifyTransitions;
 
         // The index of the next value.
-        private int nextValueIndex;
+        private readonly int nextValueIndex;
+
+        // The number of properties.
+        private readonly int propertyCount;
+
+        // Whether the schema can be used by several objects and threads.
+        private readonly bool isShared;
 
         // Used to recreate the properties dictionary if properties == null.
         private HiddenClassSchema parent;
-        private TransitionInfo addPropertyTransitionInfo;
+        private readonly TransitionInfo addPropertyTransitionInfo;
 
         /// <summary>
         /// Creates a new HiddenClassSchema instance from a modify or delete operation.
         /// </summary>
-        internal HiddenClassSchema(Dictionary<object, SchemaProperty> properties, int nextValueIndex)
+        private HiddenClassSchema(Dictionary<object, SchemaProperty> properties, int nextValueIndex, int propertyCount, bool isShared)
         {
             this.properties = properties;
-            this.addTransitions = null;
-            this.deleteTransitions = null;
-            this.modifyTransitions = null;
             this.nextValueIndex = nextValueIndex;
+            this.propertyCount = propertyCount;
+            this.isShared = isShared;
         }
 
         /// <summary>
         /// Creates a new HiddenClassSchema instance from an add operation.
         /// </summary>
-        private HiddenClassSchema(Dictionary<object, SchemaProperty> properties, int nextValueIndex, HiddenClassSchema parent, TransitionInfo addPropertyTransitionInfo)
-            : this(properties, nextValueIndex)
+        private HiddenClassSchema(Dictionary<object, SchemaProperty> properties, int nextValueIndex, int propertyCount, bool isShared,
+            HiddenClassSchema parent, TransitionInfo addPropertyTransitionInfo)
+            : this(properties, nextValueIndex, propertyCount, isShared)
         {
             this.parent = parent;
             this.addPropertyTransitionInfo = addPropertyTransitionInfo;
-        }
-
-        /// <summary>
-        /// Creates a hidden class schema with no properties.
-        /// </summary>
-        /// <returns> A hidden class schema with no properties. </returns>
-        public static HiddenClassSchema CreateEmptySchema()
-        {
-            return new HiddenClassSchema(new Dictionary<object, SchemaProperty>(), 0);
         }
 
         /// <summary>
@@ -69,12 +127,16 @@ namespace Jurassic.Library
         /// </summary>
         public int PropertyCount
         {
-            get
-            {
-                if (this.properties == null)
-                    this.properties = CreatePropertiesDictionary();
-                return this.properties.Count;
-            }
+            get { return this.propertyCount; }
+        }
+
+        /// <summary>
+        /// Indicates whether the schema can be used by several objects of several engines (it is
+        /// never changed).  A schema that is not shared belongs to a single object.
+        /// </summary>
+        public bool IsShared
+        {
+            get { return this.isShared; }
         }
 
         /// <summary>
@@ -91,10 +153,10 @@ namespace Jurassic.Library
         /// <returns> An enumerable collection of property names. </returns>
         public IEnumerable<object> EnumeratePropertyNames()
         {
-            if (this.properties == null)
-                this.properties = CreatePropertiesDictionary();
-            this.parent = null;     // Prevents the properties dictionary from being stolen while an enumeration is in progress.
-            foreach (var pair in this.properties)
+            var properties = GetProperties();
+            if (!this.isShared)
+                this.parent = null;     // Prevents the properties dictionary from being stolen while an enumeration is in progress.
+            foreach (var pair in properties)
                 yield return pair.Key;
         }
 
@@ -118,10 +180,10 @@ namespace Jurassic.Library
         /// <returns> An enumerable collection of property names and values. </returns>
         public IEnumerable<PropertyNameAndValue> EnumeratePropertyNamesAndValues(object[] values)
         {
-            if (this.properties == null)
-                this.properties = CreatePropertiesDictionary();
-            this.parent = null;     // Prevents the properties dictionary from being stolen while an enumeration is in progress.
-            foreach (var pair in this.properties)
+            var properties = GetProperties();
+            if (!this.isShared)
+                this.parent = null;     // Prevents the properties dictionary from being stolen while an enumeration is in progress.
+            foreach (var pair in properties)
                 yield return new PropertyNameAndValue(pair.Key, values[pair.Value.Index], pair.Value.Attributes);
         }
 
@@ -145,10 +207,30 @@ namespace Jurassic.Library
         /// given name does not exist. </returns>
         public SchemaProperty GetPropertyIndexAndAttributes(object key)
         {
-            if (this.properties == null)
-                this.properties = CreatePropertiesDictionary();
-            SchemaProperty propertyInfo;
-            if (this.properties.TryGetValue(key, out propertyInfo) == false)
+            var properties = this.properties;
+            if (properties == null && ++this.walkingLookups > MaxWalkingLookups)
+                properties = GetProperties();
+            if (properties == null)
+            {
+                // The schema was created by adding a property: check the last few added
+                // properties, then the dictionary of the schema they were added to.
+                var node = this;
+                for (int steps = 0; ; steps++)
+                {
+                    properties = node.properties;
+                    if (properties != null)
+                        break;
+                    if (Equals(node.addPropertyTransitionInfo.Key, key))
+                        return new SchemaProperty(node.nextValueIndex - 1, node.addPropertyTransitionInfo.Attributes);
+                    if (steps == MaxLookupWalk)
+                    {
+                        properties = GetProperties();
+                        break;
+                    }
+                    node = node.parent;
+                }
+            }
+            if (properties.TryGetValue(key, out SchemaProperty propertyInfo) == false)
                 return SchemaProperty.Undefined;
             return propertyInfo;
         }
@@ -158,68 +240,58 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="key"> The property key of the property to add. </param>
         /// <param name="attributes"> The property attributes. </param>
+        /// <param name="keepShared"> <c>true</c> to get a shared schema whatever the number of
+        /// properties (for objects whose properties are known in advance, and the global object). </param>
         /// <returns> A new schema with the extra property. </returns>
-        public HiddenClassSchema AddProperty(object key, PropertyAttributes attributes = PropertyAttributes.FullAccess)
+        public HiddenClassSchema AddProperty(object key, PropertyAttributes attributes = PropertyAttributes.FullAccess, bool keepShared = false)
         {
             // Package the name and attributes into a struct.
-            var transitionInfo = new TransitionInfo() { Key = key, Attributes = attributes };
+            var transitionInfo = new TransitionInfo(key, attributes);
 
-            // Check if there is a transition to the schema already.
-            HiddenClassSchema newSchema = null;
-            if (this.addTransitions != null && this.addTransitions.TryGetValue(transitionInfo, out var newSchemaRef))
-                newSchemaRef.TryGetTarget(out newSchema);
-
-            if (newSchema == null)
+            if (this.isShared)
             {
-                if (this.parent == null)
-                {
-                    // Create a new schema based on this one.  A complete copy must be made of the properties hashtable.
-                    var properties = new Dictionary<object, SchemaProperty>(this.properties);
-                    properties.Add(key, new SchemaProperty(this.NextValueIndex, attributes));
-                    newSchema = new HiddenClassSchema(properties, this.NextValueIndex + 1, this, transitionInfo);
-                }
-                else
-                {
-                    // Create a new schema based on this one.  The properties hashtable is "given
-                    // away" so a copy does not have to be made.
-                    if (this.properties == null)
-                        this.properties = CreatePropertiesDictionary();
-                    this.properties.Add(key, new SchemaProperty(this.NextValueIndex, attributes));
-                    newSchema = new HiddenClassSchema(this.properties, this.NextValueIndex + 1, this, transitionInfo);
-                    this.properties = null;
-                }
-                
+                // Check if there is a transition to the schema already.
+                var newSchema = FindTransition(this.addTransitions, transitionInfo);
+                if (newSchema != null)
+                    return newSchema;
 
-                // Add a transition to the new schema.
-                if (this.addTransitions == null)
-                    this.addTransitions = new Dictionary<TransitionInfo, WeakReference<HiddenClassSchema>>(1);
-                this.addTransitions[transitionInfo] = new WeakReference<HiddenClassSchema>(newSchema);
+                if (this.propertyCount >= MaxSharedPropertyCount && !keepShared)
+                {
+                    // The object gets a schema of its own.
+                    var properties = new Dictionary<object, SchemaProperty>(GetProperties());
+                    properties.Add(key, new SchemaProperty(this.nextValueIndex, attributes));
+                    return new HiddenClassSchema(properties, this.nextValueIndex + 1, this.propertyCount + 1, isShared: false);
+                }
+
+                lock (this)
+                {
+                    newSchema = FindTransition(this.addTransitions, transitionInfo);
+                    if (newSchema == null)
+                    {
+                        // The properties dictionary is created when it is needed.
+                        newSchema = new HiddenClassSchema(null, this.nextValueIndex + 1, this.propertyCount + 1, isShared: true, this, transitionInfo);
+                        this.addTransitions = AddTransition(this.addTransitions, transitionInfo, newSchema);
+                    }
+                    return newSchema;
+                }
             }
 
-            return newSchema;
-        }
-
-        /// <summary>
-        /// Adds multiple properties to the schema.
-        /// </summary>
-        /// <param name="properties"> The properties to add. </param>
-        /// <returns> A new schema with the extra properties. </returns>
-        public HiddenClassSchema AddProperties(IEnumerable<PropertyNameAndValue> properties)
-        {
-            if (this.properties == null)
+            // A schema of a single object.
+            if (this.parent == null)
             {
-                var propertyDictionary = new Dictionary<object, SchemaProperty>(properties.Count());
-                int nextValueIndex = 0;
-                foreach (var property in properties)
-                    propertyDictionary.Add(property.Key, new SchemaProperty(nextValueIndex ++, property.Attributes));
-                return new HiddenClassSchema(propertyDictionary, nextValueIndex);
+                // Create a new schema based on this one.  A complete copy must be made of the properties hashtable.
+                var properties = new Dictionary<object, SchemaProperty>(GetProperties());
+                properties.Add(key, new SchemaProperty(this.nextValueIndex, attributes));
+                return new HiddenClassSchema(properties, this.nextValueIndex + 1, this.propertyCount + 1, isShared: false, this, transitionInfo);
             }
             else
             {
-                // There are already properties in the schema.  Just add them one by one.
-                HiddenClassSchema newSchema = this;
-                foreach (var property in properties)
-                    newSchema = AddProperty(property.Key, property.Attributes);
+                // Create a new schema based on this one.  The properties hashtable is "given
+                // away" so a copy does not have to be made.
+                var properties = GetProperties();
+                properties.Add(key, new SchemaProperty(this.nextValueIndex, attributes));
+                var newSchema = new HiddenClassSchema(properties, this.nextValueIndex + 1, this.propertyCount + 1, isShared: false, this, transitionInfo);
+                this.properties = null;
                 return newSchema;
             }
         }
@@ -232,25 +304,27 @@ namespace Jurassic.Library
         public HiddenClassSchema DeleteProperty(object key)
         {
             // Check if there is a transition to the schema already.
-            HiddenClassSchema newSchema = null;
-            if (this.deleteTransitions != null && this.deleteTransitions.TryGetValue(key, out var newSchemaRef))
-                newSchemaRef.TryGetTarget(out newSchema);
+            var newSchema = FindTransition(this.deleteTransitions, key);
+            if (newSchema != null)
+                return newSchema;
 
-            if (newSchema == null)
+            // Create a new schema based on this one.
+            var properties = new Dictionary<object, SchemaProperty>(GetProperties());
+            if (properties.Remove(key) == false)
+                throw new InvalidOperationException(string.Format("The property '{0}' does not exist.", key));
+            if (!this.isShared)
+                return new HiddenClassSchema(properties, this.nextValueIndex, this.propertyCount - 1, isShared: false);
+
+            lock (this)
             {
-                // Create a new schema based on this one.
-                var properties = this.properties == null ? CreatePropertiesDictionary() : new Dictionary<object, SchemaProperty>(this.properties);
-                if (properties.Remove(key) == false)
-                    throw new InvalidOperationException(string.Format("The property '{0}' does not exist.", key));
-                newSchema = new HiddenClassSchema(properties, this.NextValueIndex);
-
-                // Add a transition to the new schema.
-                if (this.deleteTransitions == null)
-                    this.deleteTransitions = new Dictionary<object, WeakReference<HiddenClassSchema>>(1);
-                this.deleteTransitions[key] = new WeakReference<HiddenClassSchema>(newSchema);
+                newSchema = FindTransition(this.deleteTransitions, key);
+                if (newSchema == null)
+                {
+                    newSchema = new HiddenClassSchema(properties, this.nextValueIndex, this.propertyCount - 1, isShared: true);
+                    this.deleteTransitions = AddTransition(this.deleteTransitions, key, newSchema);
+                }
+                return newSchema;
             }
-
-            return newSchema;
         }
 
         /// <summary>
@@ -262,38 +336,81 @@ namespace Jurassic.Library
         public HiddenClassSchema SetPropertyAttributes(object key, PropertyAttributes attributes)
         {
             // Package the name and attributes into a struct.
-            var transitionInfo = new TransitionInfo() { Key = key, Attributes = attributes };
+            var transitionInfo = new TransitionInfo(key, attributes);
 
             // Check if there is a transition to the schema already.
-            HiddenClassSchema newSchema = null;
-            if (this.modifyTransitions != null && this.modifyTransitions.TryGetValue(transitionInfo, out var newSchemaRef))
-                newSchemaRef.TryGetTarget(out newSchema);
+            var newSchema = FindTransition(this.modifyTransitions, transitionInfo);
+            if (newSchema != null)
+                return newSchema;
 
-            if (newSchema == null)
+            // Check the attributes differ from the existing attributes.
+            var propertyInfo = GetPropertyIndexAndAttributes(key);
+            if (propertyInfo.Exists == false)
+                throw new InvalidOperationException(string.Format("The property '{0}' does not exist.", key));
+            if (attributes == propertyInfo.Attributes)
+                return this;
+
+            // Create a new schema based on this one.
+            var properties = new Dictionary<object, SchemaProperty>(GetProperties());
+            properties[key] = new SchemaProperty(propertyInfo.Index, attributes);
+            if (!this.isShared)
+                return new HiddenClassSchema(properties, this.nextValueIndex, this.propertyCount, isShared: false);
+
+            lock (this)
             {
-                // Create the properties dictionary if it hasn't already been created.
-                if (this.properties == null)
-                    this.properties = CreatePropertiesDictionary();
-
-                // Check the attributes differ from the existing attributes.
-                SchemaProperty propertyInfo;
-                if (this.properties.TryGetValue(key, out propertyInfo) == false)
-                    throw new InvalidOperationException(string.Format("The property '{0}' does not exist.", key));
-                if (attributes == propertyInfo.Attributes)
-                    return this;
-
-                // Create a new schema based on this one.
-                var properties = new Dictionary<object, SchemaProperty>(this.properties);
-                properties[key] = new SchemaProperty(propertyInfo.Index, attributes);
-                newSchema = new HiddenClassSchema(properties, this.NextValueIndex);
-
-                // Add a transition to the new schema.
-                if (this.modifyTransitions == null)
-                    this.modifyTransitions = new Dictionary<TransitionInfo, WeakReference<HiddenClassSchema>>(1);
-                this.modifyTransitions[transitionInfo] = new WeakReference<HiddenClassSchema>(newSchema);
+                newSchema = FindTransition(this.modifyTransitions, transitionInfo);
+                if (newSchema == null)
+                {
+                    newSchema = new HiddenClassSchema(properties, this.nextValueIndex, this.propertyCount, isShared: true);
+                    this.modifyTransitions = AddTransition(this.modifyTransitions, transitionInfo, newSchema);
+                }
+                return newSchema;
             }
+        }
 
-            return newSchema;
+        /// <summary>
+        /// Finds the schema a transition leads to, if it still exists.
+        /// </summary>
+        private static HiddenClassSchema FindTransition<TKey>(Dictionary<TKey, WeakReference<HiddenClassSchema>> transitions, TKey key)
+        {
+            if (transitions != null && transitions.TryGetValue(key, out var newSchemaRef) && newSchemaRef.TryGetTarget(out var newSchema))
+                return newSchema;
+            return null;
+        }
+
+        /// <summary>
+        /// Returns a copy of the given transitions with one more (and without the transitions to
+        /// schemas that no longer exist).  Must be called with the lock on the schema held.
+        /// </summary>
+        private static Dictionary<TKey, WeakReference<HiddenClassSchema>> AddTransition<TKey>(
+            Dictionary<TKey, WeakReference<HiddenClassSchema>> transitions, TKey key, HiddenClassSchema newSchema)
+        {
+            var result = new Dictionary<TKey, WeakReference<HiddenClassSchema>>(transitions == null ? 1 : transitions.Count + 1);
+            if (transitions != null)
+            {
+                foreach (var pair in transitions)
+                    if (pair.Value.TryGetTarget(out _))
+                        result.Add(pair.Key, pair.Value);
+            }
+            result[key] = new WeakReference<HiddenClassSchema>(newSchema);
+            return result;
+        }
+
+        /// <summary>
+        /// Gets the properties dictionary, creating it if necessary.  It must not be modified,
+        /// except by <see cref="AddProperty"/> for a schema that is not shared.
+        /// </summary>
+        private Dictionary<object, SchemaProperty> GetProperties()
+        {
+            var properties = this.properties;
+            if (properties == null)
+            {
+                // Several threads may create the dictionary of a shared schema at once: they all
+                // create the same one.
+                properties = CreatePropertiesDictionary();
+                this.properties = properties;
+            }
+            return properties;
         }
 
         /// <summary>
@@ -301,14 +418,16 @@ namespace Jurassic.Library
         /// </summary>
         private Dictionary<object, SchemaProperty> CreatePropertiesDictionary()
         {
-            // Search up the tree until a schema is found with a populated properties hashtable, 
+            // Search up the tree until a schema is found with a populated properties hashtable,
             // while keeping a list of the transitions.
 
             var addTransitions = new Stack<KeyValuePair<object, SchemaProperty>>();
             var node = this;
+            Dictionary<object, SchemaProperty> nodeProperties = null;
             while (node != null)
             {
-                if (node.properties == null)
+                nodeProperties = node.properties;
+                if (nodeProperties == null)
                 {
                     // The schema is the same as the parent schema except with the addition of a single
                     // property.
@@ -327,7 +446,7 @@ namespace Jurassic.Library
                 throw new InvalidOperationException("Internal error: no route to a populated schema was found.");
 
             // Add the properties to the hashtable in order.
-            var result = new Dictionary<object, SchemaProperty>(node.properties);
+            var result = new Dictionary<object, SchemaProperty>(nodeProperties);
             while (addTransitions.Count > 0)
             {
                 var keyValuePair = addTransitions.Pop();

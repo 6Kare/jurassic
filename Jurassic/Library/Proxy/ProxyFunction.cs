@@ -24,6 +24,7 @@ namespace Jurassic.Library
         internal ProxyFunction(ScriptEngine engine, FunctionInstance target, ObjectInstance handler)
             : base(engine)
         {
+            UseExoticSchema();
             this.target = target;
             this.handler = handler;
             this.isConstructor = target.IsConstructor;

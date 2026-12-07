@@ -26,6 +26,7 @@ namespace Jurassic.Library
         internal ModuleNamespaceObject(ScriptEngine engine, ModuleRecord module, List<string> exports)
             : base(engine, null)
         {
+            UseExoticSchema();
             this.module = module;
             this.exports = exports.ToArray();
             Array.Sort(this.exports, string.CompareOrdinal);

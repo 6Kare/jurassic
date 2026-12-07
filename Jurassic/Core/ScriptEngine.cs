@@ -16,9 +16,6 @@ namespace Jurassic
         // Compatibility mode.
         private CompatibilityMode compatibilityMode;
 
-        // The initial hidden class schema.
-        private HiddenClassSchema emptySchema;
-
         // The built-in objects.
         private GlobalObject globalObject;
         private ArrayConstructor arrayConstructor;
@@ -90,9 +87,6 @@ namespace Jurassic
         /// </summary>
         public ScriptEngine()
         {
-            // Create the initial hidden class schema.  This must be done first.
-            this.emptySchema = HiddenClassSchema.CreateEmptySchema();
-
             // Create the base of the prototype chain.
             var baseObject = ObjectInstance.CreateRootObject(this);
 
@@ -1449,11 +1443,11 @@ namespace Jurassic
         //_________________________________________________________________________________________
 
         /// <summary>
-        /// Gets an empty schema.
+        /// Gets the schema of ordinary objects with no properties (shared by all engines).
         /// </summary>
         internal HiddenClassSchema EmptySchema
         {
-            get { return this.emptySchema; }
+            get { return HiddenClassSchema.Empty; }
         }
 
 
