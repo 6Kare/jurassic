@@ -131,7 +131,7 @@ namespace Jurassic.Library
         /// <param name="substitutions"> Contains substitution values. </param>
         /// <returns> A formatted string containing the raw template literal text (with
         /// substitutions included). </returns>
-        [JSInternalFunction(Name = "raw", Flags = JSFunctionFlags.HasEngineParameter)]
+        [JSInternalFunction(Name = "raw", Length = 1, Flags = JSFunctionFlags.HasEngineParameter)]
         public static string Raw(ScriptEngine scriptEngine, ObjectInstance template, params object[] substitutions)
         {
             var raw = TypeConverter.ToObject(scriptEngine, template["raw"]);

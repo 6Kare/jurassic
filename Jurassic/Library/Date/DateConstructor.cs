@@ -101,26 +101,29 @@ namespace Jurassic.Library
                 return Construct();
             if (components.Length == 1)
             {
-                if (TypeUtilities.IsString(components[0]) == true)
-                    return Construct(TypeConverter.ToString(components[0]));
-                return Construct(TypeConverter.ToNumber(components[0]));
+                // A Date is copied without calling its methods; other values are converted to
+                // a primitive first, and a string is parsed.
+                if (components[0] is DateInstance date)
+                    return Construct(date.ValueInMilliseconds);
+                var primitive = TypeConverter.ToPrimitive(components[0], PrimitiveTypeHint.None);
+                if (TypeUtilities.IsString(primitive))
+                    return Construct(TypeConverter.ToString(primitive));
+                return Construct(TypeConverter.ToNumber(primitive));
             }
+            return Construct(DateInstance.FromComponents(ToComponents(components), local: true));
+        }
 
-            // If any of the parameters are out of range, the date is undefined.
-            for (int i = 0; i < Math.Min(components.Length, 7); i++)
-            {
-                double component = TypeConverter.ToNumber(components[i]);
-                if (component < int.MinValue || component > int.MaxValue || double.IsNaN(component) == true)
-                    return Construct(double.NaN);
-            }
-            int year = TypeConverter.ToInteger(components[0]);
-            int month = TypeConverter.ToInteger(components[1]);
-            int day = components.Length >= 3 ? TypeConverter.ToInteger(components[2]) : 1;
-            int hour = components.Length >= 4 ? TypeConverter.ToInteger(components[3]) : 0;
-            int minute = components.Length >= 5 ? TypeConverter.ToInteger(components[4]) : 0;
-            int second = components.Length >= 6 ? TypeConverter.ToInteger(components[5]) : 0;
-            int millisecond = components.Length >= 7 ? TypeConverter.ToInteger(components[6]) : 0;
-            return new DateInstance(this.InstancePrototype, year, month, day, hour, minute, second, millisecond);
+        /// <summary>
+        /// Converts the arguments of the Date constructor or Date.UTC to numbers, in order, with
+        /// the defaults for missing values (NaN for the year and the month, 1 for the day, 0 for
+        /// the rest).
+        /// </summary>
+        private static double[] ToComponents(object[] args)
+        {
+            var result = new double[] { double.NaN, double.NaN, 1, 0, 0, 0, 0 };
+            for (int i = 0; i < Math.Min(args.Length, 7); i++)
+                result[i] = TypeConverter.ToNumber(args[i]);
+            return result;
         }
 
 
@@ -162,11 +165,23 @@ namespace Jurassic.Library
         /// 
         /// If any of the parameters are out of range, then the other values are modified accordingly.
         /// </remarks>
-        [JSInternalFunction(Name = "UTC")]
         public static double UTC(int year, int month, int day = 1, int hour = 0,
             int minute = 0, int second = 0, int millisecond = 0)
         {
             return DateInstance.UTC(year, month, day, hour, minute, second, millisecond);
+        }
+
+        /// <summary>
+        /// Implements Date.UTC: the arguments are converted to numbers in order; a missing year
+        /// gives NaN, a missing month 0.
+        /// </summary>
+        [JSInternalFunction(Name = "UTC", Length = 7)]
+        internal static double UTCJS(params object[] args)
+        {
+            var components = ToComponents(args);
+            if (args.Length < 2)
+                components[1] = 0;
+            return DateInstance.FromComponents(components, local: false);
         }
 
         /// <summary>

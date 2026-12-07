@@ -21,7 +21,7 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("getOwnPropertySymbols", new ClrStubFunction(engine, "getOwnPropertySymbols", 1, __STUB__GetOwnPropertySymbols), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("create", new ClrStubFunction(engine, "create", 2, __STUB__Create), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("assign", new ClrStubFunction(engine, "assign", 2, __STUB__Assign), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("defineProperty", new ClrStubFunction(engine, "defineProperty", 3, __STUB__DefineProperty), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("defineProperty", new ClrStubFunction(engine, "defineProperty", 3, __STUB__DefinePropertyJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("defineProperties", new ClrStubFunction(engine, "defineProperties", 2, __STUB__DefineProperties), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("seal", new ClrStubFunction(engine, "seal", 1, __STUB__Seal), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("freeze", new ClrStubFunction(engine, "freeze", 1, __STUB__Freeze), PropertyAttributes.NonEnumerable),
@@ -150,18 +150,18 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__DefineProperty(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__DefinePropertyJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			switch (args.Length)
 			{
 				case 0:
-					throw new JavaScriptException(ErrorType.TypeError, "undefined cannot be converted to an object");
+					return DefinePropertyJS(Undefined.Value, Undefined.Value, Undefined.Value);
 				case 1:
-					return DefineProperty(TypeConverter.ToObject(engine, args[0]), Undefined.Value, Undefined.Value);
+					return DefinePropertyJS(args[0], Undefined.Value, Undefined.Value);
 				case 2:
-					return DefineProperty(TypeConverter.ToObject(engine, args[0]), args[1], Undefined.Value);
+					return DefinePropertyJS(args[0], args[1], Undefined.Value);
 				default:
-					return DefineProperty(TypeConverter.ToObject(engine, args[0]), args[1], args[2]);
+					return DefinePropertyJS(args[0], args[1], args[2]);
 			}
 		}
 

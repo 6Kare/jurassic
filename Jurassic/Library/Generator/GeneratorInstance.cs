@@ -197,6 +197,7 @@ namespace Jurassic.Library
         {
             var iterator = this.delegateIterator;
             ObjectInstance innerResult;
+            object completionValue;
             this.state = GeneratorState.Executing;
             try
             {
@@ -236,6 +237,9 @@ namespace Jurassic.Library
                     this.state = GeneratorState.SuspendedYield;
                     return innerResult;
                 }
+
+                // Getting the value is part of the yield* expression (an exception is thrown there).
+                completionValue = innerResult["value"];
             }
             catch (JavaScriptException ex) when (Engine.CanCatchException(ex))
             {
@@ -247,7 +251,7 @@ namespace Jurassic.Library
             // The iterator is done: the body continues (or returns) with its value.
             this.delegateIterator = null;
             this.delegateNextMethod = null;
-            return RunBody(mode == ResumeMode.Return ? ResumeMode.Return : ResumeMode.Next, innerResult["value"]);
+            return RunBody(mode == ResumeMode.Return ? ResumeMode.Return : ResumeMode.Next, completionValue);
         }
 
         /// <summary>

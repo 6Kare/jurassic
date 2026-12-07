@@ -249,14 +249,14 @@ namespace UnitTests
             Assert.AreEqual("SyntaxError: Octal numbers are not allowed in strict mode.", EvaluateExceptionMessage("'use strict'; 05"));
             Assert.AreEqual("SyntaxError: Octal numbers are not allowed in strict mode.", EvaluateExceptionMessage("'use strict'; 011"));
             Assert.AreEqual("SyntaxError: Octal numbers are not allowed in strict mode.", EvaluateExceptionMessage("'use strict'; 0123456701234567"));
-            Assert.AreEqual("SyntaxError: Invalid octal literal.", EvaluateExceptionMessage("'use strict'; 09"));
+            Assert.AreEqual("SyntaxError: Octal numbers are not allowed in strict mode.", EvaluateExceptionMessage("'use strict'; 09"));
 
             // Octal numbers and escape sequences are supported in ECMAScript 5 mode.
             Assert.AreEqual(0, Evaluate("0"));
             Assert.AreEqual(5, Evaluate("05"));
             Assert.AreEqual(9, Evaluate("011"));
             Assert.AreEqual(5744368105847.0, Evaluate("0123456701234567"));
-            Assert.AreEqual("SyntaxError: Invalid octal literal.", EvaluateExceptionMessage("09"));
+            Assert.AreEqual(9, Evaluate("09"));
 
             // And they are supported in compatibility mode.
             CompatibilityMode = CompatibilityMode.ECMAScript3;
@@ -266,7 +266,7 @@ namespace UnitTests
                 Assert.AreEqual(5, Evaluate("05"));
                 Assert.AreEqual(9, Evaluate("011"));
                 Assert.AreEqual(5744368105847.0, Evaluate("0123456701234567"));
-                Assert.AreEqual("SyntaxError: Invalid octal literal.", EvaluateExceptionMessage("09"));
+                Assert.AreEqual(9, Evaluate("09"));
             }
             finally
             {
@@ -297,7 +297,7 @@ namespace UnitTests
             Assert.AreEqual("\u00200", Evaluate("'\\0400'"));
             Assert.AreEqual("$4", Evaluate("'\\0444'"));
             Assert.AreEqual("$", Evaluate("'\\44'"));
-            Assert.AreEqual("SyntaxError: Invalid octal escape sequence.", EvaluateExceptionMessage("'\\09'"));
+            Assert.AreEqual("\09", Evaluate("'\\09'"));
 
             // And they are supported in compatibility mode.
             CompatibilityMode = CompatibilityMode.ECMAScript3;
@@ -311,7 +311,7 @@ namespace UnitTests
                 Assert.AreEqual("\u00200", Evaluate("'\\0400'"));
                 Assert.AreEqual("$4", Evaluate("'\\0444'"));
                 Assert.AreEqual("$", Evaluate("'\\44'"));
-                Assert.AreEqual("SyntaxError: Invalid octal escape sequence.", EvaluateExceptionMessage("'\\09'"));
+                Assert.AreEqual("\09", Evaluate("'\\09'"));
             }
             finally
             {

@@ -62,6 +62,17 @@ namespace Jurassic
         /// <returns> The result of parsing the string as a number. </returns>
         internal static double CoerceToNumber(string input)
         {
+            // Hex, octal and binary literals cannot have a sign and must have digits.
+            int start = 0, end = input.Length;
+            while (start < end && IsWhiteSpaceOrLineTerminator(input[start]))
+                start++;
+            while (end > start && IsWhiteSpaceOrLineTerminator(input[end - 1]))
+                end--;
+            if (end - start >= 3 && (input[start] == '+' || input[start] == '-') && input[start + 1] == '0' && "xXoObB".IndexOf(input[start + 2]) >= 0)
+                return double.NaN;
+            if (end - start == 2 && input[start] == '0' && "xXoObB".IndexOf(input[start + 1]) >= 0)
+                return double.NaN;
+
             var reader = new System.IO.StringReader(input);
 
             // Skip whitespace and line terminators.
@@ -212,13 +223,23 @@ namespace Jurassic
                 }
                 else if (c >= '0' && c <= '9' && allowES3Octal == true)
                 {
-                    // ES3 Octal number.
-                    result = ParseOctal(reader);
-                    if (double.IsNaN(result) == true)
+                    // ES3 Octal number, or a decimal number if a digit is 8 or 9
+                    // (NonOctalDecimalIntegerLiteral); neither is allowed in strict mode.
+                    var digits = new System.Text.StringBuilder();
+                    bool isDecimal = false;
+                    while (true)
                     {
-                        status = ParseCoreStatus.InvalidOctalLiteral;
-                        return double.NaN;
+                        int digit = reader.Peek();
+                        if (digit < '0' || digit > '9')
+                            break;
+                        if (digit >= '8')
+                            isDecimal = true;
+                        digits.Append((char)digit);
+                        reader.Read();
                     }
+                    result = 0;
+                    foreach (char digit in digits.ToString())
+                        result = result * (isDecimal ? 10 : 8) + (digit - '0');
                     status = ParseCoreStatus.ES3OctalLiteral;
                     return result;
                 }
@@ -345,7 +366,14 @@ namespace Jurassic
             {
                 // Combine desired1 and desired2 to produce an integer representing the final
                 // result.
-                result = (double)((long)desired1 * integerPowersOfTen[Math.Max(totalDigits - 9, 0)] + desired2);
+                long integer = (long)desired1 * integerPowersOfTen[Math.Max(totalDigits - 9, 0)] + desired2;
+
+                // Scaling by a power of ten is only correctly rounded if the power of ten is
+                // exact (up to 10^22); otherwise use the correctly rounded .NET parser.
+                if (integer != 0 && (exponentBase10 > 22 || exponentBase10 < -22))
+                    return double.Parse(string.Concat(integer.ToString(System.Globalization.CultureInfo.InvariantCulture), "E",
+                        exponentBase10.ToString(System.Globalization.CultureInfo.InvariantCulture)), System.Globalization.CultureInfo.InvariantCulture);
+                result = (double)integer;
             }
             else
             {

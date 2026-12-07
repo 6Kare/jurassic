@@ -363,6 +363,15 @@ namespace Jurassic.Library
             if (this.prototype == prototype)
                 return true;
 
+            // The prototype of Object.prototype cannot be changed (an immutable prototype
+            // exotic object).
+            if (this.Engine.Object != null && this == this.Engine.Object.InstancePrototype)
+            {
+                if (throwOnError)
+                    throw new JavaScriptException(ErrorType.TypeError, "The prototype of Object.prototype cannot be changed.");
+                return false;
+            }
+
             // Can only set the prototype on extensible objects.
             if (!IsExtensible)
             {
@@ -875,9 +884,11 @@ namespace Jurassic.Library
                 }
                 else
                 {
-                    // Otherwise, the property is the "magic" length property.
+                    // Otherwise, the property is the "magic" length property.  The value is
+                    // converted twice (ArraySetLength), and the conversions can make the length
+                    // read-only.
+                    uint lengthUint32 = TypeConverter.ToUint32(value);
                     double length = TypeConverter.ToNumber(value);
-                    uint lengthUint32 = TypeConverter.ToUint32(length);
                     if (length != (double)lengthUint32)
                         throw new JavaScriptException(ErrorType.RangeError, "Invalid array length");
                     return ((ArrayInstance)this).TrySetLength(lengthUint32, throwOnError);
@@ -1472,10 +1483,37 @@ namespace Jurassic.Library
         /// Returns a locale-dependant string representing the current object.
         /// </summary>
         /// <returns> Returns a locale-dependant string representing the current object. </returns>
-        [JSInternalFunction(Name = "toLocaleString")]
         public string ToLocaleString()
         {
             return TypeConverter.ToString(CallMemberFunction("toString"));
+        }
+
+        /// <summary>
+        /// Calls the toString method of the "this" value, which is not converted to an object
+        /// (Object.prototype.toLocaleString).
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="thisObject"> The value of "this". </param>
+        /// <returns> The result of the toString method. </returns>
+        [JSInternalFunction(Name = "toLocaleString", Flags = JSFunctionFlags.HasEngineParameter | JSFunctionFlags.HasThisObject)]
+        internal static object ToLocaleStringJS(ScriptEngine engine, object thisObject)
+        {
+            return InvokeMethod(engine, thisObject, "toString");
+        }
+
+        /// <summary>
+        /// Calls the method with the given name of a value, which is passed as the "this" value
+        /// without being converted to an object (Invoke).
+        /// </summary>
+        /// <param name="engine"> The script engine. </param>
+        /// <param name="value"> The value whose method is called. </param>
+        /// <param name="methodName"> The name of the method. </param>
+        /// <returns> The result of the method. </returns>
+        internal static object InvokeMethod(ScriptEngine engine, object value, string methodName)
+        {
+            if (TypeConverter.ToObject(engine, value).GetPropertyValue(methodName, value) is FunctionInstance function)
+                return function.CallLateBound(value);
+            throw new JavaScriptException(ErrorType.TypeError, $"Property '{methodName}' is not a function.");
         }
 
         /// <summary>

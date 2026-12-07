@@ -36,6 +36,16 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Indicates whether the string literal contains a legacy octal escape sequence or a
+        /// non-octal decimal escape sequence (\8 or \9), which are not allowed in strict mode code.
+        /// </summary>
+        public bool HasLegacyOctalEscape
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
         /// Gets the contents of the string literal.
         /// </summary>
         public new string Value

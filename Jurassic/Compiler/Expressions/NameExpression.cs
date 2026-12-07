@@ -65,6 +65,15 @@ namespace Jurassic.Compiler
         public bool IsEscapedLet { get; set; }
 
         /// <summary>
+        /// The local variable that holds the scope the name was resolved to by
+        /// <see cref="GenerateReference"/> (for names that are looked up at runtime), and the
+        /// generator it belongs to.  GenerateGet and GenerateSet then use that binding, so that
+        /// the right-hand side of an assignment cannot change which binding is assigned.
+        /// </summary>
+        private ILLocalVariable resolvedBinding;
+        private ILGenerator resolvedBindingGenerator;
+
+        /// <summary>
         /// Gets the type that results from evaluating this expression.
         /// </summary>
         public override PrimitiveType ResultType
@@ -94,7 +103,21 @@ namespace Jurassic.Compiler
         public override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
             // NOTE: this is a get reference because assignment expressions do not call this method.
-            GenerateGet(generator, optimizationInfo, true);
+            GenerateGet(generator, optimizationInfo, true, useResolvedBinding: false);
+        }
+
+        /// <summary>
+        /// Determines whether the name is looked up at runtime (it has no IL variable).
+        /// </summary>
+        private bool IsDynamic
+        {
+            get
+            {
+                if (this.IsInTemporalDeadZone || this.IsInitialization)
+                    return false;
+                var variableInfo = Scope.FindStaticVariable(Name);
+                return variableInfo == null || variableInfo.Store == null;
+            }
         }
 
         /// <summary>
@@ -104,7 +127,45 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         public void GenerateReference(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
-            // Do nothing.
+            // Names with an IL variable need nothing.  Other names are resolved now
+            // (ResolveBinding), before the right-hand side of an assignment is evaluated.
+            if (!IsDynamic)
+                return;
+            Scope.GenerateReference(generator, optimizationInfo);
+            generator.LoadString(Name);
+            generator.Call(ReflectionHelpers.RuntimeScope_ResolveBinding);
+            this.resolvedBinding = generator.CreateTemporaryVariable(typeof(RuntimeScope));
+            this.resolvedBindingGenerator = generator;
+            generator.StoreVariable(this.resolvedBinding);
+        }
+
+        /// <summary>
+        /// Pushes the 'this' value for a call of the form name() onto the stack: the object of
+        /// the with() statement that holds the binding, otherwise undefined.  Must follow
+        /// <see cref="GenerateReference"/> and <see cref="GenerateGet"/>, and releases the
+        /// resolved binding.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
+        /// <returns> <c>false</c> if the name has no resolved binding (nothing is pushed). </returns>
+        internal bool GenerateImplicitThis(ILGenerator generator, OptimizationInfo optimizationInfo)
+        {
+            if (this.resolvedBinding == null || this.resolvedBindingGenerator != generator)
+                return false;
+            generator.LoadVariable(this.resolvedBinding);
+            generator.Call(ReflectionHelpers.RuntimeScope_GetImplicitThis);
+            ReleaseResolvedBinding(generator);
+            return true;
+        }
+
+        /// <summary>
+        /// Releases the local variable that holds the resolved binding.
+        /// </summary>
+        private void ReleaseResolvedBinding(ILGenerator generator)
+        {
+            generator.ReleaseTemporaryVariable(this.resolvedBinding);
+            this.resolvedBinding = null;
+            this.resolvedBindingGenerator = null;
         }
 
         /// <summary>
@@ -126,6 +187,26 @@ namespace Jurassic.Compiler
         /// the name is unresolvable; <c>false</c> to output <c>null</c> instead. </param>
         public void GenerateGet(ILGenerator generator, OptimizationInfo optimizationInfo, bool throwIfUnresolvable)
         {
+            GenerateGet(generator, optimizationInfo, throwIfUnresolvable, useResolvedBinding: true);
+        }
+
+        /// <summary>
+        /// Pushes the value of the reference onto the stack.
+        /// </summary>
+        private void GenerateGet(ILGenerator generator, OptimizationInfo optimizationInfo, bool throwIfUnresolvable, bool useResolvedBinding)
+        {
+            // A name resolved by GenerateReference: read the value from that binding.
+            if (useResolvedBinding && this.resolvedBinding != null && this.resolvedBindingGenerator == generator)
+            {
+                generator.LoadVariable(this.resolvedBinding);
+                generator.LoadString(Name);
+                generator.LoadBoolean(optimizationInfo.StrictMode);
+                generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
+                generator.LoadStringOrNull(optimizationInfo.Source.Path);
+                generator.Call(ReflectionHelpers.RuntimeScope_GetBindingValue);
+                return;
+            }
+
             if (this.IsInTemporalDeadZone)
             {
                 // Throw a ReferenceError, keeping the stack consistent for the code that follows.
@@ -160,7 +241,8 @@ namespace Jurassic.Compiler
             generator.LoadString(Name);
             generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
             generator.LoadStringOrNull(optimizationInfo.Source.Path);
-            generator.Call(throwIfUnresolvable ? ReflectionHelpers.RuntimeScope_GetValue : ReflectionHelpers.RuntimeScope_GetValueNoThrow);
+            generator.Call(!throwIfUnresolvable ? ReflectionHelpers.RuntimeScope_GetValueNoThrow :
+                optimizationInfo.StrictMode ? ReflectionHelpers.RuntimeScope_GetValueStrict : ReflectionHelpers.RuntimeScope_GetValue);
         }
 
         /// <summary>
@@ -211,6 +293,8 @@ namespace Jurassic.Compiler
             // The name of a function expression is immutable within the function.
             if (variableInfo != null && variableInfo.IsFunctionName && !this.IsInitialization)
             {
+                if (this.resolvedBinding != null && this.resolvedBindingGenerator == generator)
+                    ReleaseResolvedBinding(generator);
                 generator.Pop();
                 if (optimizationInfo.StrictMode)
                     EmitHelpers.EmitThrow(generator, ErrorType.TypeError, $"Illegal assignment to constant variable '{Name}'.");
@@ -236,6 +320,25 @@ namespace Jurassic.Compiler
                 }
                 EmitConversion.Convert(generator, valueType, variableInfo.Type);
                 generator.StoreVariable(variableInfo.Store);
+                return;
+            }
+
+            // A name resolved by GenerateReference: set the value in that binding.
+            if (this.resolvedBinding != null && this.resolvedBindingGenerator == generator)
+            {
+                var value = generator.CreateTemporaryVariable(valueType);
+                generator.StoreVariable(value);
+                generator.LoadVariable(this.resolvedBinding);
+                Scope.GenerateReference(generator, optimizationInfo);
+                generator.LoadString(Name);
+                generator.LoadVariable(value);
+                EmitConversion.ToAny(generator, valueType);
+                generator.LoadBoolean(optimizationInfo.StrictMode);
+                generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
+                generator.LoadStringOrNull(optimizationInfo.Source.Path);
+                generator.Call(ReflectionHelpers.RuntimeScope_SetBindingValue);
+                generator.ReleaseTemporaryVariable(value);
+                ReleaseResolvedBinding(generator);
                 return;
             }
 

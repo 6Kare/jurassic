@@ -16,14 +16,14 @@ namespace Jurassic.Library
 			{
 				new PropertyNameAndValue("charAt", new ClrStubFunction(engine, "charAt", 1, __STUB__CharAt), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("charCodeAt", new ClrStubFunction(engine, "charCodeAt", 1, __STUB__CharCodeAt), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("codePointAt", new ClrStubFunction(engine, "codePointAt", 1, __STUB__CodePointAt), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("codePointAt", new ClrStubFunction(engine, "codePointAt", 1, __STUB__CodePointAtJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("concat", new ClrStubFunction(engine, "concat", 1, __STUB__Concat), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("includes", new ClrStubFunction(engine, "includes", 1, __STUB__Includes), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("indexOf", new ClrStubFunction(engine, "indexOf", 1, __STUB__IndexOf), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("lastIndexOf", new ClrStubFunction(engine, "lastIndexOf", 1, __STUB__LastIndexOf), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("localeCompare", new ClrStubFunction(engine, "localeCompare", 1, __STUB__LocaleCompare), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("match", new ClrStubFunction(engine, "match", 1, __STUB__Match), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("normalize", new ClrStubFunction(engine, "normalize", 1, __STUB__Normalize), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("normalize", new ClrStubFunction(engine, "normalize", 0, __STUB__Normalize), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("quote", new ClrStubFunction(engine, "quote", 0, __STUB__Quote), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("replace", new ClrStubFunction(engine, "replace", 2, __STUB__Replace), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("search", new ClrStubFunction(engine, "search", 1, __STUB__Search), PropertyAttributes.NonEnumerable),
@@ -45,8 +45,8 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("startsWith", new ClrStubFunction(engine, "startsWith", 1, __STUB__StartsWith), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("endsWith", new ClrStubFunction(engine, "endsWith", 1, __STUB__EndsWith), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("contains", new ClrStubFunction(engine, "contains", 1, __STUB__Contains), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("repeat", new ClrStubFunction(engine, "repeat", 1, __STUB__Repeat), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue(Symbol.Iterator, new ClrStubFunction(engine, "[Symbol.iterator]", 0, __STUB__GetIterator), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("repeat", new ClrStubFunction(engine, "repeat", 1, __STUB__RepeatJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue(Symbol.Iterator, new ClrStubFunction(engine, "[Symbol.iterator]", 0, __STUB__GetIteratorJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("anchor", new ClrStubFunction(engine, "anchor", 1, __STUB__Anchor), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("big", new ClrStubFunction(engine, "big", 0, __STUB__Big), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("blink", new ClrStubFunction(engine, "blink", 0, __STUB__Blink), PropertyAttributes.NonEnumerable),
@@ -96,16 +96,16 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__CodePointAt(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__CodePointAtJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return CodePointAt(TypeConverter.ToString(thisObj), 0);
+					return CodePointAtJS(TypeConverter.ToString(thisObj), double.NaN);
 				default:
-					return CodePointAt(TypeConverter.ToString(thisObj), TypeConverter.ToInteger(args[0]));
+					return CodePointAtJS(TypeConverter.ToString(thisObj), TypeConverter.ToNumber(args[0]));
 			}
 		}
 
@@ -415,25 +415,22 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__Repeat(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__RepeatJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return Repeat(engine, TypeConverter.ToString(thisObj), 0);
+					return RepeatJS(engine, TypeConverter.ToString(thisObj), double.NaN);
 				default:
-					return Repeat(engine, TypeConverter.ToString(thisObj), TypeConverter.ToInteger(args[0]));
+					return RepeatJS(engine, TypeConverter.ToString(thisObj), TypeConverter.ToNumber(args[0]));
 			}
 		}
 
-		private static object __STUB__GetIterator(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__GetIteratorJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is StringInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method '[Symbol.iterator]' is not generic.");
-			return ((StringInstance)thisObj).GetIterator();
+			return GetIteratorJS(engine, thisObj);
 		}
 
 		private static object __STUB__Anchor(ScriptEngine engine, object thisObj, object[] args)

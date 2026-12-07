@@ -74,9 +74,9 @@ namespace Jurassic.Library
 
             // The spacer argument can be the number of spaces or a string.
             if (spacer is NumberInstance)
-                spacer = ((NumberInstance)spacer).Value;
+                spacer = TypeConverter.ToNumber(spacer);
             else if (spacer is StringInstance)
-                spacer = ((StringInstance)spacer).Value;
+                spacer = TypeConverter.ToString(spacer);
             if (spacer is double)
                 serializer.Indentation = new string(' ', Math.Max(Math.Min(TypeConverter.ToInteger((double)spacer), 10), 0));
             else if (spacer is int || spacer is uint)

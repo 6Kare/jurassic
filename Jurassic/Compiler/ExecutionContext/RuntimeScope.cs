@@ -66,6 +66,9 @@ namespace Jurassic.Compiler
             // The name of a function expression: assignments are ignored (TypeError in strict
             // mode).
             FunctionName = 4,
+            // A let, const or class binding (or a function declared in a block): a var
+            // declaration of the same name in eval code is a SyntaxError.
+            Lexical = 8,
         }
 
         private struct LocalValue
@@ -113,34 +116,59 @@ namespace Jurassic.Compiler
         /// <param name="varNames"></param>
         /// <param name="letNames"></param>
         /// <param name="constNames"></param>
+        /// <param name="functionNames"> The names in <paramref name="varNames"/> that are
+        /// declared by function declarations, or <c>null</c>. </param>
         internal RuntimeScope(ScriptEngine engine, RuntimeScope parent, ScopeType scopeType,
-            string[] varNames, string[] letNames, string[] constNames)
+            string[] varNames, string[] letNames, string[] constNames, string[] functionNames = null)
         {
             this.Engine = engine ?? throw new ArgumentNullException(nameof(engine));
             this.Parent = parent;
             this.ScopeType = scopeType;
             if (varNames != null && scopeType != ScopeType.TopLevelFunction && scopeType != ScopeType.EvalStrict)
             {
-                var scope = this;
-                while (scope != null && scope.ScopeObject == null &&
-                    scope.ScopeType != ScopeType.TopLevelFunction && scopeType != ScopeType.EvalStrict)
-                    scope = scope.Parent;
-                if (scope != null)
+                // The var names of non-strict eval code go into the variable environment: the
+                // nearest function, strict eval or global scope (with() scopes are skipped).
+                var varEnv = parent;
+                while (varEnv != null && varEnv.ScopeType != ScopeType.TopLevelFunction &&
+                    varEnv.ScopeType != ScopeType.EvalStrict && varEnv.Parent != null)
+                    varEnv = varEnv.Parent;
+                if (varEnv != null)
                 {
-                    if (scope.ScopeType == ScopeType.TopLevelFunction || scopeType == ScopeType.EvalStrict)
+                    // EvalDeclarationInstantiation: a var name must not conflict with a lexical
+                    // declaration between the eval code and the variable environment.
+                    if (scopeType == ScopeType.Eval)
                     {
+                        for (var scope = parent; scope != null; scope = scope.Parent)
+                        {
+                            if (scope.ScopeObject == null || scope.ScopeType == ScopeType.Global)
+                            {
+                                if (scope.values != null && !(scope.ScopeType == ScopeType.Global && Engine.AllowGlobalLexicalRedeclaration))
+                                {
+                                    foreach (var name in varNames)
+                                    {
+                                        if (scope.values.TryGetValue(name, out var existing) &&
+                                            (scope.ScopeType == ScopeType.Global || existing.Flags.HasFlag(LocalFlags.Lexical)))
+                                            throw new JavaScriptException(ErrorType.SyntaxError, $"Identifier '{name}' has already been declared.");
+                                    }
+                                }
+                            }
+                            if (scope == varEnv)
+                                break;
+                        }
+                    }
+
+                    if (varEnv.ScopeObject == null)
+                    {
+                        if (varEnv.values == null)
+                            varEnv.values = new Dictionary<string, LocalValue>();
                         foreach (var name in varNames)
-                            if (!scope.values.ContainsKey(name))
-                                scope.values[name] = new LocalValue { Value = Undefined.Value, Flags = LocalFlags.Deletable };
+                            if (!varEnv.values.ContainsKey(name))
+                                varEnv.values[name] = new LocalValue { Value = Undefined.Value, Flags = LocalFlags.Deletable };
                     }
                     else
-                    {
-                        var attributes = scopeType == ScopeType.Eval ? PropertyAttributes.FullAccess : PropertyAttributes.Enumerable | PropertyAttributes.Writable;
-                        foreach (var name in varNames)
-                            scope.ScopeObject.InitializeMissingProperty(name, attributes);
-                    }
+                        varEnv.DeclareGlobalVarBindings(varNames, functionNames, configurable: scopeType == ScopeType.Eval);
+                    varNames = null;
                 }
-                varNames = null;
             }
             if (varNames != null || letNames != null || constNames != null)
             {
@@ -157,13 +185,64 @@ namespace Jurassic.Compiler
             if (letNames != null)
             {
                 foreach (string variableName in letNames)
-                    values[variableName] = new LocalValue();
+                    values[variableName] = new LocalValue { Flags = LocalFlags.Lexical };
             }
             if (constNames != null)
             {
                 foreach (string variableName in constNames)
-                    values[variableName] = new LocalValue { Flags = LocalFlags.ReadOnly };
+                    values[variableName] = new LocalValue { Flags = LocalFlags.ReadOnly | LocalFlags.Lexical };
             }
+        }
+
+        /// <summary>
+        /// Declares var and function names as properties of the global object (the var part of
+        /// GlobalDeclarationInstantiation and EvalDeclarationInstantiation).  Throws a TypeError,
+        /// before anything is declared, if one of the names cannot be declared.
+        /// </summary>
+        /// <param name="varNames"> The var and function names. </param>
+        /// <param name="functionNames"> The names declared by function declarations, or
+        /// <c>null</c>. </param>
+        /// <param name="configurable"> <c>true</c> for eval code (the properties can be deleted). </param>
+        private void DeclareGlobalVarBindings(string[] varNames, string[] functionNames, bool configurable)
+        {
+            var global = ScopeObject;
+            if (functionNames != null)
+            {
+                // CanDeclareGlobalFunction.
+                foreach (var name in functionNames)
+                {
+                    var existing = global.GetOwnPropertyDescriptor(name);
+                    bool definable = existing.Exists ?
+                        existing.IsConfigurable || (!existing.IsAccessor && existing.IsWritable && existing.IsEnumerable) :
+                        global.IsExtensible;
+                    if (!definable)
+                        throw new JavaScriptException(ErrorType.TypeError, $"Cannot declare global function '{name}'.");
+                }
+            }
+            foreach (var name in varNames)
+            {
+                // CanDeclareGlobalVar.
+                if (functionNames != null && Array.IndexOf(functionNames, name) >= 0)
+                    continue;
+                if (!global.IsExtensible && !global.GetOwnPropertyDescriptor(name).Exists)
+                    throw new JavaScriptException(ErrorType.TypeError, $"Cannot declare global variable '{name}'.");
+            }
+
+            var attributes = PropertyAttributes.Enumerable | PropertyAttributes.Writable;
+            if (configurable)
+                attributes |= PropertyAttributes.Configurable;
+            if (functionNames != null)
+            {
+                // CreateGlobalFunctionBinding (the function is assigned later).
+                foreach (var name in functionNames)
+                {
+                    var existing = global.GetOwnPropertyDescriptor(name);
+                    if (!existing.Exists || existing.IsConfigurable)
+                        global.DefineProperty(name, new PropertyDescriptor(Undefined.Value, attributes), throwOnError: true);
+                }
+            }
+            foreach (var name in varNames)
+                global.InitializeMissingProperty(name, attributes);
         }
 
         /// <summary>
@@ -175,8 +254,10 @@ namespace Jurassic.Compiler
         /// <param name="varNames"> The var and function names, or <c>null</c>. </param>
         /// <param name="letNames"> The let and class names, or <c>null</c>. </param>
         /// <param name="constNames"> The const names, or <c>null</c>. </param>
+        /// <param name="functionNames"> The names in <paramref name="varNames"/> that are
+        /// declared by function declarations, or <c>null</c>. </param>
         /// <returns> This scope. </returns>
-        internal RuntimeScope DeclareGlobalBindings(string[] varNames, string[] letNames, string[] constNames)
+        internal RuntimeScope DeclareGlobalBindings(string[] varNames, string[] letNames, string[] constNames, string[] functionNames = null)
         {
             // Check every name first.
             bool allowRedeclaration = Engine.AllowGlobalLexicalRedeclaration;
@@ -192,13 +273,11 @@ namespace Jurassic.Compiler
             // Create the bindings.
             if (varNames != null)
             {
+                // A var replaces a let, const or class binding of an earlier script if
+                // AllowGlobalLexicalRedeclaration is set.
                 foreach (var name in varNames)
-                {
-                    // A var replaces a let, const or class binding of an earlier script if
-                    // AllowGlobalLexicalRedeclaration is set.
                     values?.Remove(name);
-                    ScopeObject.InitializeMissingProperty(name, PropertyAttributes.Enumerable | PropertyAttributes.Writable);
-                }
+                DeclareGlobalVarBindings(varNames, functionNames, configurable: false);
             }
             if (letNames != null || constNames != null)
             {
@@ -207,12 +286,12 @@ namespace Jurassic.Compiler
                 if (letNames != null)
                 {
                     foreach (var name in letNames)
-                        values[name] = new LocalValue();
+                        values[name] = new LocalValue { Flags = LocalFlags.Lexical };
                 }
                 if (constNames != null)
                 {
                     foreach (var name in constNames)
-                        values[name] = new LocalValue { Flags = LocalFlags.ReadOnly };
+                        values[name] = new LocalValue { Flags = LocalFlags.ReadOnly | LocalFlags.Lexical };
                 }
             }
             return this;
@@ -325,6 +404,157 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Returns the value of the given variable, using strict mode behaviour: an error is
+        /// thrown if the variable doesn't exist, or if the property of a with() object that held
+        /// it was deleted after the name was resolved.
+        /// </summary>
+        /// <param name="variableName"> The name of the variable. </param>
+        /// <param name="lineNumber"> The line number in the source file the variable was accessed. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        /// <returns> The value of the given variable. </returns>
+        public object GetValueStrict(string variableName, int lineNumber, string sourcePath)
+        {
+            object result = GetValueCore(variableName, lineNumber, sourcePath, strictMode: true);
+            if (result == null)
+                throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
+            return result;
+        }
+
+        /// <summary>
+        /// Finds the scope that holds the binding of the given name (ResolveBinding), so that the
+        /// value can later be read and written in that scope even if the code in between
+        /// creates or deletes bindings.
+        /// </summary>
+        /// <param name="variableName"> The name of the variable. </param>
+        /// <returns> The scope that holds the binding, or <c>null</c> if the name is
+        /// unresolvable. </returns>
+        public RuntimeScope ResolveBinding(string variableName)
+        {
+            if (variableName == null)
+                throw new ArgumentNullException(nameof(variableName));
+            var scope = this;
+            do
+            {
+                if (scope.values != null && scope.values.ContainsKey(variableName))
+                    return scope;
+                if (scope.ScopeObject != null && scope.ScopeObject.HasProperty(variableName))
+                {
+                    if (scope.ScopeType != ScopeType.With)
+                        return scope;
+
+                    // The [Symbol.unscopables] value contains a list of properties that should be
+                    // excluded from with() environment bindings.
+                    var unscopables = scope.ScopeObject.GetPropertyValue(Symbol.Unscopables) as ObjectInstance;
+                    if (unscopables == null || !TypeConverter.ToBoolean(unscopables[variableName]))
+                        return scope;
+                }
+                scope = scope.Parent;
+            } while (scope != null);
+            return null;
+        }
+
+        /// <summary>
+        /// Returns the value of a binding found by <see cref="ResolveBinding"/> (GetValue of a
+        /// resolved reference).
+        /// </summary>
+        /// <param name="binding"> The scope that holds the binding, or <c>null</c> if the name is
+        /// unresolvable. </param>
+        /// <param name="variableName"> The name of the variable. </param>
+        /// <param name="strictMode"> Indicates whether the code is strict mode code. </param>
+        /// <param name="lineNumber"> The line number in the source file the variable was accessed. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        /// <returns> The value of the variable. </returns>
+        public static object GetBindingValue(RuntimeScope binding, string variableName, bool strictMode, int lineNumber, string sourcePath)
+        {
+            if (binding == null)
+                throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
+            if (binding.values != null && binding.values.TryGetValue(variableName, out var localValue))
+            {
+                if (localValue.Value == null)
+                    throw new JavaScriptException(ErrorType.ReferenceError, $"Cannot access '{variableName}' before initialization.", lineNumber, sourcePath);
+                return localValue.Value;
+            }
+            // The binding may have been deleted after the name was resolved.  The object of a
+            // with() statement is checked with HasProperty (observable with a proxy); for the
+            // global object, a missing value is enough.
+            object result = null;
+            if (binding.ScopeObject != null && (binding.ScopeType != ScopeType.With || binding.ScopeObject.HasProperty(variableName)))
+                result = binding.ScopeObject.GetPropertyValue(variableName);
+            if (result == null)
+            {
+                if (strictMode)
+                    throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
+                return Undefined.Value;
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Sets the value of a binding found by <see cref="ResolveBinding"/> (PutValue of a
+        /// resolved reference).
+        /// </summary>
+        /// <param name="binding"> The scope that holds the binding, or <c>null</c> if the name is
+        /// unresolvable. </param>
+        /// <param name="scope"> The scope the name was resolved in. </param>
+        /// <param name="variableName"> The name of the variable. </param>
+        /// <param name="value"> The new value of the variable. </param>
+        /// <param name="strictMode"> Indicates whether the code is strict mode code. </param>
+        /// <param name="lineNumber"> The line number in the source file the variable was set. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        public static void SetBindingValue(RuntimeScope binding, RuntimeScope scope, string variableName, object value, bool strictMode, int lineNumber, string sourcePath)
+        {
+            if (value == null)
+                value = Undefined.Value;
+            if (binding == null)
+            {
+                // An unresolvable name: strict mode code throws, otherwise a property of the
+                // global object is created.
+                if (strictMode)
+                    throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
+                while (scope.Parent != null)
+                    scope = scope.Parent;
+                scope.ScopeObject.SetPropertyValue(variableName, value, throwOnError: false);
+                return;
+            }
+            if (binding.values != null && binding.values.ContainsKey(variableName))
+            {
+                binding.SetValueCore(variableName, value, strictMode, lineNumber, sourcePath);
+                return;
+            }
+            if (binding.ScopeObject == null)
+            {
+                // A deletable binding (declared by eval) was deleted: create it again.
+                if (strictMode)
+                    throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
+                binding.values[variableName] = new LocalValue { Value = value, Flags = LocalFlags.Deletable };
+                return;
+            }
+            // The object of a with() statement is checked again (the property may have been
+            // deleted); the global object only in strict mode code.
+            if (strictMode || binding.ScopeType == ScopeType.With)
+            {
+                bool stillExists = binding.ScopeObject.HasProperty(variableName);
+                if (!stillExists && strictMode)
+                    throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
+            }
+            binding.ScopeObject.SetPropertyValue(variableName, value, throwOnError: strictMode);
+        }
+
+        /// <summary>
+        /// Returns the 'this' value of a call of the form simple_func(), given the scope that
+        /// holds the binding of the function name: the object of a with() statement, otherwise
+        /// undefined.
+        /// </summary>
+        /// <param name="binding"> The scope that holds the binding, or <c>null</c>. </param>
+        /// <returns> The 'this' value. </returns>
+        public static object GetImplicitThis(RuntimeScope binding)
+        {
+            if (binding != null && binding.ScopeType == ScopeType.With && binding.ScopeObject != null)
+                return binding.ScopeObject;
+            return Undefined.Value;
+        }
+
+        /// <summary>
         /// Determines whether a class body that encloses this scope declares the given private
         /// name (used to check the private names in direct eval code).
         /// </summary>
@@ -349,7 +579,7 @@ namespace Jurassic.Compiler
         /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
         /// <returns> The value of the given variable, or <c>null</c> if the variable doesn't exist
         /// in the scope. </returns>
-        private object GetValueCore(string variableName, int lineNumber, string sourcePath)
+        private object GetValueCore(string variableName, int lineNumber, string sourcePath, bool strictMode = false)
         {
             if (variableName == null)
                 throw new ArgumentNullException(nameof(variableName));
@@ -375,6 +605,14 @@ namespace Jurassic.Compiler
                             var unscopables = scope.ScopeObject.GetPropertyValue(Symbol.Unscopables) as ObjectInstance;
                             if (unscopables == null || !TypeConverter.ToBoolean(unscopables[variableName]))
                             {
+                                // The property may have been deleted by the unscopables getter.
+                                if (!scope.ScopeObject.HasProperty(variableName))
+                                {
+                                    if (strictMode)
+                                        throw new JavaScriptException(ErrorType.ReferenceError, $"{variableName} is not defined.", lineNumber, sourcePath);
+                                    return Undefined.Value;
+                                }
+
                                 // Return the property value, or undefined if the property doesn't exist.
                                 return scope.ScopeObject.GetPropertyValue(variableName) ?? Undefined.Value;
                             }
@@ -429,6 +667,17 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Indicates that a var declaration in eval code may redeclare the given binding (a
+        /// simple catch parameter, Annex B.3.4).
+        /// </summary>
+        /// <param name="variableName"> The name of the binding. </param>
+        internal void MarkVarRedeclarableBinding(string variableName)
+        {
+            if (this.values != null && this.values.TryGetValue(variableName, out var localValue))
+                this.values[variableName] = new LocalValue { Value = localValue.Value, Flags = localValue.Flags & ~LocalFlags.Lexical };
+        }
+
+        /// <summary>
         /// Creates a copy of this scope with the same variables and values, for the next
         /// iteration of a for loop that declares let variables (CreatePerIterationEnvironment).
         /// </summary>
@@ -438,6 +687,28 @@ namespace Jurassic.Compiler
             var copy = (RuntimeScope)MemberwiseClone();
             if (this.values != null)
                 copy.values = new Dictionary<string, LocalValue>(this.values);
+            return copy;
+        }
+
+        /// <summary>
+        /// Creates a copy of this scope in which the let and const bindings are not initialized,
+        /// for the next iteration of a for-in or for-of loop (the bindings of the loop head).
+        /// </summary>
+        /// <returns> A new scope. </returns>
+        internal RuntimeScope CreateUninitializedCopy()
+        {
+            var copy = (RuntimeScope)MemberwiseClone();
+            if (this.values != null)
+            {
+                copy.values = new Dictionary<string, LocalValue>(this.values.Count);
+                foreach (var nameAndValue in this.values)
+                {
+                    var value = nameAndValue.Value;
+                    if (value.Flags.HasFlag(LocalFlags.Lexical))
+                        value.Value = null;
+                    copy.values[nameAndValue.Key] = value;
+                }
+            }
             return copy;
         }
 
@@ -540,20 +811,22 @@ namespace Jurassic.Compiler
         {
             if (variableName == null)
                 throw new ArgumentNullException(nameof(variableName));
-            if (values != null && values.TryGetValue(variableName, out var localValue))
+
+            // Deleting an unresolvable reference succeeds.  A with() object only has a binding
+            // for the properties it has (that are not unscopable).
+            var binding = ResolveBinding(variableName);
+            if (binding == null)
+                return true;
+            if (binding.values != null && binding.values.TryGetValue(variableName, out var localValue))
             {
                 if (localValue.Flags.HasFlag(LocalFlags.Deletable))
                 {
-                    values.Remove(variableName);
+                    binding.values.Remove(variableName);
                     return true;
                 }
                 return false;
             }
-            if (ScopeObject != null)
-                return ScopeObject.Delete(variableName, false);
-            if (Parent != null)
-                return Parent.Delete(variableName);
-            return false;
+            return binding.ScopeObject.Delete(variableName, false);
         }
     }
 }

@@ -38,7 +38,7 @@ namespace Jurassic.Library
                 throw new ArgumentNullException(nameof(argumentValues));
             this.callee = callee;
             this.bindings = bindings;
-            InitializeProperties(GetDeclarativeProperties(Engine));
+            this.FastSetProperty(Symbol.Iterator, Engine.ArrayPrototypeValues, PropertyAttributes.NonEnumerable);
             this.FastSetProperty("length", argumentValues.Length, PropertyAttributes.NonEnumerable);
 
             if (this.callee.StrictMode == false && mapped)
@@ -67,13 +67,13 @@ namespace Jurassic.Library
 
                         // The argument is mapped by default.  The value of the property is read
                         // from (and written to) the corresponding variable while it is mapped.
-                        this[(uint)i] = argumentValues[i];
+                        InitializeElement((uint)i, argumentValues[i]);
                         this.mappedArguments[i] = true;
                     }
                     else
                     {
                         // This argument is unnamed - no mapping needs to happen.
-                        this[(uint)i] = argumentValues[i];
+                        InitializeElement((uint)i, argumentValues[i]);
                     }
                 }
             }
@@ -81,7 +81,7 @@ namespace Jurassic.Library
             {
                 // In strict mode, arguments items are not connected to the variables.
                 for (int i = 0; i < argumentValues.Length; i++)
-                    this[(uint)i] = argumentValues[i];
+                    InitializeElement((uint)i, argumentValues[i]);
 
                 // In strict mode, accessing callee is illegal.
                 var throwErrorFunction = this.Engine.ThrowTypeError;
@@ -198,10 +198,18 @@ namespace Jurassic.Library
         //_________________________________________________________________________________________
 
         /// <summary>
+        /// Defines an element of a new arguments object (CreateDataProperty: a setter on the
+        /// prototype chain is not called).
+        /// </summary>
+        private void InitializeElement(uint index, object value)
+        {
+            base.DefineProperty(index.ToString(), new PropertyDescriptor(value ?? Undefined.Value, PropertyAttributes.FullAccess), throwOnError: false);
+        }
+
+        /// <summary>
         /// Returns an iterator that iterates over the argument values.
         /// </summary>
         /// <returns> An iterator for the arguments instance. </returns>
-        [JSInternalFunction(Name = "@@iterator")]
         public ObjectInstance GetIterator()
         {
             return new ArrayIterator(Engine.ArrayIteratorPrototype, this, ArrayIterator.Kind.Value);

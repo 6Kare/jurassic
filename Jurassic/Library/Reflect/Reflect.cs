@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 
 namespace Jurassic.Library
 {
@@ -198,6 +199,10 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "ownKeys")]
         public static new ArrayInstance OwnKeys(object target)
         {
+            // The [[OwnPropertyKeys]] of a proxy is the result of its trap (or of its target),
+            // which is not reordered.
+            if (target is IProxyInstance && target is ObjectInstance proxy)
+                return proxy.Engine.Array.New(proxy.OwnKeys.ToArray());
             if (target is ObjectInstance targetObjectInstance)
             {
                 // Indexes should be in numeric order.

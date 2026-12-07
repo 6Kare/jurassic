@@ -56,6 +56,16 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets or sets the scope of the catch pattern, if it is not the scope of the catch
+        /// block (because the pattern contains a closure or a direct eval).  Can be <c>null</c>.
+        /// </summary>
+        internal Scope CatchPatternScope
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
         /// Gets or sets the statement(s) inside the finally block.  Can be <c>null</c>.
         /// </summary>
         public BlockStatement FinallyBlock
@@ -190,7 +200,7 @@ namespace Jurassic.Compiler
                 var noExceptionLabel = generator.CreateLabel();
                 generator.LoadVariable(caughtException);
                 generator.BranchIfNull(noExceptionLabel);
-                CatchBlock.Scope.GenerateScopeCreation(generator, optimizationInfo);
+                (this.CatchPatternScope ?? CatchBlock.Scope).GenerateScopeCreation(generator, optimizationInfo);
                 if (this.CatchVariableName != null || this.CatchPattern != null)
                 {
                     generator.LoadVariable(caughtException);
@@ -206,7 +216,7 @@ namespace Jurassic.Compiler
             else if (this.CatchBlock != null) {
 
                 // Create a RuntimeScope instance.
-                CatchBlock.Scope.GenerateScopeCreation(generator, optimizationInfo);
+                (this.CatchPatternScope ?? CatchBlock.Scope).GenerateScopeCreation(generator, optimizationInfo);
 
                 if (this.CatchVariableName != null || this.CatchPattern != null)
                 {
@@ -425,6 +435,7 @@ namespace Jurassic.Compiler
                     CatchBlock = this.CatchBlock,
                     CatchVariableName = this.CatchVariableName,
                     CatchPattern = this.CatchPattern,
+                    CatchPatternScope = this.CatchPatternScope,
                 };
                 tryCatch.GenerateCode(generator, optimizationInfo);
             }

@@ -145,7 +145,7 @@ namespace UnitTests
             Assert.AreEqual(double.PositiveInfinity,    TypeConverter.ToNumber("Infinity"));
             Assert.AreEqual(double.NegativeInfinity,    TypeConverter.ToNumber("-Infinity"));
             Assert.AreEqual(16.0,                       TypeConverter.ToNumber("0x10"));
-            Assert.AreEqual(-16.0,                      TypeConverter.ToNumber("-0x10"));
+            Assert.AreEqual(double.NaN,                 TypeConverter.ToNumber("-0x10"));
             Assert.AreEqual(double.NaN,                 TypeConverter.ToNumber("- 10"));
             Assert.AreEqual(-10.0,                      TypeConverter.ToNumber(" -10"));
             Assert.AreEqual(16.0,                       TypeConverter.ToNumber(" 0x10"));

@@ -17,7 +17,7 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("hasOwnProperty", new ClrStubFunction(engine, "hasOwnProperty", 1, __STUB__HasOwnProperty), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("isPrototypeOf", new ClrStubFunction(engine, "isPrototypeOf", 1, __STUB__IsPrototypeOf), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("propertyIsEnumerable", new ClrStubFunction(engine, "propertyIsEnumerable", 1, __STUB__PropertyIsEnumerable), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("toLocaleString", new ClrStubFunction(engine, "toLocaleString", 0, __STUB__ToLocaleString), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("toLocaleString", new ClrStubFunction(engine, "toLocaleString", 0, __STUB__ToLocaleStringJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("valueOf", new ClrStubFunction(engine, "valueOf", 0, __STUB__ValueOf), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toString", new ClrStubFunction(engine, "toString", 0, __STUB__ToStringJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("__defineGetter__", new ClrStubFunction(engine, "__defineGetter__", 2, __STUB__DefineGetter), PropertyAttributes.NonEnumerable),
@@ -60,12 +60,9 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__ToLocaleString(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__ToLocaleStringJS(ScriptEngine engine, object thisObj, object[] args)
 		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is ObjectInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'toLocaleString' is not generic.");
-			return ((ObjectInstance)thisObj).ToLocaleString();
+			return ToLocaleStringJS(engine, thisObj);
 		}
 
 		private static object __STUB__ValueOf(ScriptEngine engine, object thisObj, object[] args)

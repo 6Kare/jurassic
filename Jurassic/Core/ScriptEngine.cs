@@ -134,12 +134,12 @@ namespace Jurassic
 
             // Create the error functions.
             this.errorConstructor = new ErrorConstructor(baseFunction, ErrorType.Error);
-            this.rangeErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.RangeError);
-            this.typeErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.TypeError);
-            this.syntaxErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.SyntaxError);
-            this.uriErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.URIError);
-            this.evalErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.EvalError);
-            this.referenceErrorConstructor = new ErrorConstructor(baseFunction, ErrorType.ReferenceError);
+            this.rangeErrorConstructor = new ErrorConstructor(this.errorConstructor, ErrorType.RangeError);
+            this.typeErrorConstructor = new ErrorConstructor(this.errorConstructor, ErrorType.TypeError);
+            this.syntaxErrorConstructor = new ErrorConstructor(this.errorConstructor, ErrorType.SyntaxError);
+            this.uriErrorConstructor = new ErrorConstructor(this.errorConstructor, ErrorType.URIError);
+            this.evalErrorConstructor = new ErrorConstructor(this.errorConstructor, ErrorType.EvalError);
+            this.referenceErrorConstructor = new ErrorConstructor(this.errorConstructor, ErrorType.ReferenceError);
             this.aggregateErrorConstructor = new AggregateErrorConstructor(this.errorConstructor);
 
             // Create the typed array functions.
@@ -334,6 +334,16 @@ namespace Jurassic
         /// does not need to call.
         /// </summary>
         internal FunctionInstance FunctionPrototypeHasInstance
+        {
+            get;
+            set;
+        }
+
+        /// <summary>
+        /// The initial value of Array.prototype.values (%Array.prototype.values%), which is also
+        /// the @@iterator method of arguments objects.
+        /// </summary>
+        internal object ArrayPrototypeValues
         {
             get;
             set;

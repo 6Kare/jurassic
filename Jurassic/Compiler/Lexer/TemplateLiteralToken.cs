@@ -28,18 +28,24 @@ namespace Jurassic.Compiler
         /// <summary>
         /// Creates a new TemplateLiteralToken instance.
         /// </summary>
-        /// <param name="value"> The literal text. </param>
+        /// <param name="value"> The literal text, or <c>null</c> if the text contains an invalid
+        /// escape sequence. </param>
         /// <param name="rawText"> The contents of the template literal, without any escaping. </param>
         /// <param name="substitutionFollows"> Indicates whether a substitution follows this
         /// string. </param>
         public TemplateLiteralToken(string value, string rawText, bool substitutionFollows)
-            : base(value)
+            : base(value ?? string.Empty)
         {
-            if (value == null)
-                throw new ArgumentNullException(nameof(value));
+            this.CookedValue = value;
             this.RawText = rawText;
             this.SubstitutionFollows = substitutionFollows;
         }
+
+        /// <summary>
+        /// Gets the literal text (the template value), or <c>null</c> if the text contains an
+        /// invalid escape sequence (which is only allowed in a tagged template).
+        /// </summary>
+        public string CookedValue { get; private set; }
 
         /// <summary>
         /// Indicates whether a substitution follows this string.  For example, this is true for

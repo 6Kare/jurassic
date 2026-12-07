@@ -99,7 +99,7 @@ namespace Jurassic.Library
             if (this.ReviverFunction != null)
             {
                 var tempObject = this.engine.Object.Construct();
-                tempObject[string.Empty] = root;
+                tempObject.FastSetProperty(string.Empty, root, PropertyAttributes.FullAccess);
                 return Internalize(tempObject, string.Empty);
             }
 

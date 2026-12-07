@@ -544,6 +544,7 @@ namespace Jurassic.Compiler
         {
             // Read the directive prologue.
             var result = new BlockStatement(new string[0], this.initialScope);
+            bool prologueHasLegacyOctalEscape = false;
             while (true)
             {
                 // Check if we should stop parsing.
@@ -554,10 +555,6 @@ namespace Jurassic.Compiler
                 // escape sequence and line continuation information is not lost.
                 var directiveToken = this.nextToken as StringLiteralToken;
                 if (directiveToken == null)
-                    break;
-
-                // Directives cannot have escape sequences or line continuations.
-                if (directiveToken.EscapeSequenceCount != 0 || directiveToken.LineContinuationCount != 0)
                     break;
 
                 // If the statement starts with a string literal, it must be an expression.
@@ -574,14 +571,21 @@ namespace Jurassic.Compiler
                 if ((expression is LiteralExpression) == false)
                     break;
 
-                // Strict mode directive.
-                if (directiveToken.Value == "use strict")
+                // Strict mode directive (which cannot contain escape sequences or line
+                // continuations).
+                if (directiveToken.Value == "use strict" && directiveToken.EscapeSequenceCount == 0 && directiveToken.LineContinuationCount == 0)
                 {
                     // A function with a non-simple parameter list cannot contain this directive.
                     if (this.hasNonSimpleParameters)
                         throw new SyntaxErrorException("Illegal 'use strict' directive in function with non-simple parameter list.", this.LineNumber, this.SourcePath);
+
+                    // An earlier directive cannot contain a legacy octal escape sequence.
+                    if (prologueHasLegacyOctalEscape)
+                        throw new SyntaxErrorException("Octal escape sequences are not allowed in strict mode.", this.LineNumber, this.SourcePath);
                     this.StrictMode = true;
                 }
+                if (directiveToken.HasLegacyOctalEscape)
+                    prologueHasLegacyOctalEscape = true;
 
                 // Read the end of the statement.  This must happen last so that the lexer has a
                 // chance to act on the strict mode flag.
@@ -844,7 +848,7 @@ namespace Jurassic.Compiler
             if (keyword != KeywordToken.Var && name == "let")
                 throw new SyntaxErrorException("'let' is not allowed here.", this.LineNumber, this.SourcePath);
             if (keyword != KeywordToken.Var && this.currentScope.HasDeclaredVariable(name) &&
-                !this.currentScope.IsImplicitArgumentsBinding(name))
+                !this.currentScope.IsImplicitArgumentsBinding(name) && !this.currentScope.IsFunctionNameBinding(name))
                 throw new SyntaxErrorException($"Identifier '{name}' has already been declared.", this.LineNumber, this.SourcePath);
             if (keyword == KeywordToken.Var)
                 CheckDeclaration(this.currentScope.TryDeclareVarName(name), name);
@@ -1189,6 +1193,7 @@ namespace Jurassic.Compiler
                 // let i in
                 // let i of
                 Statement initStatement = null;
+                bool startsWithAsync = false;
                 if (this.nextToken == KeywordToken.Var || this.nextToken == KeywordToken.Let || this.nextToken == KeywordToken.Const)
                 {
                     // If the next token is var or const then we know we are parsing a declaration.
@@ -1205,6 +1210,7 @@ namespace Jurassic.Compiler
                 else if (this.nextToken != PunctuatorToken.Semicolon)
                 {
                     // Parse the init statement as an expression.
+                    startsWithAsync = this.nextToken is IdentifierToken asyncToken && asyncToken.Name == "async" && !asyncToken.IsEscaped;
                     var initExpression = ParseExpression(PunctuatorToken.Semicolon, KeywordToken.In, IdentifierToken.Of);
                     if (this.nextToken is IdentifierToken && initExpression is NameExpression nameExpression && nameExpression.Name == "let" && !nameExpression.IsEscapedLet)
                     {
@@ -1224,6 +1230,16 @@ namespace Jurassic.Compiler
                     // This is a for-in statement or a for-of statement.
                     if (initStatement is ExpressionStatement initExpressionStatement)
                     {
+                        // "for (async of ...)" is not allowed (but "for ((async) of ...)" is).
+                        if (this.nextToken == IdentifierToken.Of && !isAwait &&
+                            initExpressionStatement.Expression is NameExpression asyncName && asyncName.Name == "async" && startsWithAsync)
+                            throw new SyntaxErrorException("The left-hand side of a for-of loop may not be 'async'.", this.LineNumber, this.SourcePath);
+
+                        // A parenthesized simple target, e.g. "for ((x) in obj)".
+                        while (initExpressionStatement.Expression is GroupingExpression grouping &&
+                            (grouping.Operand is NameExpression || grouping.Operand is MemberAccessExpression || grouping.Operand is GroupingExpression))
+                            initExpressionStatement.Expression = grouping.Operand;
+
                         // A destructuring assignment pattern, e.g. "for ([a, b] of pairs)".
                         if (initExpressionStatement.Expression is ArrayLiteralExpression || initExpressionStatement.Expression is ObjectLiteralExpression)
                             initExpressionStatement.Expression = PatternExpression.FromLiteral(initExpressionStatement.Expression, this.LineNumber, this.SourcePath);
@@ -1678,7 +1694,21 @@ namespace Jurassic.Compiler
                             catchScope.DeclareVariable(KeywordToken.Let, name);
                         }
                         this.Expect(PunctuatorToken.RightParenthesis);
-                        result.CatchBlock = ParseBlock(catchScope);
+
+                        // If the pattern contains a closure or a direct eval, the block has a
+                        // scope of its own, which the closure does not see (a let declaration in
+                        // the block still cannot have the name of a catch parameter).
+                        if (ContainsClosureOrDirectEval(result.CatchPattern))
+                        {
+                            var blockScope = Scope.CreateBlockScope(catchScope);
+                            result.CatchPatternScope = catchScope;
+                            result.CatchBlock = ParseBlock(blockScope);
+                            foreach (var name in result.CatchPattern.BoundNames)
+                                if (blockScope.HasLexicalDeclaration(name))
+                                    throw new SyntaxErrorException($"Identifier '{name}' has already been declared.", this.LineNumber, this.SourcePath);
+                        }
+                        else
+                            result.CatchBlock = ParseBlock(catchScope);
                     }
                     else
                     {
@@ -1918,7 +1948,7 @@ namespace Jurassic.Compiler
             this.methodOptimizationHints.HasNestedFunction = true;
 
             // Read the function body.
-            var functionParser = CreateFunctionBodyParser(this, scope, newMethodOptimizationHints, codeContext);
+            var functionParser = CreateFunctionBodyParser(this, GetFunctionBodyScope(scope, arguments), newMethodOptimizationHints, codeContext);
             functionParser.hasNonSimpleParameters = arguments.Any(a => !a.IsSimple);
             functionParser.isGenerator = isGenerator;
             functionParser.isAsync = isAsync;
@@ -1965,6 +1995,39 @@ namespace Jurassic.Compiler
                 context.Kind = FunctionKind.Generator;
             context.IsAsync = isAsync;
             return new FunctionExpression(context, this.currentScope);
+        }
+
+        /// <summary>
+        /// Gets the scope of the declarations in a function body: the scope of the parameters,
+        /// unless there are parameter expressions (default values or patterns), which must not
+        /// see the declarations of the body (a separate var environment).
+        /// </summary>
+        /// <param name="functionScope"> The scope of the parameters. </param>
+        /// <param name="arguments"> The parameters. </param>
+        private static Scope GetFunctionBodyScope(Scope functionScope, List<FunctionArgument> arguments)
+        {
+            if (arguments.Any(a => a.DefaultValue != null || a.Pattern != null))
+                return Scope.CreateFunctionBodyScope(functionScope, arguments.SelectMany(a => a.BoundNames));
+            return functionScope;
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> if the given expression contains a function, a class or a direct
+        /// eval call.
+        /// </summary>
+        /// <param name="node"> The expression.  Can be <c>null</c>. </param>
+        private static bool ContainsClosureOrDirectEval(AstNode node)
+        {
+            if (node == null)
+                return false;
+            if (node is FunctionExpression || node is ClassExpression)
+                return true;
+            if (node is FunctionCallExpression call && call.Target is NameExpression target && target.Name == "eval")
+                return true;
+            foreach (var child in node.ChildNodes)
+                if (ContainsClosureOrDirectEval(child))
+                    return true;
+            return false;
         }
 
         /// <summary>
@@ -2397,7 +2460,10 @@ namespace Jurassic.Compiler
                         }
                         else
                         {
-                            // Otherwise, it's a simple literal.
+                            // Otherwise, it's a simple literal.  (An untagged template literal
+                            // cannot contain an invalid escape sequence.)
+                            if (this.nextToken is TemplateLiteralToken template && template.CookedValue == null)
+                                throw new SyntaxErrorException("Invalid escape sequence in template literal.", this.LineNumber, this.SourcePath);
                             terminal = new LiteralExpression(((LiteralToken)this.nextToken).Value);
                         }
                     }
@@ -2515,7 +2581,7 @@ namespace Jurassic.Compiler
                         {
                             // new.target is a pseudo-property, ugh.
                             Consume();
-                            if (this.nextToken is IdentifierToken identifierToken && identifierToken.Name == "target")
+                            if (this.nextToken is IdentifierToken identifierToken && identifierToken.Name == "target" && !identifierToken.IsEscaped)
                             {
                                 if (SuperAndNewTargetContext == null || this.newTargetNotAllowed)
                                     throw new SyntaxErrorException("new.target expression is not allowed here.", this.LineNumber, this.SourcePath);
@@ -2733,7 +2799,7 @@ namespace Jurassic.Compiler
                             // Read the rest of the template literal, and add the strings and
                             // values as a TemplateLiteralExpression, which will turned into
                             // function arguments by the FunctionCallExpression.
-                            var templateLiteral = ParseTemplateLiteral();
+                            var templateLiteral = ParseTemplateLiteral(isTagged: true);
                             templateLiteral.IsTagged = true;
                             newExpression.Push(templateLiteral);
 
@@ -3547,7 +3613,7 @@ namespace Jurassic.Compiler
             {
                 // A function body: "=> { statements }".
                 this.Expect(PunctuatorToken.LeftBrace);
-                functionParser = CreateFunctionBodyParser(this, scope, methodOptimizationHints, codeContext);
+                functionParser = CreateFunctionBodyParser(this, GetFunctionBodyScope(scope, arguments), methodOptimizationHints, codeContext);
                 functionParser.newTargetNotAllowed = newTargetNotAllowed;
                 functionParser.argumentsNotAllowed = this.argumentsNotAllowed;
                 functionParser.hasNonSimpleParameters = arguments.Any(a => !a.IsSimple);
@@ -3631,7 +3697,9 @@ namespace Jurassic.Compiler
         /// Parses a template literal (e.g. `Bought ${count} items`).
         /// </summary>
         /// <returns> An expression that represents the template literal. </returns>
-        private TemplateLiteralExpression ParseTemplateLiteral()
+        /// <param name="isTagged"> Indicates whether the template literal is tagged (an invalid
+        /// escape sequence is a syntax error otherwise). </param>
+        private TemplateLiteralExpression ParseTemplateLiteral(bool isTagged = false)
         {
             Debug.Assert(this.nextToken is TemplateLiteralToken);
 
@@ -3642,7 +3710,9 @@ namespace Jurassic.Compiler
             {
                 // Record the template literal token value.
                 var templateLiteralToken = (TemplateLiteralToken)this.nextToken;
-                strings.Add(templateLiteralToken.Value);
+                if (templateLiteralToken.CookedValue == null && !isTagged)
+                    throw new SyntaxErrorException("Invalid escape sequence in template literal.", this.LineNumber, this.SourcePath);
+                strings.Add(templateLiteralToken.CookedValue);
                 rawStrings.Add(templateLiteralToken.RawText);
 
                 // Check if we are at the end of the template literal.

@@ -15,7 +15,7 @@ namespace Jurassic.Library
 			return new List<PropertyNameAndValue>(7)
 			{
 				new PropertyNameAndValue("now", new ClrStubFunction(engine, "now", 0, __STUB__Now), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("UTC", new ClrStubFunction(engine, "UTC", 7, __STUB__UTC), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("UTC", new ClrStubFunction(engine, "UTC", 7, __STUB__UTCJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("parse", new ClrStubFunction(engine, "parse", 1, __STUB__Parse), PropertyAttributes.NonEnumerable),
 			};
 		}
@@ -44,26 +44,14 @@ namespace Jurassic.Library
 			return Now();
 		}
 
-		private static object __STUB__UTC(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__UTCJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			switch (args.Length)
 			{
 				case 0:
-					return UTC(0, 0, 1, 0, 0, 0, 0);
-				case 1:
-					return UTC(TypeConverter.ToInteger(args[0]), 0, 1, 0, 0, 0, 0);
-				case 2:
-					return UTC(TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), 1, 0, 0, 0, 0);
-				case 3:
-					return UTC(TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? 1 : TypeConverter.ToInteger(args[2]), 0, 0, 0, 0);
-				case 4:
-					return UTC(TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? 1 : TypeConverter.ToInteger(args[2]), TypeUtilities.IsUndefined(args[3]) ? 0 : TypeConverter.ToInteger(args[3]), 0, 0, 0);
-				case 5:
-					return UTC(TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? 1 : TypeConverter.ToInteger(args[2]), TypeUtilities.IsUndefined(args[3]) ? 0 : TypeConverter.ToInteger(args[3]), TypeUtilities.IsUndefined(args[4]) ? 0 : TypeConverter.ToInteger(args[4]), 0, 0);
-				case 6:
-					return UTC(TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? 1 : TypeConverter.ToInteger(args[2]), TypeUtilities.IsUndefined(args[3]) ? 0 : TypeConverter.ToInteger(args[3]), TypeUtilities.IsUndefined(args[4]) ? 0 : TypeConverter.ToInteger(args[4]), TypeUtilities.IsUndefined(args[5]) ? 0 : TypeConverter.ToInteger(args[5]), 0);
+					return UTCJS(new object[0]);
 				default:
-					return UTC(TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? 1 : TypeConverter.ToInteger(args[2]), TypeUtilities.IsUndefined(args[3]) ? 0 : TypeConverter.ToInteger(args[3]), TypeUtilities.IsUndefined(args[4]) ? 0 : TypeConverter.ToInteger(args[4]), TypeUtilities.IsUndefined(args[5]) ? 0 : TypeConverter.ToInteger(args[5]), TypeUtilities.IsUndefined(args[6]) ? 0 : TypeConverter.ToInteger(args[6]));
+					return UTCJS(args);
 			}
 		}
 

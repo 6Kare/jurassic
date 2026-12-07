@@ -69,7 +69,7 @@ namespace Jurassic.Library
 
             // Create a temp object to hold the value.
             var tempObject = this.engine.Object.Construct();
-            tempObject[string.Empty] = value;
+            tempObject.FastSetProperty(string.Empty, value, PropertyAttributes.FullAccess);
 
             // Transform the value.
             value = TransformPropertyValue(tempObject, string.Empty);
@@ -168,11 +168,12 @@ namespace Jurassic.Library
         /// value to. </param>
         private void SerializePropertyValue(object value, StringBuilder result)
         {
-            // Transform boolean, numeric and string objects into their primitive equivalents.
+            // Transform boolean, numeric and string objects into their primitive equivalents
+            // (numbers and strings with ToNumber and ToString, which are observable).
             if (value is NumberInstance)
-                value = ((NumberInstance)value).Value;
+                value = TypeConverter.ToNumber(value);
             else if (value is StringInstance)
-                value = ((StringInstance)value).Value;
+                value = TypeConverter.ToString(value);
             else if (value is BooleanInstance)
                 value = ((BooleanInstance)value).Value;
             else if (value is BigIntInstance)

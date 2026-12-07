@@ -535,7 +535,11 @@ namespace Jurassic.Library
                 return target.Delete(key, throwOnError);
             var result = TypeConverter.ToBoolean(trap.CallLateBound(handler, target, key));
             if (!result)
+            {
+                if (throwOnError)
+                    throw new JavaScriptException(ErrorType.TypeError, $"'deleteProperty' on proxy: trap returned falsish for property '{TypeConverter.ToString(key)}'.");
                 return false;
+            }
 
             // Validate.
             var targetDescriptor = target.GetOwnPropertyDescriptor(key);

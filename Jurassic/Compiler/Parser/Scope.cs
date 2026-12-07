@@ -78,6 +78,15 @@ namespace Jurassic.Compiler
         private Dictionary<string, LexicalDeclarationKind> lexicalDeclarations;
         private HashSet<string> varDeclaredNames;
 
+        // For the var scope of a function body that is separate from the scope of the
+        // parameters (because there are parameter expressions): the
+        // names bound by the parameters.  Null for every other scope.
+        private HashSet<string> bodyParameterNames;
+
+        // The names whose body var binding is initialized with the value of the parameter (or
+        // arguments object) of the same name, when the body scope is entered.
+        private List<string> parameterCopies;
+
         /// <summary>
         /// Records a lexical declaration (let, const, class, a function declaration in a block or
         /// a catch parameter) in this scope.
@@ -119,10 +128,20 @@ namespace Jurassic.Compiler
                 if (scope.varDeclaredNames == null)
                     scope.varDeclaredNames = new HashSet<string>();
                 scope.varDeclaredNames.Add(name);
-                if (scope.Type != ScopeType.Block && scope.Type != ScopeType.With)
+                if ((scope.Type != ScopeType.Block || scope.bodyParameterNames != null) && scope.Type != ScopeType.With)
                     break;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Returns <c>true</c> if the given name is lexically declared (by let, const, class or a
+        /// function declaration in a block) in this scope.
+        /// </summary>
+        /// <param name="name"> The name. </param>
+        internal bool HasLexicalDeclaration(string name)
+        {
+            return this.lexicalDeclarations != null && this.lexicalDeclarations.ContainsKey(name);
         }
 
         /// <summary>
@@ -131,7 +150,7 @@ namespace Jurassic.Compiler
         /// </summary>
         internal bool IsBlock
         {
-            get { return this.Type == ScopeType.Block; }
+            get { return this.Type == ScopeType.Block && this.bodyParameterNames == null; }
         }
 
         /// <summary>
@@ -185,6 +204,21 @@ namespace Jurassic.Compiler
             if (parentScope == null)
                 throw new ArgumentException("Block scopes must have a parent scope.");
             return new Scope(parentScope, 0) { Type = ScopeType.Block };
+        }
+
+        /// <summary>
+        /// Creates the var scope of a function body that is separate from the scope of the
+        /// parameters, for a function with parameter expressions (FunctionDeclarationInstantiation,
+        /// step 28): closures in the parameters do not see the declarations of the body.
+        /// </summary>
+        /// <param name="functionScope"> The scope of the parameters. </param>
+        /// <param name="parameterNames"> The names bound by the parameters. </param>
+        /// <returns> A new scope. </returns>
+        internal static Scope CreateFunctionBodyScope(Scope functionScope, IEnumerable<string> parameterNames)
+        {
+            if (functionScope == null)
+                throw new ArgumentNullException(nameof(functionScope));
+            return new Scope(functionScope, 0) { Type = ScopeType.Block, bodyParameterNames = new HashSet<string>(parameterNames) };
         }
 
         /// <summary>
@@ -282,7 +316,7 @@ namespace Jurassic.Compiler
         /// <c>false</c> otherwise. </returns>
         internal bool HasDeclaredVariable(string name)
         {
-            return this.variables.ContainsKey(name);
+            return this.variables.ContainsKey(name) || (this.bodyParameterNames != null && this.bodyParameterNames.Contains(name));
         }
 
         /// <summary>
@@ -333,7 +367,7 @@ namespace Jurassic.Compiler
             var declarationScope = this;
             if (keyword == KeywordToken.Var)
             {
-                while (declarationScope != null && (declarationScope.Type == ScopeType.Block || declarationScope.Type == ScopeType.With))
+                while (declarationScope != null && ((declarationScope.Type == ScopeType.Block && declarationScope.bodyParameterNames == null) || declarationScope.Type == ScopeType.With))
                     declarationScope = declarationScope.ParentScope;
             }
 
@@ -342,12 +376,12 @@ namespace Jurassic.Compiler
             // A declaration with the name of the function replaces the function name binding.
             if (declarationScope != null && declarationScope.variables.TryGetValue(name, out var existingVariable))
             {
-                existingVariable.IsFunctionName = false;
-
                 // A let, const or class declaration named "arguments" in the function body
-                // replaces the arguments object.
-                if (existingVariable.IsImplicitArguments && keyword != KeywordToken.Var)
+                // replaces the arguments object, and one with the name of the function replaces
+                // the function name binding.
+                if ((existingVariable.IsImplicitArguments || existingVariable.IsFunctionName) && keyword != KeywordToken.Var)
                     existingVariable.Keyword = keyword;
+                existingVariable.IsFunctionName = false;
                 existingVariable.IsImplicitArguments = false;
             }
 
@@ -430,7 +464,7 @@ namespace Jurassic.Compiler
         private Scope GetVarScope()
         {
             var scope = this;
-            while (scope.ParentScope != null && (scope.Type == ScopeType.Block || scope.Type == ScopeType.With))
+            while (scope.ParentScope != null && ((scope.Type == ScopeType.Block && scope.bodyParameterNames == null) || scope.Type == ScopeType.With))
                 scope = scope.ParentScope;
             return scope;
         }
@@ -464,6 +498,19 @@ namespace Jurassic.Compiler
             if (GenerateScopeCreationWasCalled)
                 return;
             GenerateScopeCreationWasCalled = true;
+
+            // The vars of a separate function body scope with the name of a parameter (or of
+            // the arguments object) are initialized with its value (by GenerateHoistedDeclarations).
+            if (this.bodyParameterNames != null)
+            {
+                foreach (var variable in this.variables.Values)
+                {
+                    if (variable.Keyword == KeywordToken.Var &&
+                        (this.bodyParameterNames.Contains(variable.Name) || (variable.Name == "arguments" && this.ParentScope.IsImplicitArgumentsBinding("arguments"))) &&
+                        (this.hoistedFunctions == null || !this.hoistedFunctions.ContainsKey(variable.Name)))
+                        (this.parameterCopies ??= new List<string>()).Add(variable.Name);
+                }
+            }
 
             // A function declared in a block creates no var binding if hoisting it would conflict
             // with a let, const or class declaration (Annex B.3.3).
@@ -537,8 +584,9 @@ namespace Jurassic.Compiler
             constList.Sort((a, b) => a.Index - b.Index);
             int i;
 
-            // scopeType
-            generator.LoadEnumValue(Type);
+            // scopeType (a separate function body scope is the variable environment of the
+            // function, like the function scope).
+            generator.LoadEnumValue(this.bodyParameterNames != null ? ScopeType.TopLevelFunction : Type);
 
             // varNames
             if (varList.Count == 0)
@@ -591,7 +639,27 @@ namespace Jurassic.Compiler
                 }
             }
 
-            // executionContext.CreateRuntimeScope(parentScope, varNames, letNames, constNames)
+            // functionNames: the var names of global and eval code that are declared by function
+            // declarations (which are checked and defined differently).
+            var functionNames = (Type == ScopeType.Global || Type == ScopeType.Eval) && this.hoistedFunctions != null ?
+                varList.Where(v => this.hoistedFunctions.ContainsKey(v.Name)).ToList() : null;
+            if (functionNames == null || functionNames.Count == 0)
+                generator.LoadNull();
+            else
+            {
+                generator.LoadInt32(functionNames.Count);
+                generator.NewArray(typeof(string));
+                i = 0;
+                foreach (var variable in functionNames)
+                {
+                    generator.Duplicate();
+                    generator.LoadInt32(i++);
+                    generator.LoadString(variable.Name);
+                    generator.StoreArrayElement(typeof(string));
+                }
+            }
+
+            // executionContext.CreateRuntimeScope(parentScope, scopeType, varNames, letNames, constNames, functionNames)
             generator.Call(ReflectionHelpers.ExecutionContext_CreateRuntimeScope);
 
             // Store the RuntimeScope instance in a variable.
@@ -609,6 +677,20 @@ namespace Jurassic.Compiler
                     generator.Call(ReflectionHelpers.RuntimeScope_MarkFunctionNameBinding);
                 }
             }
+
+            // A var declaration in eval code may redeclare a simple catch parameter (Annex B.3.4).
+            if (this.lexicalDeclarations != null)
+            {
+                foreach (var nameAndKind in this.lexicalDeclarations)
+                {
+                    if (nameAndKind.Value == LexicalDeclarationKind.SimpleCatchParameter && this.variables.ContainsKey(nameAndKind.Key))
+                    {
+                        generator.LoadVariable(GeneratedRuntimeScope);
+                        generator.LoadString(nameAndKind.Key);
+                        generator.Call(ReflectionHelpers.RuntimeScope_MarkVarRedeclarableBinding);
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -620,6 +702,27 @@ namespace Jurassic.Compiler
         /// <param name="generator"> The generator to output the CIL to. </param>
         internal void GeneratePerIterationCopy(ILGenerator generator)
         {
+            GeneratePerIterationCopy(generator, uninitialized: false);
+        }
+
+        /// <summary>
+        /// Generates code that replaces the RuntimeScope instance of this scope with a copy, if
+        /// it has one and declares let or const variables.
+        /// </summary>
+        /// <param name="generator"> The generator to output the CIL to. </param>
+        /// <param name="uninitialized"> <c>true</c> to leave the let and const variables of the
+        /// copy uninitialized (a fresh binding for each iteration of a for-in or for-of loop). </param>
+        internal void GeneratePerIterationCopy(ILGenerator generator, bool uninitialized)
+        {
+            if (uninitialized)
+            {
+                if (this.GeneratedRuntimeScope == null || !this.variables.Values.Any(v => v.Keyword != KeywordToken.Var))
+                    return;
+                generator.LoadVariable(this.GeneratedRuntimeScope);
+                generator.Call(ReflectionHelpers.RuntimeScope_CreateUninitializedCopy);
+                generator.StoreVariable(this.GeneratedRuntimeScope);
+                return;
+            }
             if (this.GeneratedRuntimeScope == null || !this.variables.Values.Any(v => v.Keyword == KeywordToken.Let))
                 return;
             generator.LoadVariable(this.GeneratedRuntimeScope);
@@ -675,6 +778,20 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         internal void GenerateHoistedDeclarations(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
+            // A var of a separate function body scope with the name of a parameter (or of the
+            // arguments object) starts with its value.
+            if (this.parameterCopies != null)
+            {
+                foreach (var name in this.parameterCopies)
+                {
+                    var parameter = new NameExpression(this.ParentScope, name);
+                    parameter.GenerateCode(generator, optimizationInfo);
+                    EmitConversion.ToAny(generator, parameter.ResultType);
+                    new NameExpression(this, name).GenerateSet(generator, optimizationInfo, PrimitiveType.Any);
+                }
+                this.parameterCopies = null;
+            }
+
             if (this.hoistedFunctions != null)
             {
                 foreach (var nameAndValue in this.hoistedFunctions)
@@ -687,7 +804,7 @@ namespace Jurassic.Compiler
 
                     // Assign it to the variable (which, for a function declared in a block, is a
                     // lexical binding of the block).
-                    var name = new NameExpression(this, nameAndValue.Key) { IsInitialization = this.Type == ScopeType.Block };
+                    var name = new NameExpression(this, nameAndValue.Key) { IsInitialization = this.IsBlock };
                     name.GenerateSet(generator, optimizationInfo, nameAndValue.Value.ResultType);
                 }
 

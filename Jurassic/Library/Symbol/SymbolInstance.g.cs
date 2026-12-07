@@ -17,7 +17,7 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("description", new PropertyDescriptor(new ClrStubFunction(engine, "get description", 0, __GETTER__Description), null, PropertyAttributes.Configurable)),
 				new PropertyNameAndValue("toString", new ClrStubFunction(engine, "toString", 0, __STUB__ToString), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("valueOf", new ClrStubFunction(engine, "valueOf", 0, __STUB__ValueOf), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue(Symbol.ToPrimitive, new ClrStubFunction(engine, "[Symbol.toPrimitive]", 1, __STUB__ToPrimitive), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue(Symbol.ToPrimitive, new ClrStubFunction(engine, "[Symbol.toPrimitive]", 1, __STUB__ToPrimitive), PropertyAttributes.Configurable),
 			};
 		}
 

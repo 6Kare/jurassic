@@ -139,9 +139,16 @@ namespace Jurassic.Compiler
             }
             else
             {
-                // Something else (e.g. "my_func()").
+                // Something else (e.g. "my_func()").  A name is resolved once, so that the
+                // 'this' value comes from the same binding as the function.
                 ContinueOptionalChain(optimizationInfo, nullLabel);
-                this.Target.GenerateCode(generator, optimizationInfo);
+                if (this.Target is NameExpression targetName)
+                {
+                    targetName.GenerateReference(generator, optimizationInfo);
+                    targetName.GenerateGet(generator, optimizationInfo, true);
+                }
+                else
+                    this.Target.GenerateCode(generator, optimizationInfo);
                 EmitConversion.ToAny(generator, this.Target.ResultType);
             }
 
@@ -167,8 +174,11 @@ namespace Jurassic.Compiler
                 // 1. The function is a name expression (e.g. "parseInt()").
                 //    If we are inside a with() block, then there is an implicit 'this' value,
                 //    otherwise 'this' is undefined.
-                Scope.GenerateReference(generator, optimizationInfo);
-                generator.Call(ReflectionHelpers.RuntimeScope_ImplicitThis);
+                if (!((NameExpression)this.Target).GenerateImplicitThis(generator, optimizationInfo))
+                {
+                    Scope.GenerateReference(generator, optimizationInfo);
+                    generator.Call(ReflectionHelpers.RuntimeScope_ImplicitThis);
+                }
             }
             else if (this.Target is MemberAccessExpression targetMemberAccessExpression)
             {
@@ -311,10 +321,13 @@ namespace Jurassic.Compiler
             generator.NewArray(typeof(string));
             for (int i = 0; i < templateLiteral.Strings.Count; i++)
             {
-                // strings[i] = templateLiteral.Strings[i]
+                // strings[i] = templateLiteral.Strings[i] (null for an invalid escape sequence)
                 generator.Duplicate();
                 generator.LoadInt32(i);
-                generator.LoadString(templateLiteral.Strings[i]);
+                if (templateLiteral.Strings[i] == null)
+                    generator.LoadNull();
+                else
+                    generator.LoadString(templateLiteral.Strings[i]);
                 generator.StoreArrayElement(typeof(string));
             }
 
@@ -359,6 +372,15 @@ namespace Jurassic.Compiler
         /// </summary>
         internal string[] EnclosingParameterNames { get; set; }
 
+        /// <summary>
+        /// Gets a value that indicates whether this is a tagged template, e.g. "tag`x`" (which
+        /// is a member expression, so "new tag`x`" constructs the result of the tag function).
+        /// </summary>
+        internal bool IsTaggedTemplate
+        {
+            get { return this.OperandCount > 1 && GetRawOperand(1) is TemplateLiteralExpression templateLiteral && templateLiteral.IsTagged; }
+        }
+
         private void GenerateEval(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
             // engine
@@ -372,10 +394,24 @@ namespace Jurassic.Compiler
             }
             else
             {
-                // Take the first argument and convert it to a string.
+                // Take the first argument (there may be none if the arguments are spread).
                 GenerateArgumentsArray(generator, optimizationInfo);
+                var argumentsArray = generator.CreateTemporaryVariable(typeof(object[]));
+                generator.StoreVariable(argumentsArray);
+                var noArguments = generator.CreateLabel();
+                var end = generator.CreateLabel();
+                generator.LoadVariable(argumentsArray);
+                generator.LoadArrayLength();
+                generator.BranchIfZero(noArguments);
+                generator.LoadVariable(argumentsArray);
                 generator.LoadInt32(0);
                 generator.LoadArrayElement(typeof(object));
+                generator.Branch(end);
+                generator.DefineLabelPosition(noArguments);
+                generator.LoadNull();
+                generator.ReinterpretCast(typeof(object));
+                generator.DefineLabelPosition(end);
+                generator.ReleaseTemporaryVariable(argumentsArray);
             }
 
             // scope

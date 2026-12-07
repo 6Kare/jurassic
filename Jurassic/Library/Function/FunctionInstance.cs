@@ -48,7 +48,7 @@
             var properties = GetDeclarativeProperties(engine);
             properties.Add(new PropertyNameAndValue("constructor", constructor, PropertyAttributes.NonEnumerable));
             properties.Add(new PropertyNameAndValue("length", 0, PropertyAttributes.Configurable));
-            properties.Add(new PropertyNameAndValue("name", "Empty", PropertyAttributes.Configurable));
+            properties.Add(new PropertyNameAndValue("name", "", PropertyAttributes.Configurable));
 
             // The "caller" and "arguments" properties throw (except for non-strict functions).
             engine.ThrowTypeError = ThrowTypeErrorFunction.CreateIntrinsic(obj);
@@ -92,7 +92,12 @@
                 
                 // If the prototype property is not set to an object, use the Object prototype property instead.
                 if (prototype == null && this != this.Engine.Object)
+                {
+                    // GetFunctionRealm throws for a revoked proxy.
+                    if (this is IProxyInstance proxy && proxy.Target == null)
+                        throw new JavaScriptException(ErrorType.TypeError, "Cannot perform 'construct' on a proxy that has been revoked.");
                     return this.Engine.Object.InstancePrototype;
+                }
 
                 return prototype;
             }

@@ -74,6 +74,9 @@ namespace Jurassic.Compiler
             // break-target:
 
             // Call IEnumerable<string> EnumeratePropertyNames(ScriptEngine engine, object obj)
+            // The expression is evaluated in a scope in which the loop variables are not
+            // initialized yet (TDZ).
+            this.Scope.GenerateScopeCreation(generator, optimizationInfo);
             optimizationInfo.MarkSequencePoint(generator, this.TargetObjectSourceSpan);
             EmitHelpers.LoadScriptEngine(generator);
             this.TargetObject.GenerateCode(generator, optimizationInfo);
@@ -90,8 +93,8 @@ namespace Jurassic.Compiler
             var breakTarget = generator.CreateLabel();
             var continueTarget = generator.DefineLabelPosition();
 
-            // Generate the scope variable if necessary.
-            this.Scope.GenerateScopeCreation(generator, optimizationInfo);
+            // A fresh binding of the loop variables for each iteration.
+            this.Scope.GeneratePerIterationCopy(generator, uninitialized: true);
 
             //   if (enumerator.MoveNext() == false)
             //     goto break-target;

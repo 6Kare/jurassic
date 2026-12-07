@@ -14,8 +14,8 @@ namespace Jurassic.Library
         /// Parses a javascript date string.
         /// </summary>
         /// <param name="input"> The string to parse as a date. </param>
-        /// <returns> A date. </returns>
-        internal static DateTime Parse(string input)
+        /// <returns> The time value, or NaN if the string is not a valid date. </returns>
+        internal static double Parse(string input)
         {
             /* Regex tested using http://derekslager.com/blog/posts/2007/09/a-better-dotnet-regular-expression-tester.ashx
              * These should succeed:
@@ -47,7 +47,7 @@ namespace Jurassic.Library
              */
 
             var regex = new Regex(
-                @"^(  (?<year> [0-9]{4} )
+                @"^(  (?<year> [0-9]{4} | [+-][0-9]{6} )
                    (- (?<month> [0-9]{2} )
                    (- (?<day> [0-9]{2} ))?)?)
                    (T (?<hour> [0-9]{2} )
@@ -61,9 +61,11 @@ namespace Jurassic.Library
             var match = regex.Match(input);
             if (match.Success == true)
             {
-                // Get the group values.
+                // Get the group values.  -000000 is not a valid year.
                 int year, month, day, hour, minute, second, millisecond, offsetInMinutes = 0;
-                if (int.TryParse(match.Groups["year"].Value, out year) == false)
+                if (match.Groups["year"].Value == "-000000")
+                    return double.NaN;
+                if (int.TryParse(match.Groups["year"].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out year) == false)
                     year = 1970;
                 if (int.TryParse(match.Groups["month"].Value, out month) == false)
                     month = 1;
@@ -82,15 +84,15 @@ namespace Jurassic.Library
 
                 // Validate the components.
                 if (month < 1 || month > 12)
-                    return DateTime.MinValue;
-                if (day < 1 || day > 31)
-                    return DateTime.MinValue;
+                    return double.NaN;
+                if (day < 1 || day > DaysInMonth(year, month))
+                    return double.NaN;
                 if (hour > 24 || (hour == 24 && (minute > 0 || second > 0 || millisecond > 0)))
-                    return DateTime.MinValue;
+                    return double.NaN;
                 if (minute >= 60)
-                    return DateTime.MinValue;
+                    return double.NaN;
                 if (second >= 60)
-                    return DateTime.MinValue;
+                    return double.NaN;
 
                 // 24:00 is valid according to the spec.
                 if (hour == 24)
@@ -105,34 +107,27 @@ namespace Jurassic.Library
                     // Parse the numeric values.
                     int zoneHours, zoneMinutes;
                     if (int.TryParse(match.Groups["zoneHours"].Value, out zoneHours) == false)
-                        return DateTime.MinValue;
+                        return double.NaN;
                     if (int.TryParse(match.Groups["zoneMinutes"].Value, out zoneMinutes) == false)
-                        return DateTime.MinValue;
+                        return double.NaN;
 
                     // Validate the components.
                     if (zoneHours >= 24)
-                        return DateTime.MinValue;
+                        return double.NaN;
                     if (zoneMinutes >= 60)
-                        return DateTime.MinValue;
+                        return double.NaN;
 
                     // Calculate the zone offset, in minutes.
                     offsetInMinutes -= zoneHours < 0 ? zoneHours * 60 - zoneMinutes : zoneHours * 60 + zoneMinutes;
                 }
 
-                try
-                {
-                    // Create a date from the components.
-                    var result = new DateTime(year, month, day, hour, minute, second, millisecond, DateTimeKind.Utc);
-                    if (offsetInMinutes != 0)
-                        result = result.AddMinutes(offsetInMinutes);
-                    return result;
-                }
-                catch (ArgumentOutOfRangeException)
-                {
-                    // Passing in 29 Feb 2011 ("2011-02-29") results in the following error:
-                    // "ArgumentOutOfRangeException: Year, Month, and Day parameters describe an un-representable DateTime."
-                    return DateTime.MinValue;
-                }
+                // Create a date from the components.  A date-only form is UTC; a date-time form
+                // without an offset is local time.
+                double result = DateInstance.MakeDate(DateInstance.MakeDay(year, month - 1, day),
+                    DateInstance.MakeTime(hour, minute, second, millisecond)) + offsetInMinutes * 60000.0;
+                if (match.Groups["zone"].Value == string.Empty && match.Groups["hour"].Value != string.Empty)
+                    result = DateInstance.UtcFromLocal(result);
+                return DateInstance.TimeClip(result);
             }
 
             // Otherwise, parse as an unstructured string.
@@ -154,8 +149,8 @@ namespace Jurassic.Library
         /// Parses an unstructured javascript date string.
         /// </summary>
         /// <param name="input"> The string to parse as a date. </param>
-        /// <returns> A date. </returns>
-        private static DateTime ParseUnstructured(string input)
+        /// <returns> The time value, or NaN if the string is not a valid date. </returns>
+        private static double ParseUnstructured(string input)
         {
             // Initialize the lookup tables, if necessary.
             if (dayOfWeekNames == null)
@@ -176,7 +171,7 @@ namespace Jurassic.Library
             int year = -1, month = -1, day = -1;
             int hour = 0, minute = 0, second = 0, millisecond = 0;
             bool twelveHourTime = false;
-            DateTimeKind kind = DateTimeKind.Local;
+            bool utc = false;
             int offsetInMinutes = 0;
             List<int> unclassifiedNumbers = new List<int>();
             for (int i = 0; i < words.Length; i++)
@@ -191,7 +186,7 @@ namespace Jurassic.Library
                     word.StartsWith("-", StringComparison.Ordinal))
                 {
                     // If the word starts with 'GMT', 'UTC', '+', '-' then guess it is a zone.
-                    kind = DateTimeKind.Utc;
+                    utc = true;
                     if (word.StartsWith("GMT", StringComparison.OrdinalIgnoreCase) ||
                         word.StartsWith("UTC", StringComparison.OrdinalIgnoreCase))
                         word = word.Substring(3);
@@ -200,7 +195,7 @@ namespace Jurassic.Library
                     {
                         // Convert time zone offset to minutes.
                         if (!ParseTimeZone(word, out int timeZoneOffset))
-                            return DateTime.MinValue;
+                            return double.NaN;
                         offsetInMinutes -= timeZoneOffset;
                     }
                 }
@@ -212,7 +207,7 @@ namespace Jurassic.Library
                 else if (timeZoneNames.TryGetValue(word, out numericValue) == true)
                 {
                     // If the word is a time zone name, the word is a zone.
-                    kind = DateTimeKind.Utc;
+                    utc = true;
                     offsetInMinutes -= numericValue * 60;
                 }
                 else if (word.Equals("AM", StringComparison.OrdinalIgnoreCase))
@@ -239,13 +234,13 @@ namespace Jurassic.Library
                     // If the word contains a slash or a dash, guess the word is a date, in US (MM-DD-YY) format.
                     string[] components = word.Split('/', '-');
                     if (components.Length != 3)
-                        return DateTime.MinValue;
+                        return double.NaN;
                     if (int.TryParse(components[0], out var component1) == false)
-                        return DateTime.MinValue;
+                        return double.NaN;
                     if (int.TryParse(components[1], out var component2) == false)
-                        return DateTime.MinValue;
+                        return double.NaN;
                     if (int.TryParse(components[2], out var component3) == false)
-                        return DateTime.MinValue;
+                        return double.NaN;
 
                     // This is weird: if the first number is >= 32, then interpret it as a year, otherwise interpret it as a month.
                     if (component1 >= 32)
@@ -277,22 +272,22 @@ namespace Jurassic.Library
                     {
                         var timePart = word.Substring(0, plusOrMinusIndex);
                         var tzPart = word.Substring(plusOrMinusIndex + 1);
-                        kind = DateTimeKind.Utc;
+                        utc = true;
                         if (!ParseTimeZone(tzPart, out int timeZoneOffset))
-                            return DateTime.MinValue;
+                            return double.NaN;
                         offsetInMinutes -= timeZoneOffset;
                         word = timePart;
                     }
 
                     string[] components = word.Split(':');
                     if (components.Length < 2 || components.Length > 3)
-                        return DateTime.MinValue;
+                        return double.NaN;
                     if (int.TryParse(components[0], out hour) == false)
-                        return DateTime.MinValue;
+                        return double.NaN;
                     if (int.TryParse(components[1], out minute) == false)
-                        return DateTime.MinValue;
+                        return double.NaN;
                     if (components.Length >= 3 && int.TryParse(components[2], out second) == false)
-                        return DateTime.MinValue;
+                        return double.NaN;
                 }
                 else if (dayOfWeekNames.Contains(word) == true)
                 {
@@ -306,7 +301,7 @@ namespace Jurassic.Library
                 else
                 {
                     // Error.
-                    return DateTime.MinValue;
+                    return double.NaN;
                 }
             }
 
@@ -314,53 +309,65 @@ namespace Jurassic.Library
             if (month == -1)
             {
                 if (unclassifiedNumbers.Count == 0)
-                    return DateTime.MinValue;
+                    return double.NaN;
                 month = unclassifiedNumbers[0];
                 unclassifiedNumbers.RemoveAt(0);
             }
             if (day == -1)
             {
                 if (unclassifiedNumbers.Count == 0)
-                    return DateTime.MinValue;
+                    return double.NaN;
                 day = unclassifiedNumbers[0];
                 unclassifiedNumbers.RemoveAt(0);
             }
             if (year == -1)
             {
                 if (unclassifiedNumbers.Count == 0)
-                    return DateTime.MinValue;
+                    return double.NaN;
                 year = unclassifiedNumbers[0];
                 if (year >= 70 && year < 100)
                     year += 1900;   // two digit dates are okay from 1970 - 1999.
                 unclassifiedNumbers.RemoveAt(0);
             }
             if (unclassifiedNumbers.Count != 0)
-                return DateTime.MinValue;
+                return double.NaN;
 
             // Validate the components.
             if (year < 70)
-                return DateTime.MinValue;
+                return double.NaN;
             if (month < 1 || month > 12)
-                return DateTime.MinValue;
+                return double.NaN;
             if (day < 1 || day > 31)
-                return DateTime.MinValue;
+                return double.NaN;
             if (hour >= 24 || (twelveHourTime && hour >= 13))
-                return DateTime.MinValue;
+                return double.NaN;
             if (minute >= 60)
-                return DateTime.MinValue;
+                return double.NaN;
             if (second >= 60)
-                return DateTime.MinValue;
+                return double.NaN;
 
             // If there exists an AM/PM designator, 12:00 is the same as 0:00.
             if (twelveHourTime && hour == 12)
                 hour = 0;
 
-            // Create a date from the components.
-            var result = new DateTime(year, month, 1, hour, minute, second, millisecond, kind);
-            result = result.AddDays(day - 1);   // The day can wrap around to the next month.
-            if (offsetInMinutes != 0)
-                result = result.AddMinutes(offsetInMinutes);
-            return result;
+            // Create a date from the components.  The day can wrap around to the next month.
+            double result = DateInstance.MakeDate(DateInstance.MakeDay(year, month - 1, day),
+                DateInstance.MakeTime(hour, minute, second, millisecond)) + offsetInMinutes * 60000.0;
+            if (!utc)
+                result = DateInstance.UtcFromLocal(result);
+            return DateInstance.TimeClip(result);
+        }
+
+        /// <summary>
+        /// Returns the number of days in a month of the proleptic Gregorian calendar.
+        /// </summary>
+        /// <param name="year"> The year. </param>
+        /// <param name="month"> The month (1-12). </param>
+        private static int DaysInMonth(int year, int month)
+        {
+            if (month == 2)
+                return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28;
+            return month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31;
         }
 
         /// <summary>

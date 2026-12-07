@@ -25,6 +25,12 @@ namespace Jurassic.Library
         {
             public PromiseInstance Promise { get; set; }
 
+            // The resolve and reject functions of a promise capability whose promise is not
+            // resolved directly (one created by a subclass constructor).
+            public FunctionInstance ResolveFunction { get; set; }
+
+            public FunctionInstance RejectFunction { get; set; }
+
             public ReactionType Type { get; set; }
 
             public FunctionInstance Handler { get; set; }
@@ -363,24 +369,38 @@ namespace Jurassic.Library
         /// <param name="onRejected"> A Function called when the Promise is rejected. This function
         /// has one argument, the rejection reason. </param>
         /// <returns></returns>
-        [JSInternalFunction(Name = "then")]
         public PromiseInstance Then(object onFulfilled, object onRejected)
+        {
+            if (ThenJS(onFulfilled, onRejected) is PromiseInstance result)
+                return result;
+            throw new JavaScriptException(ErrorType.TypeError, "The promise constructor did not return a promise.");
+        }
+
+        /// <summary>
+        /// Implements Promise.prototype.then: the result is created by the @@species constructor
+        /// of the promise (NewPromiseCapability), which can return any object.
+        /// </summary>
+        /// <param name="onFulfilled"> A Function called when the Promise is fulfilled. </param>
+        /// <param name="onRejected"> A Function called when the Promise is rejected. </param>
+        /// <returns> The promise created by the constructor. </returns>
+        [JSInternalFunction(Name = "then")]
+        internal object ThenJS(object onFulfilled, object onRejected)
         {
             // Get the @@species constructor, if one exists.
             var constructor = TypeUtilities.GetSpeciesConstructor(this, Engine.Promise);
+            if (constructor == Engine.Promise)
+                return PerformPromiseThen(onFulfilled as FunctionInstance, onRejected as FunctionInstance, new PromiseInstance(Engine.Promise.InstancePrototype));
 
-            // Create a new promise instance.
-            var executor = new ClrStubFunction(Engine.FunctionInstancePrototype, "", 2, (engine, thisObj, args) => Undefined.Value);
-            var result = constructor.ConstructLateBound(constructor, executor);
-            if (result is PromiseInstance resultPromise)
-                return PerformPromiseThen(onFulfilled as FunctionInstance, onRejected as FunctionInstance, resultPromise);
-            throw new JavaScriptException(ErrorType.TypeError, "Subclassed promises are not supported.");
+            var result = NewPromiseCapability(Engine, constructor, out var resolveFunction, out var rejectFunction);
+            PerformPromiseThen(onFulfilled as FunctionInstance, onRejected as FunctionInstance, null, resolveFunction, rejectFunction);
+            return result;
         }
 
-        internal PromiseInstance PerformPromiseThen(FunctionInstance onFulfilled, FunctionInstance onRejected, PromiseInstance result = null)
+        internal PromiseInstance PerformPromiseThen(FunctionInstance onFulfilled, FunctionInstance onRejected, PromiseInstance result = null,
+            FunctionInstance resolveFunction = null, FunctionInstance rejectFunction = null)
         {
-            var fulfilled = new Reaction { Promise = result, Type = ReactionType.Fulfill, Handler = onFulfilled };
-            var rejected = new Reaction { Promise = result, Type = ReactionType.Reject, Handler = onRejected };
+            var fulfilled = new Reaction { Promise = result, ResolveFunction = resolveFunction, RejectFunction = rejectFunction, Type = ReactionType.Fulfill, Handler = onFulfilled };
+            var rejected = new Reaction { Promise = result, ResolveFunction = resolveFunction, RejectFunction = rejectFunction, Type = ReactionType.Reject, Handler = onRejected };
 
             if (state == PromiseState.Pending)
             {
@@ -413,31 +433,51 @@ namespace Jurassic.Library
                 {
                     // If a handler has been provided, call it and resolve or reject depending on
                     // the return value.
+                    object handlerResult;
                     try
                     {
-                        var handlerResult = reaction.Handler.Call(Undefined.Value, this.result);
-                        if (reaction.Promise != null)
-                            reaction.Promise.Resolve(handlerResult ?? Undefined.Value);
+                        handlerResult = reaction.Handler.Call(Undefined.Value, this.result);
                     }
                     catch (JavaScriptException ex)
                     {
-                        if (reaction.Promise != null)
-                            reaction.Promise.Reject(ex.GetErrorObject(Engine));
+                        RejectReaction(reaction, ex.GetErrorObject(Engine));
+                        return;
                     }
+                    ResolveReaction(reaction, handlerResult ?? Undefined.Value);
                 }
                 else if (reaction.Type == ReactionType.Fulfill)
                 {
                     // The default onFulfilled action is to resolve with the passed-in value.
-                    if (reaction.Promise != null)
-                        reaction.Promise.Resolve(this.result ?? Undefined.Value);
+                    ResolveReaction(reaction, this.result ?? Undefined.Value);
                 }
                 else
                 {
                     // The default onRejected action is to reject with the passed-in value.
-                    if (reaction.Promise != null)
-                        reaction.Promise.Reject(this.result);
+                    RejectReaction(reaction, this.result);
                 }
             });
+        }
+
+        /// <summary>
+        /// Resolves the promise (capability) of a reaction, if it has one.
+        /// </summary>
+        private static void ResolveReaction(Reaction reaction, object value)
+        {
+            if (reaction.Promise != null)
+                reaction.Promise.Resolve(value);
+            else
+                reaction.ResolveFunction?.Call(Undefined.Value, value);
+        }
+
+        /// <summary>
+        /// Rejects the promise (capability) of a reaction, if it has one.
+        /// </summary>
+        private static void RejectReaction(Reaction reaction, object reason)
+        {
+            if (reaction.Promise != null)
+                reaction.Promise.Reject(reason);
+            else
+                reaction.RejectFunction?.Call(Undefined.Value, reason);
         }
 
         /// <summary>

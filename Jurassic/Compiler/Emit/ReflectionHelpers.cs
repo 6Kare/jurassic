@@ -183,6 +183,8 @@ namespace Jurassic.Compiler
         internal static MethodInfo ExecutionContext_GetEngine;
         internal static MethodInfo ExecutionContext_GetThisValue;
         internal static MethodInfo ExecutionContext_GetSuperValue;
+        internal static MethodInfo ObjectInstance_GetPropertyValue_Object_This;
+        internal static MethodInfo ObjectInstance_SetPropertyValue_Object_This;
         internal static MethodInfo ExecutionContext_GetExecutingFunction;
         internal static MethodInfo ExecutionContext_GetNewTargetObject;
         internal static MethodInfo ExecutionContext_ConvertThisToObject;
@@ -204,11 +206,18 @@ namespace Jurassic.Compiler
 
         internal static MethodInfo RuntimeScope_GetValue;
         internal static MethodInfo RuntimeScope_GetValueNoThrow;
+        internal static MethodInfo RuntimeScope_GetValueStrict;
+        internal static MethodInfo RuntimeScope_ResolveBinding;
+        internal static MethodInfo RuntimeScope_GetBindingValue;
+        internal static MethodInfo RuntimeScope_SetBindingValue;
+        internal static MethodInfo RuntimeScope_GetImplicitThis;
         internal static MethodInfo RuntimeScope_SetValue;
         internal static MethodInfo RuntimeScope_SetValueStrict;
         internal static MethodInfo RuntimeScope_InitializeValue;
         internal static MethodInfo RuntimeScope_CreatePerIterationCopy;
+        internal static MethodInfo RuntimeScope_CreateUninitializedCopy;
         internal static MethodInfo RuntimeScope_MarkFunctionNameBinding;
+        internal static MethodInfo RuntimeScope_MarkVarRedeclarableBinding;
         internal static MethodInfo RuntimeScope_Delete;
         internal static MethodInfo RuntimeScope_With;
         internal static MethodInfo RuntimeScope_ImplicitThis;
@@ -266,6 +275,8 @@ namespace Jurassic.Compiler
             ObjectInstance_Indexer_UInt = GetInstanceMethod(typeof(ObjectInstance), "get_Item", typeof(uint));
             ObjectInstance_GetPropertyValue_PropertyReference = GetInstanceMethod(typeof(ObjectInstance), "GetPropertyValue", typeof(PropertyReference));
             ObjectInstance_SetPropertyValue_Object = GetInstanceMethod(typeof(ObjectInstance), "SetPropertyValue", typeof(object), typeof(object), typeof(bool));
+            ObjectInstance_GetPropertyValue_Object_This = GetInstanceMethod(typeof(ObjectInstance), "GetPropertyValue", typeof(object), typeof(object));
+            ObjectInstance_SetPropertyValue_Object_This = GetInstanceMethod(typeof(ObjectInstance), "SetPropertyValue", typeof(object), typeof(object), typeof(object), typeof(bool));
             ObjectInstance_SetPropertyValue_Int = GetInstanceMethod(typeof(ObjectInstance), "SetPropertyValue", typeof(uint), typeof(object), typeof(bool));
             ObjectInstance_SetPropertyValue_PropertyReference = GetInstanceMethod(typeof(ObjectInstance), "SetPropertyValue", typeof(PropertyReference), typeof(object), typeof(bool));
             ObjectInstance_InitializeMissingProperty = GetInstanceMethod(typeof(ObjectInstance), "InitializeMissingProperty", typeof(object), typeof(PropertyAttributes));
@@ -417,7 +428,7 @@ namespace Jurassic.Compiler
             ExecutionContext_CreateArgumentsInstance = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateArgumentsInstance), typeof(RuntimeScope), typeof(object[]));
             ExecutionContext_CreateUnmappedArgumentsInstance = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateUnmappedArgumentsInstance), typeof(RuntimeScope), typeof(object[]));
             ExecutionContext_ParentScope = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.ParentScope));
-            ExecutionContext_CreateRuntimeScope = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateRuntimeScope), typeof(RuntimeScope), typeof(ScopeType), typeof(string[]), typeof(string[]), typeof(string[]));
+            ExecutionContext_CreateRuntimeScope = GetInstanceMethod(typeof(ExecutionContext), nameof(ExecutionContext.CreateRuntimeScope), typeof(RuntimeScope), typeof(ScopeType), typeof(string[]), typeof(string[]), typeof(string[]), typeof(string[]));
             ExecutionContext_GetFrame = GetInstanceMethod(typeof(ExecutionContext), "get_" + nameof(ExecutionContext.Frame));
 
             // SuspendableFrame
@@ -433,11 +444,18 @@ namespace Jurassic.Compiler
             // RuntimeScope
             RuntimeScope_GetValue = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetValue), typeof(string), typeof(int), typeof(string));
             RuntimeScope_GetValueNoThrow = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetValueNoThrow), typeof(string), typeof(int), typeof(string));
+            RuntimeScope_GetValueStrict = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetValueStrict), typeof(string), typeof(int), typeof(string));
+            RuntimeScope_ResolveBinding = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.ResolveBinding), typeof(string));
+            RuntimeScope_GetBindingValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetBindingValue), typeof(RuntimeScope), typeof(string), typeof(bool), typeof(int), typeof(string));
+            RuntimeScope_SetBindingValue = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetBindingValue), typeof(RuntimeScope), typeof(RuntimeScope), typeof(string), typeof(object), typeof(bool), typeof(int), typeof(string));
+            RuntimeScope_GetImplicitThis = GetStaticMethod(typeof(RuntimeScope), nameof(RuntimeScope.GetImplicitThis), typeof(RuntimeScope));
             RuntimeScope_SetValue = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetValue), typeof(string), typeof(object), typeof(int), typeof(string));
             RuntimeScope_SetValueStrict = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.SetValueStrict), typeof(string), typeof(object), typeof(int), typeof(string));
             RuntimeScope_InitializeValue = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.InitializeValue), typeof(string), typeof(object), typeof(int), typeof(string));
             RuntimeScope_CreatePerIterationCopy = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.CreatePerIterationCopy));
+            RuntimeScope_CreateUninitializedCopy = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.CreateUninitializedCopy));
             RuntimeScope_MarkFunctionNameBinding = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.MarkFunctionNameBinding), typeof(string));
+            RuntimeScope_MarkVarRedeclarableBinding = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.MarkVarRedeclarableBinding), typeof(string));
             RuntimeScope_Delete = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.Delete), typeof(string));
             RuntimeScope_With = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.With), typeof(object));
             RuntimeScope_ImplicitThis = GetInstanceMethod(typeof(RuntimeScope), "get_" + nameof(RuntimeScope.ImplicitThis));
@@ -802,12 +820,16 @@ namespace Jurassic.Compiler
         /// <returns> A JS array suitable for passing to a tag function. </returns>
         public static ArrayInstance CreateTemplateStringsArray(ScriptEngine engine, int callSiteId, string[] strings, string[] rawStrings)
         {
-            // The result is an array with a 'raw' property which is also an array.
-            var result = engine.Array.New(strings);
-            result["raw"] = engine.Array.New(rawStrings);
-            // TODO: properly support frozen arrays.
-            //result["raw"] = ObjectConstructor.Freeze(engine.Array.New(rawStrings));
-            //ObjectConstructor.Freeze(result);
+            // The result is a frozen array with a 'raw' property which is also a frozen array.  A
+            // string with an invalid escape sequence (null) is undefined.
+            var cooked = new object[strings.Length];
+            for (int i = 0; i < strings.Length; i++)
+                cooked[i] = strings[i] ?? (object)Undefined.Value;
+            var result = engine.Array.New(cooked);
+            var raw = engine.Array.New(rawStrings);
+            ObjectConstructor.Freeze(raw);
+            result.DefineProperty("raw", new PropertyDescriptor(raw, PropertyAttributes.Sealed), throwOnError: true);
+            ObjectConstructor.Freeze(result);
             engine.SetCachedTemplateStringsArray(callSiteId, result);
             return result;
         }

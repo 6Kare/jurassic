@@ -30,7 +30,7 @@ namespace Jurassic.Compiler
                 // rules so we artificially boost the precedence of the operator if a function
                 // call is encountered.  Note: GetRawOperand() is used instead of GetOperand(0)
                 // because parentheses around the function call affect the result.
-                return this.OperandCount == 1 && this.GetRawOperand(0) is FunctionCallExpression ?
+                return this.OperandCount == 1 && this.GetRawOperand(0) is FunctionCallExpression call && !call.IsTaggedTemplate ?
                     int.MaxValue : Operator.New.Precedence;
             }
         }
@@ -56,7 +56,7 @@ namespace Jurassic.Compiler
             // There is only one operand, and it can be either a reference or a function call.
             // We need to split the operand into a function and some arguments.
             // If the operand is a reference, it is equivalent to a function call with no arguments.
-            if (operand is FunctionCallExpression)
+            if (operand is FunctionCallExpression call && !call.IsTaggedTemplate)
             {
                 // Emit the function instance first.
                 var function = ((FunctionCallExpression)operand).Target;
@@ -69,6 +69,25 @@ namespace Jurassic.Compiler
                 operand.GenerateCode(generator, optimizationInfo);
                 EmitConversion.ToAny(generator, operand.ResultType);
             }
+
+            // The arguments are evaluated before the constructor is checked.
+            var constructorValue = generator.CreateTemporaryVariable(typeof(object));
+            generator.StoreVariable(constructorValue);
+            var argumentsArray = generator.CreateTemporaryVariable(typeof(object[]));
+            if (operand is FunctionCallExpression argumentsCall && !argumentsCall.IsTaggedTemplate)
+            {
+                // Emit an array containing the function arguments.
+                ((FunctionCallExpression)operand).GenerateArgumentsArray(generator, optimizationInfo);
+            }
+            else
+            {
+                // Emit an empty array.
+                generator.LoadInt32(0);
+                generator.NewArray(typeof(object));
+            }
+            generator.StoreVariable(argumentsArray);
+            generator.LoadVariable(constructorValue);
+            generator.ReleaseTemporaryVariable(constructorValue);
 
             // Check the object really is a function - if not, throw an exception.
             generator.Duplicate();
@@ -112,17 +131,9 @@ namespace Jurassic.Compiler
             generator.LoadVariable(functionReference);
             generator.ReleaseTemporaryVariable(functionReference);
 
-            if (operand is FunctionCallExpression)
-            {
-                // Emit an array containing the function arguments.
-                ((FunctionCallExpression)operand).GenerateArgumentsArray(generator, optimizationInfo);
-            }
-            else
-            {
-                // Emit an empty array.
-                generator.LoadInt32(0);
-                generator.NewArray(typeof(object));
-            }
+            // Pass in the arguments.
+            generator.LoadVariable(argumentsArray);
+            generator.ReleaseTemporaryVariable(argumentsArray);
 
             // FunctionInstance.ConstructLateBound(string path, string function, int line, FunctionInstance newTarget, object[] argumentValues)
             generator.Call(ReflectionHelpers.FunctionInstance_ConstructWithStackTrace);

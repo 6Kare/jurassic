@@ -113,7 +113,7 @@ namespace UnitTests
             Assert.AreEqual(double.NaN, Evaluate("new Date(NaN).valueOf()"));
             Assert.AreEqual(double.NaN, Evaluate("new Date(2010, 1, NaN).valueOf()"));
             Assert.AreEqual(double.NaN, Evaluate("new Date(2010, 1, 2, NaN).valueOf()"));
-            Assert.AreEqual(double.NaN, Evaluate("new Date(-1, 0).valueOf()"));
+            Assert.AreEqual(-1, Evaluate("new Date(-1, 0).getFullYear()"));
             Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 2, 1, 1, 1, 1)), Evaluate("new Date(2010, 1, 2, 1, 1, 1, 1, undefined).valueOf()"));
 
             // length
@@ -148,20 +148,20 @@ namespace UnitTests
             Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 1, 0, 0, 0, DateTimeKind.Utc)), Evaluate("Date.parse('2010-02')"));
             Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 5, 0, 0, 0, DateTimeKind.Utc)), Evaluate("Date.parse('2010-02-05')"));
 
-            // ECMAScript format - date and time forms.
-            Assert.AreEqual(45240000, Evaluate("Date.parse('1970-01-01T12:34')"));
-            Assert.AreEqual(ToJSDate(new DateTime(1970, 1, 1, 12, 34, 56, DateTimeKind.Utc)), Evaluate("Date.parse('1970-01-01T12:34:56')"));
-            Assert.AreEqual(ToJSDate(new DateTime(1970, 1, 1, 12, 34, 56, 123, DateTimeKind.Utc)), Evaluate("Date.parse('1970-01-01T12:34:56.123')"));
+            // ECMAScript format - date and time forms (local time without an offset, since ES2016).
+            Assert.AreEqual(ToJSDate(new DateTime(1970, 1, 1, 12, 34, 0, DateTimeKind.Local)), Evaluate("Date.parse('1970-01-01T12:34')"));
+            Assert.AreEqual(ToJSDate(new DateTime(1970, 1, 1, 12, 34, 56, DateTimeKind.Local)), Evaluate("Date.parse('1970-01-01T12:34:56')"));
+            Assert.AreEqual(ToJSDate(new DateTime(1970, 1, 1, 12, 34, 56, 123, DateTimeKind.Local)), Evaluate("Date.parse('1970-01-01T12:34:56.123')"));
             Assert.AreEqual(45240000, Evaluate("Date.parse('1970-01-01T12:34Z')"));
             Assert.AreEqual(45296000, Evaluate("Date.parse('1970-01-01T12:34:56Z')"));
             Assert.AreEqual(45296123, Evaluate("Date.parse('1970-01-01T12:34:56.123Z')"));
             Assert.AreEqual(77640000, Evaluate("Date.parse('1970-01-01T12:34-09:00')"));
             Assert.AreEqual(77696000, Evaluate("Date.parse('1970-01-01T12:34:56-09:00')"));
             Assert.AreEqual(77696123, Evaluate("Date.parse('1970-01-01T12:34:56.123-09:00')"));
-            Assert.AreEqual(ToJSDate(new DateTime(1970, 1, 2, 0, 0, 0, DateTimeKind.Utc)), Evaluate("Date.parse('1970-01-01T24:00')"));
-            Assert.AreEqual(ToJSDate(new DateTime(2010, 1, 1, 12, 34, 0, DateTimeKind.Utc)), Evaluate("Date.parse('2010T12:34')"));
-            Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 1, 12, 34, 0, DateTimeKind.Utc)), Evaluate("Date.parse('2010-02T12:34')"));
-            Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 5, 12, 34, 0, DateTimeKind.Utc)), Evaluate("Date.parse('2010-02-05T12:34')"));
+            Assert.AreEqual(ToJSDate(new DateTime(1970, 1, 2, 0, 0, 0, DateTimeKind.Local)), Evaluate("Date.parse('1970-01-01T24:00')"));
+            Assert.AreEqual(ToJSDate(new DateTime(2010, 1, 1, 12, 34, 0, DateTimeKind.Local)), Evaluate("Date.parse('2010T12:34')"));
+            Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 1, 12, 34, 0, DateTimeKind.Local)), Evaluate("Date.parse('2010-02T12:34')"));
+            Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 5, 12, 34, 0, DateTimeKind.Local)), Evaluate("Date.parse('2010-02-05T12:34')"));
             Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 5, 12, 34, 56, DateTimeKind.Utc)), Evaluate("Date.parse('2010-02-05T12:34:56Z')"));
             Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 5, 12, 34, 56, 12, DateTimeKind.Utc)), Evaluate("Date.parse('2010-02-05T12:34:56.012Z')"));
             Assert.AreEqual(ToJSDate(new DateTime(2010, 2, 5, 12, 34, 56, 100, DateTimeKind.Utc)), Evaluate("Date.parse('2010-02-05T12:34:56.1Z')"));

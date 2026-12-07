@@ -12,7 +12,7 @@ namespace Jurassic.Library
 	{
 		private static List<PropertyNameAndValue> GetDeclarativeProperties(ScriptEngine engine)
 		{
-			return new List<PropertyNameAndValue>(51)
+			return new List<PropertyNameAndValue>(50)
 			{
 				new PropertyNameAndValue("getFullYear", new ClrStubFunction(engine, "getFullYear", 0, __STUB__GetFullYear), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("getYear", new ClrStubFunction(engine, "getYear", 0, __STUB__GetYear), PropertyAttributes.NonEnumerable),
@@ -50,7 +50,6 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("setYear", new ClrStubFunction(engine, "setYear", 1, __STUB__SetYearJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("setTime", new ClrStubFunction(engine, "setTime", 1, __STUB__SetTime), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toDateString", new ClrStubFunction(engine, "toDateString", 0, __STUB__ToDateString), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("toGMTString", new ClrStubFunction(engine, "toGMTString", 0, __STUB__ToGMTString), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toISOString", new ClrStubFunction(engine, "toISOString", 0, __STUB__ToISOString), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toJSON", new ClrStubFunction(engine, "toJSON", 1, __STUB__ToJSON), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toLocaleDateString", new ClrStubFunction(engine, "toLocaleDateString", 0, __STUB__ToLocaleDateString), PropertyAttributes.NonEnumerable),
@@ -60,7 +59,7 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("toTimeString", new ClrStubFunction(engine, "toTimeString", 0, __STUB__ToTimeString), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("toUTCString", new ClrStubFunction(engine, "toUTCString", 0, __STUB__ToUTCString), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("valueOf", new ClrStubFunction(engine, "valueOf", 0, __STUB__ValueOf), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue(Symbol.ToPrimitive, new ClrStubFunction(engine, "[Symbol.toPrimitive]", 1, __STUB__ToPrimitive), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue(Symbol.ToPrimitive, new ClrStubFunction(engine, "[Symbol.toPrimitive]", 1, __STUB__ToPrimitive), PropertyAttributes.Configurable),
 			};
 		}
 
@@ -446,14 +445,6 @@ namespace Jurassic.Library
 			if (!(thisObj is DateInstance))
 				throw new JavaScriptException(ErrorType.TypeError, "The method 'toDateString' is not generic.");
 			return ((DateInstance)thisObj).ToDateString();
-		}
-
-		private static object __STUB__ToGMTString(ScriptEngine engine, object thisObj, object[] args)
-		{
-			thisObj = TypeConverter.ToObject(engine, thisObj);
-			if (!(thisObj is DateInstance))
-				throw new JavaScriptException(ErrorType.TypeError, "The method 'toGMTString' is not generic.");
-			return ((DateInstance)thisObj).ToGMTString();
 		}
 
 		private static object __STUB__ToISOString(ScriptEngine engine, object thisObj, object[] args)

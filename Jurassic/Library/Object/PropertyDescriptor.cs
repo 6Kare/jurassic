@@ -226,6 +226,15 @@ namespace Jurassic.Library
             if (obj == null)
                 return Missing;
 
+            // If the descriptor changes the kind of the property (data or accessor), the
+            // attributes that are not shared by both kinds take their default values.
+            bool hasDataField = obj.HasProperty("value") || obj.HasProperty("writable");
+            bool hasAccessorField = obj.HasProperty("get") || obj.HasProperty("set");
+            if (defaults.Exists && defaults.IsAccessor && hasDataField && !hasAccessorField)
+                defaults = new PropertyDescriptor(Jurassic.Undefined.Value, defaults.Attributes & ~(PropertyAttributes.Writable | PropertyAttributes.IsAccessorProperty));
+            else if (defaults.Exists && !defaults.IsAccessor && hasAccessorField)
+                defaults = new PropertyDescriptor(new PropertyAccessorValue(null, null), defaults.Attributes & ~PropertyAttributes.Writable);
+
             // Read configurable attribute.
             bool configurable = defaults.IsConfigurable;
             if (obj.HasProperty("configurable"))
@@ -363,6 +372,13 @@ namespace Jurassic.Library
             // If the current property is configurable, then allow the modification.
             if (current.IsConfigurable)
                 return true;
+
+            // The kind of a non-configurable property cannot change (a generic descriptor, with
+            // neither value, writable, get nor set, keeps the kind).
+            const AbsentFields valueFields = AbsentFields.Value | AbsentFields.Writable | AbsentFields.Get | AbsentFields.Set;
+            bool isGeneric = (descriptor.absentFields & valueFields) == valueFields;
+            if (!isGeneric && (descriptor.value is PropertyAccessorValue) != (current.value is PropertyAccessorValue))
+                return false;
 
             // If both properties are accessors, then they must match exactly.
             if (descriptor.value is PropertyAccessorValue descriptorAccessor)

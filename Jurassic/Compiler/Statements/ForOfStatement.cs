@@ -89,6 +89,9 @@ namespace Jurassic.Compiler
             //   close the iterator, then rethrow the exception or make the jump
             // }
             // end:
+            // The expression is evaluated in a scope in which the loop variables are not
+            // initialized yet (TDZ).
+            this.Scope.GenerateScopeCreation(generator, optimizationInfo);
             optimizationInfo.MarkSequencePoint(generator, this.TargetObjectSourceSpan);
             EmitHelpers.LoadScriptEngine(generator);
             this.TargetObject.GenerateCode(generator, optimizationInfo);
@@ -116,8 +119,8 @@ namespace Jurassic.Compiler
             var closeTarget = generator.CreateLabel();
             var continueTarget = generator.DefineLabelPosition();
 
-            // Generate the scope variable if necessary.
-            this.Scope.GenerateScopeCreation(generator, optimizationInfo);
+            // A fresh binding of the loop variables for each iteration.
+            this.Scope.GeneratePerIterationCopy(generator, uninitialized: true);
 
             if (this.IsAwait)
             {

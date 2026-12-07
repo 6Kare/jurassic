@@ -18,17 +18,25 @@ namespace UnitTests
         public void GlobalVariableSet()
         {
             Assert.AreEqual(NormalizeText(@"
-                .local [0] System.Int32
-                      ldc.i4     6
-                      stloc      V0
+                .local [0] Jurassic.Compiler.RuntimeScope
+                .local [1] System.Int32
                       ldarg      0
                       callvirt   Jurassic.Compiler.RuntimeScope get_ParentScope()/Jurassic.Compiler.ExecutionContext
                       ldstr      ""x""
+                      callvirt   Jurassic.Compiler.RuntimeScope ResolveBinding(System.String)/Jurassic.Compiler.RuntimeScope
+                      stloc      V0
+                      ldc.i4     6
+                      stloc      V1
                       ldloc      V0
+                      ldarg      0
+                      callvirt   Jurassic.Compiler.RuntimeScope get_ParentScope()/Jurassic.Compiler.ExecutionContext
+                      ldstr      ""x""
+                      ldloc      V1
                       box        System.Int32
+                      ldc.i4     0
                       ldc.i4     1
                       ldnull
-                      callvirt   Void SetValue(System.String, System.Object, Int32, System.String)/Jurassic.Compiler.RuntimeScope
+                      call       Void SetBindingValue(Jurassic.Compiler.RuntimeScope, Jurassic.Compiler.RuntimeScope, System.String, System.Object, Boolean, Int32, System.String)/Jurassic.Compiler.RuntimeScope
                       ldnull
                       ret"), GetGlobalIL(@"x = 6"));
         }

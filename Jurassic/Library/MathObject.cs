@@ -222,8 +222,14 @@ namespace Jurassic.Library
         {
             double result = double.NegativeInfinity;
             foreach (double number in numbers)
-                if (number > result || double.IsNaN(number))
+            {
+                // +0 is larger than -0.
+                if (number > result || double.IsNaN(number) ||
+                    (number == 0 && result == 0 && !double.IsNegative(number)))
                     result = number;
+                if (double.IsNaN(result))
+                    break;
+            }
             return result;
         }
 
@@ -239,8 +245,14 @@ namespace Jurassic.Library
         {
             double result = double.PositiveInfinity;
             foreach (double number in numbers)
-                if (number < result || double.IsNaN(number))
+            {
+                // -0 is smaller than +0.
+                if (number < result || double.IsNaN(number) ||
+                    (number == 0 && result == 0 && double.IsNegative(number)))
                     result = number;
+                if (double.IsNaN(result))
+                    break;
+            }
             return result;
         }
 
@@ -253,7 +265,7 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "pow")]
         public static double Pow(double @base, double exponent)
         {
-            if ((@base == 1.0 || @base == -1) && double.IsInfinity(exponent))
+            if (((@base == 1.0 || @base == -1) && double.IsInfinity(exponent)) || double.IsNaN(exponent))
                 return double.NaN;
             if (double.IsNaN(@base) && exponent == 0.0)
                 return 1.0;
@@ -295,16 +307,14 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "round")]
         public static double Round(double number)
         {
-            if (number > 0.0)
-                return Math.Floor(number + 0.5);
-            if (number >= -0.5)
-            {
-                // BitConverter is used to distinguish positive and negative zero.
-                if (BitConverter.DoubleToInt64Bits(number) == 0L)
-                    return 0.0;
+            if (double.IsNaN(number) || double.IsInfinity(number) || number == 0.0)
+                return number;
+            if (number < 0.0 && number >= -0.5)
                 return -0.0;
-            }
-            return Math.Floor(number + 0.5);
+            // Math.Floor(number + 0.5) is wrong when the addition rounds (e.g. for
+            // 0.49999999999999994 or numbers larger than 2^52).
+            double floor = Math.Floor(number);
+            return number - floor >= 0.5 ? floor + 1 : floor;
         }
 
         /// <summary>
@@ -485,12 +495,21 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "hypot", Length = 2)]
         public static double Hypot(params double[] numbers)
         {
+            // An infinite argument wins over NaN.
+            bool isNaN = false;
+            foreach (double number in numbers)
+            {
+                if (double.IsInfinity(number))
+                    return double.PositiveInfinity;
+                if (double.IsNaN(number))
+                    isNaN = true;
+            }
+            if (isNaN)
+                return double.NaN;
             if (numbers.Length == 0)
                 return 0;
             if (numbers.Length == 1)
-                return numbers[0];
-            if (numbers.Length == 2)
-                return Hypot(numbers[0], numbers[1]);
+                return Math.Abs(numbers[0]);
 
             double result = Hypot(numbers[0], numbers[1]);
             for (int i = 2; i < numbers.Length; i++)
@@ -511,6 +530,10 @@ namespace Jurassic.Library
             double abs2 = Math.Abs(number2);
             double min = Math.Min(abs1, abs2);
             double max = Math.Max(abs1, abs2);
+            if (double.IsInfinity(max))
+                return double.PositiveInfinity;
+            if (double.IsNaN(max) || double.IsNaN(min))
+                return double.NaN;
             double u = min / max;
             if (min == 0)
                 return max;

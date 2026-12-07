@@ -70,8 +70,9 @@ namespace Jurassic.Library
         {
             // Non-strict functions do not have their own "caller" and "arguments" properties, so
             // they inherit the accessors on Function.prototype.  For compatibility with existing
-            // code these return undefined.
-            if (this.isIntrinsic && thisObject is UserDefinedFunction function && !function.StrictMode)
+            // code these return undefined (but not for arrow functions, methods, generators and
+            // async functions, which are not constructors).
+            if (this.isIntrinsic && thisObject is UserDefinedFunction function && !function.StrictMode && function.IsConstructor)
                 return Undefined.Value;
             throw new JavaScriptException(ErrorType.TypeError, this.message);
         }

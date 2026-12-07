@@ -291,6 +291,9 @@ namespace Jurassic.Library
         //     PRIVATE IMPLEMENTATION METHODS
         //_________________________________________________________________________________________
 
+        // A UTF-8 decoder that throws for invalid byte sequences.
+        private static readonly System.Text.Encoding StrictUtf8 = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true);
+
         /// <summary>
         /// Decodes a string containing a URI or a portion of a URI.
         /// </summary>
@@ -374,8 +377,16 @@ namespace Jurassic.Library
                             i += 2;
                         }
 
-                        // Decode the UTF-8 sequence.
-                        result.Append(System.Text.Encoding.UTF8.GetString(utf8Bytes, 0, utf8Bytes.Length));
+                        // Decode the UTF-8 sequence.  Overlong forms, surrogates and code points
+                        // above U+10FFFF are invalid.
+                        try
+                        {
+                            result.Append(StrictUtf8.GetString(utf8Bytes, 0, utf8Bytes.Length));
+                        }
+                        catch (System.Text.DecoderFallbackException)
+                        {
+                            throw new JavaScriptException(ErrorType.URIError, "URI malformed");
+                        }
                     }
                 }
                 else

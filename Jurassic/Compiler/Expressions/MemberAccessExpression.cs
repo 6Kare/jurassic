@@ -93,6 +93,15 @@ namespace Jurassic.Compiler
         /// <param name="propertyName"> Outputs the name of the property that is being accessed, if
         /// it is available at compile time, or <c>null</c> otherwise. </param>
         /// <returns></returns>
+        /// <summary>
+        /// Indicates whether this is a super property reference (super.x or super[x]), whose
+        /// getters and setters are called with the current 'this' value.
+        /// </summary>
+        private bool IsSuperReference
+        {
+            get { return this.GetOperand(0) is SuperExpression; }
+        }
+
         private TypeOfMemberAccess DetermineTypeOfMemberAccess(OptimizationInfo optimizationInfo, out string propertyName)
         {
             // Right-hand-side can be a property name (a.b)
@@ -118,8 +127,9 @@ namespace Jurassic.Compiler
                 {
                     propertyName = TypeConverter.ToString(rhs.Value);
 
-                    // Or a array index (a[0])
-                    if (rhs.ResultType == PrimitiveType.Int32 || (propertyName != null && Library.ArrayInstance.ParseArrayIndex(propertyName) != uint.MaxValue))
+                    // Or a array index (a[0]), except for super[0] (which has a receiver).
+                    if ((rhs.ResultType == PrimitiveType.Int32 || (propertyName != null && Library.ArrayInstance.ParseArrayIndex(propertyName) != uint.MaxValue)) &&
+                        !IsSuperReference)
                         return TypeOfMemberAccess.ArrayIndex;
                     return TypeOfMemberAccess.Static;
                 }
@@ -332,6 +342,14 @@ namespace Jurassic.Compiler
                 // Call the indexer.
                 generator.Call(ReflectionHelpers.ObjectInstance_Indexer_UInt);
             }
+            else if (memberAccessType == TypeOfMemberAccess.Static && IsSuperReference)
+            {
+                // Super property access (e.g. x = super.property)
+                // value = object.GetPropertyValue("property", this)
+                generator.LoadString(propertyName);
+                EmitHelpers.LoadThis(generator);
+                generator.Call(ReflectionHelpers.ObjectInstance_GetPropertyValue_Object_This);
+            }
             else if (memberAccessType == TypeOfMemberAccess.Static)
             {
                 // Named property access (e.g. x = y.property)
@@ -374,6 +392,13 @@ namespace Jurassic.Compiler
                 // x = PrivateGet(y, #property)
 
                 generator.CallStatic(ReflectionHelpers.ReflectionHelpers_PrivateGet);
+            }
+            else if (IsSuperReference)
+            {
+                // Super property access (e.g. x = super[property])
+                // value = object.GetPropertyValue(property, this)
+                EmitHelpers.LoadThis(generator);
+                generator.Call(ReflectionHelpers.ObjectInstance_GetPropertyValue_Object_This);
             }
             else
             {
@@ -419,8 +444,18 @@ namespace Jurassic.Compiler
                 EmitConversion.ToAny(generator, valueType);
                 generator.StoreVariable(value);
 
+                if (IsSuperReference)
+                {
+                    // object.SetPropertyValue("property", value, this, strictMode)
+                    generator.LoadString(propertyName);
+                    generator.LoadVariable(value);
+                    EmitHelpers.LoadThis(generator);
+                    generator.LoadBoolean(optimizationInfo.StrictMode);
+                    generator.Call(ReflectionHelpers.ObjectInstance_SetPropertyValue_Object_This);
+                    generator.Pop();
+                }
                 // Use a PropertyReference to speed up access if we are inside a loop.
-                if (optimizationInfo.InsideLoop)
+                else if (optimizationInfo.InsideLoop)
                 {
                     ILLocalVariable propertyReference = optimizationInfo.GetPropertyReferenceVariable(generator, propertyName);
                     generator.LoadVariable(propertyReference);
@@ -466,8 +501,18 @@ namespace Jurassic.Compiler
                 // object.SetPropertyValue(property, value, strictMode)
 
                 EmitConversion.ToAny(generator, valueType);
-                generator.LoadBoolean(optimizationInfo.StrictMode);
-                generator.Call(ReflectionHelpers.ObjectInstance_SetPropertyValue_Object);
+                if (IsSuperReference)
+                {
+                    // object.SetPropertyValue(property, value, this, strictMode)
+                    EmitHelpers.LoadThis(generator);
+                    generator.LoadBoolean(optimizationInfo.StrictMode);
+                    generator.Call(ReflectionHelpers.ObjectInstance_SetPropertyValue_Object_This);
+                }
+                else
+                {
+                    generator.LoadBoolean(optimizationInfo.StrictMode);
+                    generator.Call(ReflectionHelpers.ObjectInstance_SetPropertyValue_Object);
+                }
                 generator.Pop();
             }
         }

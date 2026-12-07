@@ -183,9 +183,9 @@ namespace Jurassic.TestSuiteRunner
                 return metadata;
 
             string currentKey = null;
-            foreach (var rawLine in match.Groups[1].Value.Split('\n'))
+            // Some tests use CR (or CRLF) line terminators.
+            foreach (var line in match.Groups[1].Value.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None))
             {
-                var line = rawLine.TrimEnd('\r');
                 if (line.Trim().Length == 0)
                     continue;
                 bool indented = char.IsWhiteSpace(line[0]);

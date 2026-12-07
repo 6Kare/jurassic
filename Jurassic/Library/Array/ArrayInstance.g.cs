@@ -38,8 +38,8 @@ namespace Jurassic.Library
 				new PropertyNameAndValue("filter", new ClrStubFunction(engine, "filter", 1, __STUB__Filter), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("reduce", new ClrStubFunction(engine, "reduce", 1, __STUB__Reduce), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("reduceRight", new ClrStubFunction(engine, "reduceRight", 1, __STUB__ReduceRight), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("copyWithin", new ClrStubFunction(engine, "copyWithin", 2, __STUB__CopyWithin), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("fill", new ClrStubFunction(engine, "fill", 1, __STUB__Fill), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("copyWithin", new ClrStubFunction(engine, "copyWithin", 2, __STUB__CopyWithinJS), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("fill", new ClrStubFunction(engine, "fill", 1, __STUB__FillJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("findIndex", new ClrStubFunction(engine, "findIndex", 1, __STUB__FindIndex), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("entries", new ClrStubFunction(engine, "entries", 0, __STUB__Entries), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("keys", new ClrStubFunction(engine, "keys", 0, __STUB__Keys), PropertyAttributes.NonEnumerable),
@@ -357,37 +357,37 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__CopyWithin(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__CopyWithinJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return CopyWithin(TypeConverter.ToObject(engine, thisObj), 0, 0, int.MaxValue);
+					return CopyWithinJS(TypeConverter.ToObject(engine, thisObj), null, null, null);
 				case 1:
-					return CopyWithin(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToInteger(args[0]), 0, int.MaxValue);
+					return CopyWithinJS(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0], null, null);
 				case 2:
-					return CopyWithin(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), int.MaxValue);
+					return CopyWithinJS(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1], null);
 				default:
-					return CopyWithin(TypeConverter.ToObject(engine, thisObj), TypeConverter.ToInteger(args[0]), TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? int.MaxValue : TypeConverter.ToInteger(args[2]));
+					return CopyWithinJS(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1], TypeUtilities.IsUndefined(args[2]) ? null : args[2]);
 			}
 		}
 
-		private static object __STUB__Fill(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__FillJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			if (thisObj == null || thisObj == Undefined.Value || thisObj == Null.Value)
 				throw new JavaScriptException(ErrorType.TypeError, "Cannot convert undefined or null to object.");
 			switch (args.Length)
 			{
 				case 0:
-					return Fill(TypeConverter.ToObject(engine, thisObj), Undefined.Value, 0, int.MaxValue);
+					return FillJS(TypeConverter.ToObject(engine, thisObj), null, null, null);
 				case 1:
-					return Fill(TypeConverter.ToObject(engine, thisObj), args[0], 0, int.MaxValue);
+					return FillJS(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0], null, null);
 				case 2:
-					return Fill(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? 0 : TypeConverter.ToInteger(args[1]), int.MaxValue);
+					return FillJS(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1], null);
 				default:
-					return Fill(TypeConverter.ToObject(engine, thisObj), args[0], TypeUtilities.IsUndefined(args[1]) ? 0 : TypeConverter.ToInteger(args[1]), TypeUtilities.IsUndefined(args[2]) ? int.MaxValue : TypeConverter.ToInteger(args[2]));
+					return FillJS(TypeConverter.ToObject(engine, thisObj), TypeUtilities.IsUndefined(args[0]) ? null : args[0], TypeUtilities.IsUndefined(args[1]) ? null : args[1], TypeUtilities.IsUndefined(args[2]) ? null : args[2]);
 			}
 		}
 

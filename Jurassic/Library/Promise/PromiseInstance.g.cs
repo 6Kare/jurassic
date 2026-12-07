@@ -16,7 +16,7 @@ namespace Jurassic.Library
 			{
 				new PropertyNameAndValue("finally", new ClrStubFunction(engine, "finally", 1, __STUB__FinallyJS), PropertyAttributes.NonEnumerable),
 				new PropertyNameAndValue("catch", new ClrStubFunction(engine, "catch", 1, __STUB__CatchJS), PropertyAttributes.NonEnumerable),
-				new PropertyNameAndValue("then", new ClrStubFunction(engine, "then", 2, __STUB__Then), PropertyAttributes.NonEnumerable),
+				new PropertyNameAndValue("then", new ClrStubFunction(engine, "then", 2, __STUB__ThenJS), PropertyAttributes.NonEnumerable),
 			};
 		}
 
@@ -42,7 +42,7 @@ namespace Jurassic.Library
 			}
 		}
 
-		private static object __STUB__Then(ScriptEngine engine, object thisObj, object[] args)
+		private static object __STUB__ThenJS(ScriptEngine engine, object thisObj, object[] args)
 		{
 			thisObj = TypeConverter.ToObject(engine, thisObj);
 			if (!(thisObj is PromiseInstance))
@@ -50,11 +50,11 @@ namespace Jurassic.Library
 			switch (args.Length)
 			{
 				case 0:
-					return ((PromiseInstance)thisObj).Then(Undefined.Value, Undefined.Value);
+					return ((PromiseInstance)thisObj).ThenJS(Undefined.Value, Undefined.Value);
 				case 1:
-					return ((PromiseInstance)thisObj).Then(args[0], Undefined.Value);
+					return ((PromiseInstance)thisObj).ThenJS(args[0], Undefined.Value);
 				default:
-					return ((PromiseInstance)thisObj).Then(args[0], args[1]);
+					return ((PromiseInstance)thisObj).ThenJS(args[0], args[1]);
 			}
 		}
 	}

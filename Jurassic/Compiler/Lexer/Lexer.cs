@@ -489,10 +489,10 @@ namespace Jurassic.Compiler
                 }
             }
 
-            // "async", "await", "get", "set", "of" and "let" (outside strict mode) cannot contain
-            // escape sequences when used as keywords.
+            // "async", "await", "get", "set", "of", "target" (in new.target) and "let" (outside
+            // strict mode) cannot contain escape sequences when used as keywords.
             if (containsEscape && (name.ToString() == "async" || name.ToString() == "await" || (name.ToString() == "let" && !this.StrictMode) ||
-                name.ToString() == "get" || name.ToString() == "set" || name.ToString() == "of"))
+                name.ToString() == "get" || name.ToString() == "set" || name.ToString() == "of" || name.ToString() == "target"))
                 return IdentifierToken.CreateEscaped(name.ToString());
 
             // Check if the identifier is actually a keyword, boolean literal, or null literal.
@@ -804,6 +804,15 @@ namespace Jurassic.Compiler
             var contents = new StringBuilder();
             int lineTerminatorCount = 0;
             int escapeSequenceCount = 0;
+            bool isTemplate = firstChar == '`';
+
+            // A legacy octal escape sequence (or \8 and \9) makes a "use strict" directive that
+            // follows in the same directive prologue a syntax error.
+            bool hasLegacyOctalEscape = false;
+
+            // A template literal with an invalid escape sequence has no cooked value (which is a
+            // syntax error unless the template is tagged).
+            bool hasInvalidEscape = false;
 
             // In order to support tagged template literals properly, we need to capture the raw
             // text, including escape sequences.
@@ -879,22 +888,48 @@ namespace Jurassic.Compiler
                                 break;
                             case 'x':
                                 // ASCII escape.
-                                contents.Append(ReadHexEscapeSequence(2));
+                                if (isTemplate)
+                                {
+                                    var hex = TryReadTemplateHexEscapeSequence(2);
+                                    if (hex == null)
+                                        hasInvalidEscape = true;
+                                    else
+                                        contents.Append(hex);
+                                }
+                                else
+                                    contents.Append(ReadHexEscapeSequence(2));
                                 break;
                             case 'u':
                                 // Unicode escape.
                                 c = this.reader.Peek();
-                                if (c == '{')
+                                if (isTemplate)
+                                {
+                                    var unicode = c == '{' ? TryReadTemplateExtendedUnicodeSequence() : TryReadTemplateHexEscapeSequence(4);
+                                    if (unicode == null)
+                                        hasInvalidEscape = true;
+                                    else
+                                        contents.Append(unicode);
+                                }
+                                else if (c == '{')
                                     // ECMAScript 6 hex escape sequence.
                                     contents.Append(ReadExtendedUnicodeSequence());
                                 else
                                     contents.Append(ReadHexEscapeSequence(4));
                                 break;
                             case '0':
-                                // Null character or octal escape sequence.
+                                // Null character or octal escape sequence ("\0" followed by a
+                                // digit is a legacy octal escape sequence).
                                 c = this.reader.Peek();
                                 if (c >= '0' && c <= '9')
-                                    contents.Append(ReadOctalEscapeSequence(firstChar, 0));
+                                {
+                                    if (isTemplate)
+                                        hasInvalidEscape = true;
+                                    else
+                                    {
+                                        hasLegacyOctalEscape = true;
+                                        contents.Append(ReadOctalEscapeSequence(firstChar, 0));
+                                    }
+                                }
                                 else
                                     contents.Append((char)0);
                                 break;
@@ -906,11 +941,28 @@ namespace Jurassic.Compiler
                             case '6':
                             case '7':
                                 // Octal escape sequence.
-                                contents.Append(ReadOctalEscapeSequence(firstChar, c - '0'));
+                                if (isTemplate)
+                                    hasInvalidEscape = true;
+                                else
+                                {
+                                    hasLegacyOctalEscape = true;
+                                    contents.Append(ReadOctalEscapeSequence(firstChar, c - '0'));
+                                }
                                 break;
                             case '8':
                             case '9':
-                                throw new SyntaxErrorException("Invalid octal escape sequence.", this.lineNumber, this.Source.Path);
+                                // NonOctalDecimalEscapeSequence: the digit itself, except in strict
+                                // mode code and template literals.
+                                if (isTemplate)
+                                    hasInvalidEscape = true;
+                                else if (this.StrictMode)
+                                    throw new SyntaxErrorException("Invalid escape sequence in strict mode.", this.lineNumber, this.Source.Path);
+                                else
+                                {
+                                    hasLegacyOctalEscape = true;
+                                    contents.Append((char)c);
+                                }
+                                break;
                             default:
                                 contents.Append((char)c);
                                 break;
@@ -942,13 +994,15 @@ namespace Jurassic.Compiler
             // Template literals return a different type of token.
             if (firstChar == '`')
             {
+                // CR and CRLF become LF in the raw text too.
                 var rawText = this.templateRawTextCapture.ToString(0, this.templateRawTextCapture.Length - (c == '$' ? 2 : 1));
+                rawText = rawText.Replace("\r\n", "\n").Replace('\r', '\n');
                 this.templateRawTextCapture = null;
-                return new TemplateLiteralToken(contents.ToString(), rawText, substitutionFollows: c == '$');
+                return new TemplateLiteralToken(hasInvalidEscape ? null : contents.ToString(), rawText, substitutionFollows: c == '$');
             }
 
             // Return a regular string literal token.
-            return new StringLiteralToken(contents.ToString(), escapeSequenceCount, lineTerminatorCount);
+            return new StringLiteralToken(contents.ToString(), escapeSequenceCount, lineTerminatorCount) { HasLegacyOctalEscape = hasLegacyOctalEscape };
         }
 
         /// <summary>
@@ -989,16 +1043,73 @@ namespace Jurassic.Compiler
             for (int i = 0; i < 2; i++)
             {
                 int c = this.reader.Peek();
-                if (c < '0' || c > '9')
+                if (c < '0' || c > '7')
                     break;
-                if (c == '8' || c == '9')
-                    throw new SyntaxErrorException("Invalid octal escape sequence.", this.lineNumber, this.Source.Path);
                 numericValue = numericValue * 8 + (c - '0');
                 ReadNextChar();
                 if (numericValue * 8 > 255)
                     break;
             }
             return (char)numericValue;
+        }
+
+        /// <summary>
+        /// Reads the hex digits of an escape sequence in a template literal.  Unlike in a string
+        /// literal, an invalid escape sequence is not an error: the characters that are not hex
+        /// digits are not consumed.
+        /// </summary>
+        /// <param name="digitCount"> The number of hex digits. </param>
+        /// <returns> The character, or <c>null</c> if the escape sequence is invalid. </returns>
+        private string TryReadTemplateHexEscapeSequence(int digitCount)
+        {
+            int value = 0;
+            for (int i = 0; i < digitCount; i++)
+            {
+                int c = this.reader.Peek();
+                if (!IsHexDigit(c))
+                    return null;
+                ReadNextChar();
+                value = value * 16 + HexDigitValue(c);
+            }
+            return ((char)value).ToString();
+        }
+
+        /// <summary>
+        /// Reads an extended unicode escape sequence (e.g. "\u{20BB7}") in a template literal.
+        /// </summary>
+        /// <returns> The character or characters, or <c>null</c> if the escape sequence is invalid. </returns>
+        private string TryReadTemplateExtendedUnicodeSequence()
+        {
+            ReadNextChar();     // The '{'.
+            int value = 0, digitCount = 0;
+            while (true)
+            {
+                int c = this.reader.Peek();
+                if (c == '}' && digitCount > 0)
+                {
+                    ReadNextChar();
+                    break;
+                }
+                if (!IsHexDigit(c))
+                    return null;
+                ReadNextChar();
+                value = value * 16 + HexDigitValue(c);
+                digitCount++;
+                if (value > 0x10FFFF)
+                    return null;
+            }
+            if (value >= 0xD800 && value <= 0xDFFF)
+                return ((char)value).ToString();
+            return char.ConvertFromUtf32(value);
+        }
+
+        private static int HexDigitValue(int c)
+        {
+            if (c >= '0' && c <= '9')
+                return c - '0';
+            if (c >= 'a' && c <= 'f')
+                return c - 'a' + 10;
+            return c - 'A' + 10;
         }
 
         /// <summary>
@@ -1270,14 +1381,8 @@ namespace Jurassic.Compiler
 
                 if (c == '\\')
                 {
-                    // Unicode escape sequence.
-                    ReadNextChar();
-                    if (ReadNextChar() != 'u')
-                        throw new SyntaxErrorException("Invalid escape sequence in identifier.", this.lineNumber, this.Source.Path);
-                    c = ReadHexEscapeSequence(4);
-                    if (IsIdentifierChar(c) == false)
-                        throw new SyntaxErrorException("Invalid character in identifier.", this.lineNumber, this.Source.Path);
-                    flags.Append((char)c);
+                    // Regular expression flags cannot contain escape sequences.
+                    throw new SyntaxErrorException("Invalid regular expression flags.", this.lineNumber, this.Source.Path);
                 }
                 else
                 {

@@ -119,6 +119,7 @@ namespace Jurassic.Library
             if (valuesProperty == null)
                 throw new InvalidOperationException("Expected values property.");
             properties.Add(new PropertyNameAndValue(Symbol.Iterator, valuesProperty.Value, PropertyAttributes.NonEnumerable));
+            engine.ArrayPrototypeValues = valuesProperty.Value;
 
             // Create the @@unscopables data property.
             var unscopables = CreateRootObject(engine);
@@ -635,7 +636,14 @@ namespace Jurassic.Library
                 {
                     if ((attributes & PropertyAttributes.IsAccessorProperty) != 0)
                     {
-                        ((PropertyAccessorValue)GetElementValue(index)).SetValue(thisValue, value);
+                        var accessor = (PropertyAccessorValue)GetElementValue(index);
+                        if (accessor.Setter == null)
+                        {
+                            if (throwOnError)
+                                throw new JavaScriptException(ErrorType.TypeError, $"The property '{index}' has a getter but no setter.");
+                            return false;
+                        }
+                        accessor.SetValue(thisValue, value);
                         return true;
                     }
                     if ((attributes & PropertyAttributes.Writable) == 0)
@@ -834,131 +842,55 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "concat", Flags = JSFunctionFlags.HasThisObject)]
         public static ObjectInstance Concat(ObjectInstance thisObj, params object[] items)
         {
-            // Create a new items array with the thisObject at the beginning.
-            var temp = new object[items.Length + 1];
-            temp[0] = thisObj;
-            Array.Copy(items, 0, temp, 1, items.Length);
-            items = temp;
-
-            // Determine if the resulting array should be dense or sparse and calculate the length
-            // at the same time.
-            bool dense = true;
-            uint length = (uint)items.Length;
-            foreach (object item in items)
-                if (IsConcatSpreadable(thisObj.Engine, item))
-                {
-                    if (item is ArrayInstance)
-                    {
-                        length += ((ArrayInstance)item).Length - 1;
-                        if (((ArrayInstance)item).dense == null || ((ArrayInstance)item).hasSpecialElements)
-                            dense = false;
-                    }
-                    else
-                    {
-                        length += GetLength((ObjectInstance)item) - 1;
-                        dense = false;
-                    }
-                }
-
-            // This method only supports arrays of length up to 2^31-1, rather than 2^32-1.
-            if (length > int.MaxValue)
-                throw new JavaScriptException(ErrorType.RangeError, "The resulting array is too long");
-
-            if (dense == true)
+            var engine = thisObj.Engine;
+            var result = ArraySpeciesCreate(thisObj, 0);
+            double n = 0;
+            for (int i = -1; i < items.Length; i++)
             {
-                // Create a dense array.
-                var result = new object[length];
-
-                int index = 0;
-                foreach (object item in items)
+                object item = i < 0 ? thisObj : items[i];
+                if (IsConcatSpreadable(engine, item))
                 {
-                    if (IsConcatSpreadable(thisObj.Engine, item))
+                    var obj = (ObjectInstance)item;
+                    double length = GetLengthOfArrayLike(obj);
+                    if (n + length > MaxArrayLikeLength)
+                        throw new JavaScriptException(ErrorType.TypeError, "The resulting array is too long.");
+                    if (length > 0x1000000 && !(obj is IProxyInstance))
                     {
-                        // Add the items in the array to the end of the resulting array.
-                        if (item is ArrayInstance array)
+                        // A huge array-like object: only visit its own elements, in order.
+                        var indices = new List<uint>();
+                        foreach (var key in obj.OwnKeys)
                         {
-                            Array.Copy(array.dense, 0, result, index, (int)array.Length);
-                            if (array.denseMayContainHoles == true && array.Prototype != null)
-                            {
-                                // Populate holes from the prototype.
-                                for (uint i = 0; i < array.length; i++)
-                                    if (array.dense[i] == null)
-                                        result[index + i] = array.Prototype.GetPropertyValue(i);
-                            }
-                            index += (int)array.Length;
+                            uint index = key is string name ? ParseArrayIndex(name) : uint.MaxValue;
+                            if (index != uint.MaxValue && index < length)
+                                indices.Add(index);
                         }
-                        else
+                        indices.Sort();
+                        foreach (var index in indices)
                         {
-                            throw new InvalidOperationException();
+                            var element = GetElementIfPresent(obj, index);
+                            if (element != null)
+                                CreateDataPropertyOrThrow(result, n + index, element);
                         }
+                        n += length;
+                        continue;
                     }
-                    else
+                    for (double k = 0; k < length; k++, n++)
                     {
-                        // Add the item to the end of the resulting array.
-                        result[index ++] = item;
+                        var element = GetElementIfPresent(obj, k);
+                        if (element != null)
+                            CreateDataPropertyOrThrow(result, n, element);
                     }
                 }
-
-                // Return the new dense array.
-                return new ArrayInstanceAdapter(thisObj).ConstructArray(result);
-            }
-            else
-            {
-                // Create a new sparse array.
-                var result = new SparseArray();
-
-                int index = 0;
-                foreach (object item in items)
+                else
                 {
-                    if (IsConcatSpreadable(thisObj.Engine, item))
-                    {
-                        // Add the items in the array to the end of the resulting array.
-                        if (item is ArrayInstance array && !array.hasSpecialElements)
-                        {
-                            if (array.dense != null)
-                            {
-                                result.CopyTo(array.dense, (uint)index, (int)array.Length);
-                                if (array.Prototype != null)
-                                {
-                                    // Populate holes from the prototype.
-                                    for (uint i = 0; i < array.length; i++)
-                                        if (array.dense[i] == null)
-                                            result[(uint)index + i] = array.Prototype.GetPropertyValue(i);
-                                }
-                            }
-                            else
-                            {
-                                result.CopyTo(array.sparse, (uint)index);
-                                if (array.Prototype != null)
-                                {
-                                    // Populate holes from the prototype.
-                                    for (uint i = 0; i < array.Length; i++)
-                                        if (array.sparse[i] == null)
-                                            result[(uint)index + i] = array.Prototype.GetPropertyValue(i);
-                                }
-                            }
-                            index += (int)array.Length;
-                        }
-                        else
-                        {
-                            // Concat array-like elements.
-                            uint itemLength = GetLength((ObjectInstance)item);
-                            foreach (var indexAndValue in EnumerateArrayLikeValues(thisObj.Engine, (ObjectInstance)item, itemLength))
-                                result[(uint)index + indexAndValue.Key] = indexAndValue.Value;
-                            index += (int)itemLength;
-                        }
-                    }
-                    else
-                    {
-                        // Add the item to the end of the resulting array.
-                        result[(uint)index] = item;
-                        index++;
-                    }
+                    if (n >= MaxArrayLikeLength)
+                        throw new JavaScriptException(ErrorType.TypeError, "The resulting array is too long.");
+                    CreateDataPropertyOrThrow(result, n, item);
+                    n++;
                 }
-
-                // Return the new sparse array.
-                return new ArrayInstance(thisObj.Engine.Array.InstancePrototype, result, length);
             }
+            SetLengthOrThrow(result, n);
+            return result;
         }
 
         /// <summary>
@@ -1539,8 +1471,25 @@ namespace Jurassic.Library
         [JSInternalFunction(Name = "join", Flags = JSFunctionFlags.HasThisObject, Length = 1)]
         internal static string JoinJS(ObjectInstance thisObj, object separator)
         {
-            var adapter = new ArrayInstanceAdapter(thisObj);
-            return adapter.Join(separator == null || separator == Undefined.Value ? "," : TypeConverter.ToString(separator));
+            if (thisObj is ArrayInstance)
+            {
+                var adapter = new ArrayInstanceAdapter(thisObj);
+                return adapter.Join(separator == null || separator == Undefined.Value ? "," : TypeConverter.ToString(separator));
+            }
+
+            // An array-like object: its length can be any integer up to 2^53 - 1.
+            double length = GetLengthOfArrayLike(thisObj);
+            string separatorString = separator == null || separator == Undefined.Value ? "," : TypeConverter.ToString(separator);
+            var result = new System.Text.StringBuilder();
+            for (double k = 0; k < length; k++)
+            {
+                if (k > 0)
+                    result.Append(separatorString);
+                object element = GetElement(thisObj, k);
+                if (element != Undefined.Value && element != Null.Value)
+                    result.Append(TypeConverter.ToString(element));
+            }
+            return result.ToString();
         }
 
         /// <summary>
@@ -2132,10 +2081,38 @@ namespace Jurassic.Library
         /// <param name="start"> Source start index position where to start copying elements from. </param>
         /// <param name="end"> Optional. Source end index position where to end copying elements from. </param>
         /// <returns> The array that is being operated on. </returns>
-        [JSInternalFunction(Name = "copyWithin", Length = 2, Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject)]
         public static ObjectInstance CopyWithin(ObjectInstance thisObj, int target, int start, int end = int.MaxValue)
         {
             return new ArrayInstanceAdapter(thisObj).CopyWithin(target, start, end);
+        }
+
+        /// <summary>
+        /// Copies the sequence of array elements within the array to the position starting at
+        /// target (Array.prototype.copyWithin).
+        /// </summary>
+        /// <param name="thisObj"> The array-like object that is being operated on. </param>
+        /// <param name="target"> The index to copy the elements to. </param>
+        /// <param name="start"> The index to start copying elements from. </param>
+        /// <param name="end"> Optional. The index to stop copying elements from (exclusive). </param>
+        /// <returns> The array-like object that is being operated on. </returns>
+        [JSInternalFunction(Name = "copyWithin", Length = 2, Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject)]
+        private static ObjectInstance CopyWithinJS(ObjectInstance thisObj, object target = null, object start = null, object end = null)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            double to = RelativeIndex(target ?? Undefined.Value, length);
+            double from = RelativeIndex(start ?? Undefined.Value, length);
+            double final = end == null || end == Undefined.Value ? length : RelativeIndex(end, length);
+            double count = Math.Min(final - from, length - to);
+            double direction = 1;
+            if (from < to && to < from + count)
+            {
+                direction = -1;
+                from += count - 1;
+                to += count - 1;
+            }
+            for (; count > 0; count--, from += direction, to += direction)
+                MoveElement(thisObj, from, to);
+            return thisObj;
         }
 
         /// <summary>
@@ -2147,10 +2124,30 @@ namespace Jurassic.Library
         /// <param name="start"> Optional. Start index. Defaults to 0. </param>
         /// <param name="end"> Optional. End index (exclusive). Defaults to the length of the array. </param>
         /// <returns> The array that is being operated on. </returns>
-        [JSInternalFunction(Name = "fill", Length = 1, Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject)]
         public static ObjectInstance Fill(ObjectInstance thisObj, object value, int start = 0, int end = int.MaxValue)
         {
             return new ArrayInstanceAdapter(thisObj).Fill(value, start, end);
+        }
+
+        /// <summary>
+        /// Sets the elements of an array-like object from a start index to an end index to a
+        /// value (Array.prototype.fill).
+        /// </summary>
+        /// <param name="thisObj"> The array-like object that is being operated on. </param>
+        /// <param name="value"> The value to fill the elements with. </param>
+        /// <param name="start"> Optional. The start index. </param>
+        /// <param name="end"> Optional. The end index (exclusive). </param>
+        /// <returns> The array-like object that is being operated on. </returns>
+        [JSInternalFunction(Name = "fill", Length = 1, Flags = JSFunctionFlags.HasThisObject | JSFunctionFlags.MutatesThisObject)]
+        private static ObjectInstance FillJS(ObjectInstance thisObj, object value = null, object start = null, object end = null)
+        {
+            double length = GetLengthOfArrayLike(thisObj);
+            double k = RelativeIndex(start ?? Undefined.Value, length);
+            double final = end == null || end == Undefined.Value ? length : RelativeIndex(end, length);
+            value = value ?? Undefined.Value;
+            for (; k < final; k++)
+                SetElementOrThrow(thisObj, k, value);
+            return thisObj;
         }
 
         /// <summary>
@@ -2837,29 +2834,10 @@ namespace Jurassic.Library
                 var result = objectInstance[Symbol.IsConcatSpreadable];
                 if (result != Undefined.Value)
                     return TypeConverter.ToBoolean(result);
-                return objectInstance is ArrayInstance;
+                return ArrayConstructor.IsArray(objectInstance);
             }
             else
                 return false;
-        }
-
-        /// <summary>
-        /// Enumerates the list of array-like properties (with numeric names).
-        /// </summary>
-        /// <param name="engine"> The script engine. </param>
-        /// <param name="obj"> The object to enumerate properties of. </param>
-        /// <param name="length"> The value of the length property. No indices are returned that
-        /// are higher or equal to this value. </param>
-        /// <returns> Enumerates the list of array-like properties (with numeric names). </returns>
-        private static IEnumerable<KeyValuePair<uint, object>> EnumerateArrayLikeValues(ScriptEngine engine, ObjectInstance obj, uint length)
-        {
-            foreach (var property in TypeConverter.ToObject(engine, obj).Properties)
-                if (property.Key is string key)
-                {
-                    uint arrayIndex = ArrayInstance.ParseArrayIndex(key);
-                    if (arrayIndex != uint.MaxValue && arrayIndex < length)
-                        yield return new KeyValuePair<uint, object>(arrayIndex, property.Value);
-                }
         }
     }
 }

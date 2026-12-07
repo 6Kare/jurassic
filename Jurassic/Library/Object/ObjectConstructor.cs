@@ -272,9 +272,24 @@ namespace Jurassic.Library
         /// <param name="attributes"> A property descriptor containing some of the following
         /// properties: configurable, writable, enumerable, value, get and set. </param>
         /// <returns> The object with the property. </returns>
-        [JSInternalFunction(Name = "defineProperty")]
         public static ObjectInstance DefineProperty(ObjectInstance obj, object key, object attributes)
         {
+            return (ObjectInstance)DefinePropertyJS(obj, key, attributes);
+        }
+
+        /// <summary>
+        /// Modifies the value and attributes of a property.
+        /// </summary>
+        /// <param name="target"> The object to define the property on. </param>
+        /// <param name="key"> The property key (either a string or a Symbol). </param>
+        /// <param name="attributes"> A property descriptor containing some of the following
+        /// properties: configurable, writable, enumerable, value, get and set. </param>
+        /// <returns> The object with the property. </returns>
+        [JSInternalFunction(Name = "defineProperty")]
+        internal static object DefinePropertyJS(object target, object key, object attributes)
+        {
+            if (!(target is ObjectInstance obj))
+                throw new JavaScriptException(ErrorType.TypeError, "Object.defineProperty called on non-object.");
             key = TypeConverter.ToPropertyKey(key);
             var defaults = obj.GetOwnPropertyDescriptor(key);
             if (!defaults.Exists)
@@ -377,10 +392,16 @@ namespace Jurassic.Library
         {
             if (obj is ObjectInstance objectInstance)
             {
-                foreach (var property in objectInstance.Properties)
-                    if (property.IsConfigurable == true)
+                // TestIntegrityLevel(O, sealed).
+                if (objectInstance.IsExtensible)
+                    return false;
+                foreach (var key in objectInstance.OwnKeys)
+                {
+                    var descriptor = objectInstance.GetOwnPropertyDescriptor(key);
+                    if (descriptor.Exists && descriptor.IsConfigurable)
                         return false;
-                return objectInstance.IsExtensible == false;
+                }
+                return true;
             }
             return true;
         }
@@ -397,10 +418,16 @@ namespace Jurassic.Library
         {
             if (obj is ObjectInstance objectInstance)
             {
-                foreach (var property in objectInstance.Properties)
-                    if (property.IsConfigurable == true || property.IsWritable == true)
+                // TestIntegrityLevel(O, frozen).
+                if (objectInstance.IsExtensible)
+                    return false;
+                foreach (var key in objectInstance.OwnKeys)
+                {
+                    var descriptor = objectInstance.GetOwnPropertyDescriptor(key);
+                    if (descriptor.Exists && (descriptor.IsConfigurable || (!descriptor.IsAccessor && descriptor.IsWritable)))
                         return false;
-                return objectInstance.IsExtensible == false;
+                }
+                return true;
             }
             return true;
         }

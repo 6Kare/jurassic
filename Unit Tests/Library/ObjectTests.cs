@@ -382,13 +382,13 @@ namespace UnitTests
             Assert.AreEqual(3, Evaluate("Object.defineProperty.length"));
 
             // Argument must be an object.
-            Assert.AreEqual("TypeError: undefined cannot be converted to an object", EvaluateExceptionMessage("Object.defineProperty()"));
+            Assert.AreEqual("TypeError: Object.defineProperty called on non-object.", EvaluateExceptionMessage("Object.defineProperty()"));
             Assert.AreEqual("TypeError: Invalid descriptor for property 'undefined'.", EvaluateExceptionMessage("Object.defineProperty({})"));
-            Assert.AreEqual("TypeError: undefined cannot be converted to an object", EvaluateExceptionMessage("Object.defineProperty(undefined, {})"));
-            Assert.AreEqual("TypeError: null cannot be converted to an object", EvaluateExceptionMessage("Object.defineProperty(null, {})"));
-            Assert.AreEqual("TypeError: Invalid descriptor for property '[object Object]'.", EvaluateExceptionMessage("Object.defineProperty(true, {})"));
-            Assert.AreEqual("TypeError: Invalid descriptor for property '[object Object]'.", EvaluateExceptionMessage("Object.defineProperty(5, {})"));
-            Assert.AreEqual("TypeError: Invalid descriptor for property '[object Object]'.", EvaluateExceptionMessage("Object.defineProperty('test', {})"));
+            Assert.AreEqual("TypeError: Object.defineProperty called on non-object.", EvaluateExceptionMessage("Object.defineProperty(undefined, {})"));
+            Assert.AreEqual("TypeError: Object.defineProperty called on non-object.", EvaluateExceptionMessage("Object.defineProperty(null, {})"));
+            Assert.AreEqual("TypeError: Object.defineProperty called on non-object.", EvaluateExceptionMessage("Object.defineProperty(true, {})"));
+            Assert.AreEqual("TypeError: Object.defineProperty called on non-object.", EvaluateExceptionMessage("Object.defineProperty(5, {})"));
+            Assert.AreEqual("TypeError: Object.defineProperty called on non-object.", EvaluateExceptionMessage("Object.defineProperty('test', {})"));
 
             // Property descriptors must be objects.
             Assert.AreEqual("TypeError: Invalid descriptor for property 'a'.", EvaluateExceptionMessage("Object.defineProperty({}, 'a', 5)"));
@@ -689,7 +689,7 @@ namespace UnitTests
             Assert.AreEqual(0, Evaluate("Object.toLocaleString.length"));
 
             // Error is thrown if there is no implementation of toString.
-            Assert.AreEqual("TypeError: Object <unknown> has no method 'toString'", EvaluateExceptionMessage("var o = Object.create(null); o.toLocaleString = Object.toLocaleString; o.toLocaleString()"));
+            Assert.AreEqual("TypeError: Property 'toString' is not a function.", EvaluateExceptionMessage("var o = Object.create(null); o.toLocaleString = Object.toLocaleString; o.toLocaleString()"));
 
             // Error in toString will result in error.
             Assert.AreEqual("Error: test", EvaluateExceptionMessage("({ toString: function() { throw new Error('test') } }).toLocaleString()"));

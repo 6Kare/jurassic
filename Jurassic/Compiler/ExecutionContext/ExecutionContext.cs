@@ -355,13 +355,31 @@ namespace Jurassic.Compiler
         /// <returns> A new RuntimeScope instance. </returns>
         public RuntimeScope CreateRuntimeScope(RuntimeScope parent, ScopeType scopeType, string[] varNames, string[] letNames, string[] constNames)
         {
+            return CreateRuntimeScope(parent, scopeType, varNames, letNames, constNames, null);
+        }
+
+        /// <summary>
+        /// Creates a new RuntimeScope instance, which is used for passing captured variables
+        /// between methods.
+        /// </summary>
+        /// <param name="parent"> The parent scope, or <c>null</c> to use the ParentScope from this
+        /// execution context. </param>
+        /// <param name="scopeType"></param>
+        /// <param name="varNames"></param>
+        /// <param name="letNames"></param>
+        /// <param name="constNames"></param>
+        /// <param name="functionNames"> The names in <paramref name="varNames"/> that are
+        /// declared by function declarations (global and eval code only), or <c>null</c>. </param>
+        /// <returns> A new RuntimeScope instance. </returns>
+        internal RuntimeScope CreateRuntimeScope(RuntimeScope parent, ScopeType scopeType, string[] varNames, string[] letNames, string[] constNames, string[] functionNames)
+        {
             parent = parent ?? ParentScope;
 
             // The declarations of a script go into the global scope, which is shared by all the
             // scripts run by the engine.
             if (scopeType == ScopeType.Global && parent != null && parent == Engine.GlobalScope)
-                return parent.DeclareGlobalBindings(varNames, letNames, constNames);
-            return new RuntimeScope(Engine, parent, scopeType, varNames, letNames, constNames);
+                return parent.DeclareGlobalBindings(varNames, letNames, constNames, functionNames);
+            return new RuntimeScope(Engine, parent, scopeType, varNames, letNames, constNames, functionNames);
         }
     }
 }

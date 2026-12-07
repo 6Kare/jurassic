@@ -1825,20 +1825,20 @@ namespace UnitTests
             // Syntax errors
             Assert.AreEqual("SyntaxError: Unexpected end of input in string literal.", EvaluateExceptionMessage("`unterminated"));
             Assert.AreEqual("SyntaxError: Unexpected end of input in string literal.", EvaluateExceptionMessage("`unterminated\r\n"));
-            Assert.AreEqual("SyntaxError: Invalid hex digit 'g' in escape sequence.", EvaluateExceptionMessage(@"`sd\xfgf`"));
-            Assert.AreEqual("SyntaxError: Invalid hex digit 'g' in escape sequence.", EvaluateExceptionMessage(@"`te\ufffg`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage(@"`sd\xfgf`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage(@"`te\ufffg`"));
             Assert.AreEqual("SyntaxError: Unexpected end of input in string literal.", EvaluateExceptionMessage("`test\""));
             Assert.AreEqual("SyntaxError: Unexpected end of input in string literal.", EvaluateExceptionMessage("`test'"));
 
             // Octal escape sequences are not supported in templates.
-            Assert.AreEqual("SyntaxError: Octal escape sequences are not allowed in template strings.", EvaluateExceptionMessage("`\\05`"));
-            Assert.AreEqual("SyntaxError: Octal escape sequences are not allowed in template strings.", EvaluateExceptionMessage("`\\05a`"));
-            Assert.AreEqual("SyntaxError: Octal escape sequences are not allowed in template strings.", EvaluateExceptionMessage("`\\011`"));
-            Assert.AreEqual("SyntaxError: Octal escape sequences are not allowed in template strings.", EvaluateExceptionMessage("`\\0377`"));
-            Assert.AreEqual("SyntaxError: Octal escape sequences are not allowed in template strings.", EvaluateExceptionMessage("`\\0400`"));
-            Assert.AreEqual("SyntaxError: Octal escape sequences are not allowed in template strings.", EvaluateExceptionMessage("`\\09`"));
-            Assert.AreEqual("SyntaxError: Octal escape sequences are not allowed in template strings.", EvaluateExceptionMessage("`\\0444`"));
-            Assert.AreEqual("SyntaxError: Octal escape sequences are not allowed in template strings.", EvaluateExceptionMessage("`\\44`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage("`\\05`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage("`\\05a`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage("`\\011`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage("`\\0377`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage("`\\0400`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage("`\\09`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage("`\\0444`"));
+            Assert.AreEqual("SyntaxError: Invalid escape sequence in template literal.", EvaluateExceptionMessage("`\\44`"));
         }
 
         [TestMethod]

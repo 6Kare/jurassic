@@ -227,7 +227,7 @@ namespace Jurassic.Library
 
                     // Convert the element to a string and append it to the result.
                     if (element != null && element != Undefined.Value && element != Null.Value)
-                        result.Append(TypeConverter.ToObject(Engine, element).CallMemberFunction("toLocaleString"));
+                        result.Append(TypeConverter.ToString(ObjectInstance.InvokeMethod(Engine, element, "toLocaleString")));
                 }
 
             }

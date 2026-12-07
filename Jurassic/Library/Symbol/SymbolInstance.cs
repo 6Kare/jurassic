@@ -81,7 +81,7 @@
         /// </summary>
         /// <param name="hint"> Specifies the conversion behaviour.  Must be "default", "string" or "number". </param>
         /// <returns> The primitive value of a Symbol object. </returns>
-        [JSInternalFunction(Name = "@@toPrimitive")]
+        [JSInternalFunction(Name = "@@toPrimitive", IsWritable = false)]
         public Symbol ToPrimitive(string hint)
         {
             return this.symbol;

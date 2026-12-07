@@ -701,6 +701,30 @@ namespace Jurassic
                     e--;
                 else
                 {
+                    // If n was rounded up to 10^(digitCount - 1), the digits for the exponent
+                    // below may be closer to the value (e.g. 1e-21 is 9.999999999999999e-22).
+                    if (n == lowerBound)
+                    {
+                        var below = RoundToInteger(numerator, denominator, digitCount - e);
+                        if (below < upperBound && below >= lowerBound)
+                        {
+                            // Compare |n * 10 - x * 10^scale| with |below - x * 10^scale|, where
+                            // scale = digitCount - e (both candidates in units of 10^-scale).
+                            int scale = digitCount - e;
+                            System.Numerics.BigInteger scaledNumerator = numerator, scaledDenominator = denominator;
+                            if (scale >= 0)
+                                scaledNumerator *= System.Numerics.BigInteger.Pow(10, scale);
+                            else
+                                scaledDenominator *= System.Numerics.BigInteger.Pow(10, -scale);
+                            var difference1 = System.Numerics.BigInteger.Abs(n * 10 * scaledDenominator - scaledNumerator);
+                            var difference2 = System.Numerics.BigInteger.Abs(below * scaledDenominator - scaledNumerator);
+                            if (difference2 < difference1)
+                            {
+                                n = below;
+                                e--;
+                            }
+                        }
+                    }
                     digits = n.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     exponent = e;
                     return;
