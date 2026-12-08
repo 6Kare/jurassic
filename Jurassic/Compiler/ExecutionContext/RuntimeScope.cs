@@ -645,6 +645,8 @@ namespace Jurassic.Compiler
         /// <param name="variableName"> The name of the variable. </param>
         /// <returns> The scope that holds the binding, or <c>null</c> if the name is
         /// unresolvable. </returns>
+        // Not inlined: it is called from generated code (see GetGlobalValue).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public RuntimeScope ResolveBinding(string variableName)
         {
             if (variableName == null)
@@ -681,6 +683,8 @@ namespace Jurassic.Compiler
         /// <param name="lineNumber"> The line number in the source file the variable was accessed. </param>
         /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
         /// <returns> The value of the variable. </returns>
+        // Not inlined: it is called from generated code (see GetGlobalValue).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public static object GetBindingValue(RuntimeScope binding, string variableName, bool strictMode, int lineNumber, string sourcePath)
         {
             if (binding == null)
@@ -721,6 +725,8 @@ namespace Jurassic.Compiler
         /// <param name="strictMode"> Indicates whether the code is strict mode code. </param>
         /// <param name="lineNumber"> The line number in the source file the variable was set. </param>
         /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        // Not inlined: it is called from generated code (see GetGlobalValue).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public static void SetBindingValue(RuntimeScope binding, RuntimeScope scope, string variableName, object value, bool strictMode, int lineNumber, string sourcePath)
         {
             if (value == null)
@@ -976,6 +982,8 @@ namespace Jurassic.Compiler
         /// </summary>
         /// <param name="binding"> The scope that holds the binding, or <c>null</c>. </param>
         /// <returns> The 'this' value. </returns>
+        // Not inlined: it is called from generated code (see GetGlobalValue).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public static object GetImplicitThis(RuntimeScope binding)
         {
             if (binding != null && binding.ScopeType == ScopeType.With && binding.ScopeObject != null)

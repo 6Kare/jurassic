@@ -11,7 +11,9 @@ namespace Jurassic.Library
     public class UserDefinedFunction : FunctionInstance
     {
         private readonly GeneratedMethod generatedMethod;
-        private readonly FunctionMethodGenerator.FunctionDelegate body;
+        // The body, or null if it is not known yet (the code of a function is generated when
+        // the function is first called).
+        private FunctionMethodGenerator.FunctionDelegate body;
 
         // For arrow functions: the execution context of the code that created the function
         // ("this", "super" and "new.target" come from it); null for other functions.
@@ -136,7 +138,6 @@ namespace Jurassic.Library
             this.ArgumentNames = argumentNames = argumentNames ?? generatedMethod.ArgumentNames;
             this.BodyText = bodyText;
             this.generatedMethod = generatedMethod;
-            this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
             this.ParentScope = parentScope;
             this.StrictMode = strictMode;
             this.Container = container;
@@ -172,7 +173,6 @@ namespace Jurassic.Library
             this.ArgumentNames = argumentNames = argumentNames ?? generatedMethod.ArgumentNames;
             this.BodyText = bodyText;
             this.generatedMethod = generatedMethod;
-            this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
             this.ParentScope = parentScope;
             this.StrictMode = strictMode;
             this.lexicalContext = lexicalContext ?? throw new ArgumentNullException(nameof(lexicalContext));
@@ -198,7 +198,6 @@ namespace Jurassic.Library
             this.ArgumentNames = argumentNames = argumentNames ?? generatedMethod.ArgumentNames;
             this.BodyText = bodyText;
             this.generatedMethod = generatedMethod;
-            this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate;
             this.ParentScope = parentScope;
             this.StrictMode = strictMode;
             this.Container = container;
@@ -335,7 +334,7 @@ namespace Jurassic.Library
         /// </summary>
         internal FunctionMethodGenerator.FunctionDelegate Body
         {
-            get { return body; }
+            get { return this.body ?? (this.body = (FunctionMethodGenerator.FunctionDelegate)this.generatedMethod.GeneratedDelegate); }
         }
 
         /// <summary>
@@ -372,8 +371,8 @@ namespace Jurassic.Library
                     lexicalContext: this.lexicalContext,
                     executingFunction: this);
                 if (this.isAsync)
-                    return AsyncFunctionDriver.Start(arrowContext, this.body, argumentValues);
-                return this.body(arrowContext, argumentValues) ?? Undefined.Value;
+                    return AsyncFunctionDriver.Start(arrowContext, this.Body, argumentValues);
+                return this.Body(arrowContext, argumentValues) ?? Undefined.Value;
             }
 
             if (this.isGenerator)
@@ -385,8 +384,8 @@ namespace Jurassic.Library
                 thisValue: thisObject,
                 executingFunction: this);
             if (this.isAsync)
-                return AsyncFunctionDriver.Start(context, this.body, argumentValues);
-            return this.body(context, argumentValues) ?? Undefined.Value;
+                return AsyncFunctionDriver.Start(context, this.Body, argumentValues);
+            return this.Body(context, argumentValues) ?? Undefined.Value;
         }
 
         /// <summary>
@@ -413,7 +412,7 @@ namespace Jurassic.Library
                 executingFunction: this,
                 newTarget: newTarget,
                 functionContainer: null);
-            var result = this.body(context, argumentValues);
+            var result = this.Body(context, argumentValues);
 
             // Return the result of the function if it is an object.
             if (result is ObjectInstance)
@@ -444,10 +443,10 @@ namespace Jurassic.Library
             context.Frame = new SuspendableFrame();
 
             // Run the function up to the start of the body.
-            this.body(context, argumentValues);
+            this.Body(context, argumentValues);
 
             var prototype = this.GetPropertyValue("prototype") as ObjectInstance ?? this.Engine.GeneratorPrototype;
-            return new GeneratorInstance(prototype, context, this.body, argumentValues);
+            return new GeneratorInstance(prototype, context, this.Body, argumentValues);
         }
 
         /// <summary>
@@ -467,10 +466,10 @@ namespace Jurassic.Library
             context.Frame = new SuspendableFrame();
 
             // Run the function up to the start of the body.
-            this.body(context, argumentValues);
+            this.Body(context, argumentValues);
 
             var prototype = this.GetPropertyValue("prototype") as ObjectInstance ?? this.Engine.AsyncGeneratorPrototype;
-            return new AsyncGeneratorInstance(prototype, context, this.body, argumentValues);
+            return new AsyncGeneratorInstance(prototype, context, this.Body, argumentValues);
         }
 
         public override string ToString()

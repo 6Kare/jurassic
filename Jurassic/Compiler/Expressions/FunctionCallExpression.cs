@@ -144,7 +144,9 @@ namespace Jurassic.Compiler
                 ContinueOptionalChain(optimizationInfo, nullLabel);
                 if (this.Target is NameExpression targetName)
                 {
-                    targetName.GenerateReference(generator, optimizationInfo);
+                    // A global name needs no resolved binding: there is no implicit 'this'.
+                    if (!targetName.IsGlobalLookup)
+                        targetName.GenerateReference(generator, optimizationInfo);
                     targetName.GenerateGet(generator, optimizationInfo, true);
                 }
                 else
@@ -156,29 +158,16 @@ namespace Jurassic.Compiler
             if (this.IsOptional)
                 EmitOptionalCheck(generator, nullLabel);
 
-            // Whether the value is a function is checked after the arguments are evaluated, so
-            // keep a copy of it.
-            var targetFunction = generator.CreateTemporaryVariable(typeof(object));
-            generator.Duplicate();
-            generator.StoreVariable(targetFunction);
-            generator.ReinterpretCast(typeof(FunctionInstance));
-
-            // Pass in the path, function name and line.
-            generator.LoadStringOrNull(optimizationInfo.Source.Path);
-            generator.LoadStringOrNull(optimizationInfo.FunctionName);
-            generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
-
             // Generate code to produce the "this" value.  There are three cases.
             if (this.Target is NameExpression)
             {
                 // 1. The function is a name expression (e.g. "parseInt()").
-                //    If we are inside a with() block, then there is an implicit 'this' value,
-                //    otherwise 'this' is undefined.
+                //    If the binding is the object of a with() statement, then there is an
+                //    implicit 'this' value, otherwise 'this' is undefined.  A name that was not
+                //    resolved at runtime (a variable with a known position, or a global
+                //    variable) has a declarative or global binding.
                 if (!((NameExpression)this.Target).GenerateImplicitThis(generator, optimizationInfo))
-                {
-                    Scope.GenerateReference(generator, optimizationInfo);
-                    generator.Call(ReflectionHelpers.RuntimeScope_ImplicitThis);
-                }
+                    EmitHelpers.EmitUndefined(generator);
             }
             else if (this.Target is MemberAccessExpression targetMemberAccessExpression)
             {
@@ -200,17 +189,12 @@ namespace Jurassic.Compiler
             // Emit an array containing the function arguments.
             GenerateArgumentsArray(generator, optimizationInfo);
 
-            // Check the object really is a function - if not, throw an exception.
-            generator.LoadVariable(targetFunction);
-            generator.ReleaseTemporaryVariable(targetFunction);
-            generator.IsInstance(typeof(FunctionInstance));
-            var endOfTypeCheck = generator.CreateLabel();
-            generator.BranchIfTrue(endOfTypeCheck);
-            EmitHelpers.EmitThrow(generator, ErrorType.TypeError, string.Format("'{0}' is not a function", this.Target.ToString()), optimizationInfo);
-            generator.DefineLabelPosition(endOfTypeCheck);
-
-            // Call FunctionInstance.CallLateBound(thisValue, argumentValues)
-            generator.Call(ReflectionHelpers.FunctionInstance_CallWithStackTrace);
+            // FunctionCallSite.Call(function, thisValue, argumentValues, site): checks that the
+            // value is a function (after the arguments are evaluated) and calls it.
+            var site = new FunctionCallSite(optimizationInfo.Source.Path, optimizationInfo.FunctionName,
+                optimizationInfo.SourceSpan.StartLine, string.Format("'{0}' is not a function", this.Target.ToString()));
+            EmitHelpers.LoadConstant(generator, optimizationInfo, site, typeof(FunctionCallSite));
+            generator.CallStatic(ReflectionHelpers.FunctionCallSite_Call);
 
             // Allow reuse of the temporary variable.
             if (targetBase != null)

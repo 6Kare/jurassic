@@ -24,8 +24,7 @@ namespace UnitTests
                       callvirt   Jurassic.ScriptEngine get_Engine()/Jurassic.Compiler.ExecutionContext
                       ldarg      0
                       ldc.i4     0
-                      ldelem     System.Object
-                      castclass  Jurassic.Compiler.GlobalVariableReference
+                      ldelem     Jurassic.Compiler.GlobalVariableReference
                       call       Jurassic.Compiler.RuntimeScope ResolveGlobalBinding(Jurassic.ScriptEngine, Jurassic.Compiler.GlobalVariableReference)/Jurassic.Compiler.RuntimeScope
                       stloc      V0
                       ldc.i4     6
@@ -35,8 +34,7 @@ namespace UnitTests
                       callvirt   Jurassic.ScriptEngine get_Engine()/Jurassic.Compiler.ExecutionContext
                       ldarg      0
                       ldc.i4     0
-                      ldelem     System.Object
-                      castclass  Jurassic.Compiler.GlobalVariableReference
+                      ldelem     Jurassic.Compiler.GlobalVariableReference
                       ldloc      V1
                       box        System.Int32
                       ldc.i4     0

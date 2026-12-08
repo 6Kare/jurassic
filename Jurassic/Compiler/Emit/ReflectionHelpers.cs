@@ -56,7 +56,7 @@ namespace Jurassic.Compiler
 
         internal static MethodInfo FunctionInstance_HasInstance;
         internal static MethodInfo FunctionInstance_ConstructWithStackTrace;
-        internal static MethodInfo FunctionInstance_CallWithStackTrace;
+        internal static MethodInfo FunctionCallSite_Call;
         internal static MethodInfo FunctionInstance_InstancePrototype;
 
         internal static MethodInfo ScriptEngine_Global;
@@ -134,13 +134,10 @@ namespace Jurassic.Compiler
         internal static FieldInfo Null_Value;
 
 
-        internal static MethodInfo ReflectionHelpers_CreateFunction;
-        internal static MethodInfo ReflectionHelpers_CreateMethod;
-        internal static MethodInfo ReflectionHelpers_CreateArrowFunction;
-        internal static MethodInfo ReflectionHelpers_CreateGeneratorFunction;
-        internal static MethodInfo ReflectionHelpers_CreateAsyncFunction;
-        internal static MethodInfo ReflectionHelpers_CreateAsyncGeneratorFunction;
+        internal static MethodInfo FunctionTemplate_Create;
         internal static MethodInfo ReflectionHelpers_GetFunctionName;
+        internal static MethodInfo ReflectionHelpers_SetMember;
+        internal static MethodInfo ReflectionHelpers_GetMember;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralValue;
         internal static MethodInfo ReflectionHelpers_SetObjectLiteralPrototype;
         internal static MethodInfo ReflectionHelpers_IsNullish;
@@ -232,7 +229,6 @@ namespace Jurassic.Compiler
         internal static MethodInfo RuntimeScope_MarkVarRedeclarableBinding;
         internal static MethodInfo RuntimeScope_Delete;
         internal static MethodInfo RuntimeScope_With;
-        internal static MethodInfo RuntimeScope_ImplicitThis;
 
         /// <summary>
         /// Initializes static members of this class.
@@ -296,7 +292,7 @@ namespace Jurassic.Compiler
 
             FunctionInstance_HasInstance = GetInstanceMethod(typeof(FunctionInstance), "HasInstance", typeof(object));
             FunctionInstance_ConstructWithStackTrace = GetInstanceMethod(typeof(FunctionInstance), "ConstructWithStackTrace", typeof(string), typeof(string), typeof(int), typeof(FunctionInstance), typeof(object[]));
-            FunctionInstance_CallWithStackTrace = GetInstanceMethod(typeof(FunctionInstance), "CallWithStackTrace", typeof(string), typeof(string), typeof(int), typeof(object), typeof(object[]));
+            FunctionCallSite_Call = GetStaticMethod(typeof(FunctionCallSite), nameof(FunctionCallSite.Call), typeof(object), typeof(object), typeof(object[]), typeof(FunctionCallSite));
             FunctionInstance_InstancePrototype = GetInstanceMethod(typeof(FunctionInstance), "get_InstancePrototype");
 
             ScriptEngine_Global = GetInstanceMethod(typeof(ScriptEngine), "get_Global");
@@ -363,19 +359,13 @@ namespace Jurassic.Compiler
 
 
             // Functions
-            ReflectionHelpers_CreateFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateFunction", typeof(ObjectInstance),
-                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
-            ReflectionHelpers_CreateMethod = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateMethod), typeof(ObjectInstance),
-                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
-            ReflectionHelpers_CreateArrowFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateArrowFunction", typeof(ObjectInstance),
-                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ExecutionContext), typeof(bool), typeof(bool));
+            FunctionTemplate_Create = GetInstanceMethod(typeof(FunctionTemplate), nameof(FunctionTemplate.Create),
+                typeof(ExecutionContext), typeof(string), typeof(RuntimeScope), typeof(ObjectInstance));
             ReflectionHelpers_GetFunctionName = GetStaticMethod(typeof(ReflectionHelpers), nameof(GetFunctionName), typeof(object));
-            ReflectionHelpers_CreateGeneratorFunction = GetStaticMethod(typeof(ReflectionHelpers), "CreateGeneratorFunction", typeof(ObjectInstance),
-                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
-            ReflectionHelpers_CreateAsyncFunction = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateAsyncFunction), typeof(ObjectInstance),
-                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
-            ReflectionHelpers_CreateAsyncGeneratorFunction = GetStaticMethod(typeof(ReflectionHelpers), nameof(CreateAsyncGeneratorFunction), typeof(ObjectInstance),
-                typeof(string), typeof(IList<string>), typeof(RuntimeScope), typeof(string), typeof(GeneratedMethod), typeof(bool), typeof(ObjectInstance));
+            ReflectionHelpers_SetMember = GetStaticMethod(typeof(ReflectionHelpers), nameof(SetMember), typeof(object), typeof(object),
+                typeof(PropertyReference), typeof(ExecutionContext), typeof(bool), typeof(int), typeof(string), typeof(string));
+            ReflectionHelpers_GetMember = GetStaticMethod(typeof(ReflectionHelpers), nameof(GetMember), typeof(object),
+                typeof(PropertyReference), typeof(ExecutionContext), typeof(int), typeof(string), typeof(string));
 
             // Object literals
             ReflectionHelpers_SetObjectLiteralValue = GetStaticMethod(typeof(ReflectionHelpers), "SetObjectLiteralValue", typeof(ObjectInstance), typeof(object), typeof(object));
@@ -482,7 +472,6 @@ namespace Jurassic.Compiler
             RuntimeScope_MarkVarRedeclarableBinding = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.MarkVarRedeclarableBinding), typeof(string));
             RuntimeScope_Delete = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.Delete), typeof(string));
             RuntimeScope_With = GetInstanceMethod(typeof(RuntimeScope), nameof(RuntimeScope.With), typeof(object));
-            RuntimeScope_ImplicitThis = GetInstanceMethod(typeof(RuntimeScope), "get_" + nameof(RuntimeScope.ImplicitThis));
         }
 
 
@@ -546,6 +535,47 @@ namespace Jurassic.Compiler
             if (isAsync)
                 prototype = prototype.Engine.AsyncFunctionPrototype;
             return new UserDefinedFunction(prototype, name, argumentNames, parentScope, bodyText, generatedMethod, strictMode, lexicalContext, hasExpressionBody, isAsync);
+        }
+
+        /// <summary>
+        /// Gets the value of a named property ("target.name"): converts the target to an object,
+        /// then gets the property.  Not inlined: it replaces a sequence that costs the JIT much
+        /// more than it costs to run.
+        /// </summary>
+        /// <param name="target"> The value whose property is read. </param>
+        /// <param name="property"> The property reference (and cache) of the access site. </param>
+        /// <param name="context"> The execution context. </param>
+        /// <param name="lineNumber"> The line number of the property access. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        /// <param name="functionName"> The name of the function.  Can be <c>null</c>. </param>
+        /// <returns> The value of the property. </returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static object GetMember(object target, PropertyReference property, ExecutionContext context,
+            int lineNumber, string sourcePath, string functionName)
+        {
+            var obj = TypeConverter.ToReferenceBase(context.Engine, target, lineNumber, sourcePath, functionName);
+            return obj.GetPropertyValue(property);
+        }
+
+        /// <summary>
+        /// Assigns a value to a named property (PutValue of "target.name = value"): converts the
+        /// target to an object, then sets the property.  Not inlined: it replaces a sequence that
+        /// costs the JIT much more than it costs to run.
+        /// </summary>
+        /// <param name="target"> The value whose property is set. </param>
+        /// <param name="value"> The value to assign. </param>
+        /// <param name="property"> The property reference (and cache) of the access site. </param>
+        /// <param name="context"> The execution context. </param>
+        /// <param name="strictMode"> <c>true</c> if the code is strict mode code. </param>
+        /// <param name="lineNumber"> The line number of the assignment. </param>
+        /// <param name="sourcePath"> The path or URL of the source file.  Can be <c>null</c>. </param>
+        /// <param name="functionName"> The name of the function.  Can be <c>null</c>. </param>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static void SetMember(object target, object value, PropertyReference property, ExecutionContext context,
+            bool strictMode, int lineNumber, string sourcePath, string functionName)
+        {
+            var obj = TypeConverter.ToReferenceBase(context.Engine, target, lineNumber, sourcePath, functionName);
+            obj.SetPropertyValue(property, value, strictMode);
         }
 
         /// <summary>
@@ -623,6 +653,7 @@ namespace Jurassic.Compiler
         /// <param name="obj"> The object to set the property on. </param>
         /// <param name="key"> The property key (can be a string or a symbol). </param>
         /// <param name="value"> The value to set. </param>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public static void SetObjectLiteralValue(ObjectInstance obj, object key, object value)
         {
             obj.DefineProperty(key, new PropertyDescriptor(value, PropertyAttributes.FullAccess), throwOnError: false);

@@ -785,6 +785,14 @@ namespace Jurassic.Compiler
         public abstract void LoadArrayElement(Type type);
 
         /// <summary>
+        /// Pops an object array and an index off the stack and pushes the element, which must be
+        /// of the given reference type, onto the stack as a value of that type, without a cast
+        /// (<c>ldelem type</c>).
+        /// </summary>
+        /// <param name="type"> The type of the element (a reference type). </param>
+        public abstract void LoadObjectArrayElementAs(Type type);
+
+        /// <summary>
         /// Pops the array and index off the stack and pushes the element value onto the stack.
         /// </summary>
         /// <param name="type"> The element type. </param>

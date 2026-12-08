@@ -1114,6 +1114,22 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Pops an object array and an index off the stack and pushes the element as a value of
+        /// the given reference type.
+        /// </summary>
+        /// <param name="type"> The type of the element (a reference type). </param>
+        public override void LoadObjectArrayElementAs(Type type)
+        {
+            if (!type.IsClass)
+                throw new InvalidOperationException("The element type must be a reference type.");
+            ExpectInt();
+            Expect(typeof(object[]));
+            Push(type);
+
+            this.generator.LoadObjectArrayElementAs(type);
+        }
+
+        /// <summary>
         /// Pops the array, index and value off the stack and stores the value in the array.
         /// </summary>
         /// <param name="type"> The element type. </param>

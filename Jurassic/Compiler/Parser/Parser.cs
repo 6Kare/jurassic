@@ -19,6 +19,7 @@ namespace Jurassic.Compiler
         private Scope currentScope;
         private MethodOptimizationHints methodOptimizationHints;
         private List<string> labelsForCurrentStatement = new List<string>();
+        private JumpTarget jumpTargets;
         private Token endToken;
         private CompilerOptions options;
         private CodeContext context;
@@ -140,6 +141,7 @@ namespace Jurassic.Compiler
             result.argumentsNotAllowed = false;
             result.isStaticBlock = false;
             result.isModuleTopLevel = false;
+            result.jumpTargets = null;
             return result;
         }
 
@@ -388,6 +390,22 @@ namespace Jurassic.Compiler
                 return true;
             foreach (var child in node.ChildNodes)
                 if (ContainsYield(child))
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Determines whether the given node contains a yield or await expression (not looking
+        /// inside nested functions).
+        /// </summary>
+        /// <param name="node"> The node to check. </param>
+        /// <returns> <c>true</c> if the node contains a yield or await expression. </returns>
+        private static bool ContainsYieldOrAwaitExpression(AstNode node)
+        {
+            if (node is YieldExpression || node is AwaitExpression)
+                return true;
+            foreach (var child in node.ChildNodes)
+                if (ContainsYieldOrAwaitExpression(child))
                     return true;
             return false;
         }
@@ -721,6 +739,93 @@ namespace Jurassic.Compiler
         /// <returns> An expression that represents the statement. </returns>
         private Statement ParseStatementNoNewContext()
         {
+            // Loops, switch statements and labelled statements are the targets of break and
+            // continue statements.
+            bool isLoop = this.nextToken == KeywordToken.Do || this.nextToken == KeywordToken.While || this.nextToken == KeywordToken.For;
+            bool isSwitch = this.nextToken == KeywordToken.Switch;
+            if (!isLoop && !isSwitch && this.labelsForCurrentStatement.Count == 0)
+                return ParseStatementNoNewContext(isJumpTarget: false, null);
+            var enclosingJumpTargets = this.jumpTargets;
+            var labels = this.labelsForCurrentStatement.ToArray();
+            foreach (var label in labels)
+                for (var target = enclosingJumpTargets; target != null; target = target.Next)
+                    if (Array.IndexOf(target.Labels, label) >= 0)
+                        throw new SyntaxErrorException($"Label '{label}' has already been declared", this.LineNumber, this.SourcePath);
+            this.jumpTargets = new JumpTarget(enclosingJumpTargets, labels, isLoop, labelledOnly: !isLoop && !isSwitch);
+            try
+            {
+                return ParseStatementNoNewContext(isJumpTarget: true, enclosingJumpTargets);
+            }
+            finally
+            {
+                this.jumpTargets = enclosingJumpTargets;
+            }
+        }
+
+        /// <summary>
+        /// A statement that break or continue statements can target, in a list of the
+        /// enclosing ones (innermost first) of the function being parsed.
+        /// </summary>
+        private sealed class JumpTarget
+        {
+            public JumpTarget(JumpTarget next, string[] labels, bool isLoop, bool labelledOnly)
+            {
+                this.Next = next;
+                this.Labels = labels;
+                this.IsLoop = isLoop;
+                this.LabelledOnly = labelledOnly;
+            }
+
+            /// <summary> The enclosing target, or <c>null</c>. </summary>
+            public readonly JumpTarget Next;
+
+            /// <summary> The labels of the statement. </summary>
+            public readonly string[] Labels;
+
+            /// <summary> <c>true</c> for a loop (a continue target). </summary>
+            public readonly bool IsLoop;
+
+            /// <summary> <c>true</c> if only a break statement with a label can target it. </summary>
+            public readonly bool LabelledOnly;
+        }
+
+        /// <summary>
+        /// Throws a SyntaxError if a break or continue statement has no target (these errors are
+        /// reported when the code is parsed, because functions are compiled when first called).
+        /// </summary>
+        /// <param name="label"> The label of the statement, or <c>null</c>. </param>
+        /// <param name="isContinue"> <c>true</c> for a continue statement. </param>
+        /// <param name="lineNumber"> The line number of the statement. </param>
+        private void CheckJumpTarget(string label, bool isContinue, int lineNumber)
+        {
+            for (var target = this.jumpTargets; target != null; target = target.Next)
+            {
+                if (label == null)
+                {
+                    if (isContinue ? target.IsLoop : !target.LabelledOnly)
+                        return;
+                }
+                else if (Array.IndexOf(target.Labels, label) >= 0)
+                {
+                    if (isContinue && !target.IsLoop)
+                        throw new SyntaxErrorException($"The statement with label '{label}' is not a loop", lineNumber, this.SourcePath);
+                    return;
+                }
+            }
+            if (label != null)
+                throw new SyntaxErrorException($"Undefined label '{label}'", lineNumber, this.SourcePath);
+            throw new SyntaxErrorException(isContinue ? "Illegal continue statement" : "Illegal break statement", lineNumber, this.SourcePath);
+        }
+
+        /// <summary>
+        /// Parses a statement, without the break and continue target of the statement itself.
+        /// </summary>
+        /// <param name="isJumpTarget"> <c>true</c> if the statement was added as a target (an
+        /// expression statement, or a statement with more labels, is not one). </param>
+        /// <param name="enclosingJumpTargets"> The break and continue targets enclosing the
+        /// statement. </param>
+        private Statement ParseStatementNoNewContext(bool isJumpTarget, JumpTarget enclosingJumpTargets)
+        {
             if (this.nextToken == PunctuatorToken.LeftBrace)
                 return ParseBlock();
             if (this.nextToken == KeywordToken.Var || this.nextToken == KeywordToken.Let || this.nextToken == KeywordToken.Const)
@@ -768,6 +873,8 @@ namespace Jurassic.Compiler
             }
 
             // The statement is either a label or an expression.
+            if (isJumpTarget)
+                this.jumpTargets = enclosingJumpTargets;
             return ParseLabelOrExpressionStatement();
         }
 
@@ -1305,7 +1412,11 @@ namespace Jurassic.Compiler
 
                         // A destructuring assignment pattern, e.g. "for ([a, b] of pairs)".
                         if (initExpressionStatement.Expression is ArrayLiteralExpression || initExpressionStatement.Expression is ObjectLiteralExpression)
+                        {
                             initExpressionStatement.Expression = PatternExpression.FromLiteral(initExpressionStatement.Expression, this.LineNumber, this.SourcePath);
+                            if (this.StrictMode)
+                                CheckStrictModePattern(initExpressionStatement.Expression);
+                        }
                         // A function call in non-strict code is evaluated, then throws a
                         // ReferenceError (Annex B).
                         var callTarget = initExpressionStatement.Expression;
@@ -1474,6 +1585,7 @@ namespace Jurassic.Compiler
                 // Read the label name.
                 result.Label = this.ExpectIdentifier();
             }
+            CheckJumpTarget(result.Label, isContinue: true, start.Line);
 
             // Consume the semi-colon, if there was one.
             this.ExpectEndOfStatement();
@@ -1506,6 +1618,7 @@ namespace Jurassic.Compiler
                 // Read the label name.
                 result.Label = this.ExpectIdentifier();
             }
+            CheckJumpTarget(result.Label, isContinue: false, start.Line);
 
             // Consume the semi-colon, if there was one.
             this.ExpectEndOfStatement();
@@ -2325,10 +2438,20 @@ namespace Jurassic.Compiler
         /// <summary>
         /// Represents a key by which to look up an operator.
         /// </summary>
-        private struct OperatorKey
+        private struct OperatorKey : IEquatable<OperatorKey>
         {
             public Token Token;
             public bool PostfixOrInfix;
+
+            public bool Equals(OperatorKey other)
+            {
+                return Equals(Token, other.Token) && PostfixOrInfix == other.PostfixOrInfix;
+            }
+
+            public override bool Equals(object obj)
+            {
+                return obj is OperatorKey other && Equals(other);
+            }
 
             public override int GetHashCode()
             {
@@ -2968,6 +3091,8 @@ namespace Jurassic.Compiler
 
             // Check the AST is valid.
             root.CheckValidity(this.context == CodeContext.Eval ? this.EvalEnclosingContext ?? this.context : this.context, this.LineNumber, this.SourcePath);
+            if (this.StrictMode)
+                CheckStrictModeTargets(root);
 
             // A literal is the next valid expression token.
             this.expressionState = ParserExpressionState.Literal;
@@ -3160,7 +3285,52 @@ namespace Jurassic.Compiler
             // The end token '}' will be consumed by the parent function.
             Debug.Assert(this.nextToken == PunctuatorToken.RightBrace);
 
+            // "{ a = 1 }" and "{ __proto__: a, __proto__: b }" are errors unless the literal
+            // becomes a destructuring pattern, which is known when the code is generated.
+            if (properties.Any(p => p.IsCoverInitializedName) || properties.Count(p => p.IsPrototypeSetter) > 1)
+                this.methodOptimizationHints.RequiresEagerCompilation = true;
+
             return new ObjectLiteralExpression(properties) { HasTrailingComma = trailingComma };
+        }
+
+        /// <summary>
+        /// Throws a SyntaxError if a complete expression in strict mode code assigns to "eval"
+        /// or "arguments", or deletes a variable.  These errors are reported when the code is
+        /// parsed, because functions are compiled when first called.
+        /// </summary>
+        /// <param name="expression"> The expression to check. </param>
+        private void CheckStrictModeTargets(Expression expression)
+        {
+            if (!(expression is OperatorExpression operatorExpression))
+                return;
+            ScriptEngine.EnsureSufficientStack();
+            if (operatorExpression is AssignmentExpression && operatorExpression.OperandCount > 0)
+            {
+                var target = operatorExpression.GetOperand(0);
+                if (target is NameExpression name && (name.Name == "eval" || name.Name == "arguments"))
+                    throw new SyntaxErrorException($"The variable '{name.Name}' cannot be modified in strict mode.", this.LineNumber, this.SourcePath);
+                if (target is PatternExpression)
+                    CheckStrictModePattern(target);
+            }
+            else if (operatorExpression is UnaryExpression && operatorExpression.OperatorType == OperatorType.Delete &&
+                operatorExpression.OperandCount == 1 && operatorExpression.GetOperand(0) is NameExpression deleted)
+                throw new SyntaxErrorException($"Cannot delete {deleted.Name} because deleting a variable or argument is not allowed in strict mode", this.LineNumber, this.SourcePath);
+            for (int i = 0; i < operatorExpression.OperandCount; i++)
+                CheckStrictModeTargets(operatorExpression.GetRawOperand(i));
+        }
+
+        /// <summary>
+        /// Marks the function for eager compilation if a destructuring pattern in strict mode
+        /// code mentions "eval" or "arguments" (assigning to them is an error that is detected
+        /// when the code is generated).
+        /// </summary>
+        /// <param name="pattern"> The pattern. </param>
+        private void CheckStrictModePattern(AstNode pattern)
+        {
+            if (pattern is NameExpression name && (name.Name == "eval" || name.Name == "arguments"))
+                this.methodOptimizationHints.RequiresEagerCompilation = true;
+            foreach (var child in pattern.ChildNodes)
+                CheckStrictModePattern(child);
         }
 
         private enum PropertyNameContext
@@ -3721,6 +3891,12 @@ namespace Jurassic.Compiler
             foreach (var name in arguments.SelectMany(a => a.BoundNames))
                 if (!names.Add(name))
                     throw new SyntaxErrorException($"Duplicate parameter name '{name}' is not allowed in arrow functions.", this.LineNumber, this.SourcePath);
+
+            // Arrow function parameters cannot contain yield or await expressions (which are
+            // parsed as such in a generator or async function).
+            if (arguments.Any(a => (a.DefaultValue != null && ContainsYieldOrAwaitExpression(a.DefaultValue)) ||
+                    (a.Pattern != null && ContainsYieldOrAwaitExpression(a.Pattern))))
+                throw new SyntaxErrorException("Arrow function parameters cannot contain yield or await expressions.", this.LineNumber, this.SourcePath);
 
             // The arrow must be on the same line as the parameters.
             if (this.nextToken != PunctuatorToken.Arrow)

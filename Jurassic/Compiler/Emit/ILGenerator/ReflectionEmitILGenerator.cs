@@ -926,6 +926,15 @@ namespace Jurassic.Compiler
         /// Pops the array and index off the stack and pushes the element value onto the stack.
         /// </summary>
         /// <param name="type"> The element type. </param>
+        public override void LoadObjectArrayElementAs(Type type)
+        {
+            this.generator.Emit(OpCodes.Ldelem, type);
+        }
+
+        /// <summary>
+        /// Pops the array and index off the stack and pushes the element value onto the stack.
+        /// </summary>
+        /// <param name="type"> The element type. </param>
         public override void LoadArrayElement(Type type)
         {
             switch (Type.GetTypeCode(type))

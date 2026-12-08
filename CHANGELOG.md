@@ -92,6 +92,10 @@ These can affect existing hosts and scripts.
   such as nested arrays converted to strings, `JSON`, proxy chains, the parser and RegExp
   patterns) throws a `RangeError` that scripts can catch; before, it terminated the process.
   `RecursionDepthLimit` is unchanged.
+- Nested functions are compiled to IL when they are first called, not when the script is
+  compiled, so scripts whose functions are not all called compile and start faster. Early
+  errors are still reported when the script is compiled; only code generation failures that are
+  not early errors (none are known) would now surface at the first call.
 - `ExecuteNextEventQueueAction` runs pending promise jobs before it takes the next event (and
   returns `true` if it ran any), so a host that calls a script function directly and then
   pumps the queue sees promises and async functions settle.

@@ -116,6 +116,18 @@ namespace Jurassic.Compiler
             get { return this.hasWith; }
             set { this.hasWith = value; }
         }
+
+        /// <summary>
+        /// Gets or sets a value that indicates whether the function may contain an error that is
+        /// detected only when its code is generated (e.g. "({ a = 1 })", which is valid only as
+        /// a destructuring pattern).  Such a function is compiled with the code that creates it,
+        /// rather than when it is first called, so that the error is reported early.
+        /// </summary>
+        public bool RequiresEagerCompilation
+        {
+            get;
+            set;
+        }
     }
 
 }

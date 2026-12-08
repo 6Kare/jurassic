@@ -90,41 +90,62 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         public override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
-            // Generate a new method.
-            this.context.GenerateCode();
-            this.context.GeneratedMethod.FunctionLength = this.context.ExpectedArgumentCount;
-            this.context.GeneratedMethod.SourceText = this.context.SourceText;
-            this.context.GeneratedMethod.ArgumentNames = Array.AsReadOnly(this.Arguments.Select(a => a.Name).ToArray());
+            // Generate the method when the function is first called, unless the function may
+            // contain an error that is detected only when its code is generated.  The syntax
+            // tree of the function is kept until then.
+            if (this.context.GeneratedMethod == null)
+            {
+                if (this.context.MethodOptimizationHints.RequiresEagerCompilation)
+                    this.context.GenerateCode();
+                else
+                    this.context.DeferCodeGeneration();
+                this.context.GeneratedMethod.FunctionLength = this.context.ExpectedArgumentCount;
+                this.context.GeneratedMethod.SourceText = this.context.SourceText;
+                this.context.GeneratedMethod.ArgumentNames = Array.AsReadOnly(this.Arguments.Select(a => a.Name).ToArray());
+            }
 
             // Add the generated method to the nested function list.
             if (optimizationInfo.NestedFunctions == null)
                 optimizationInfo.NestedFunctions = new List<GeneratedMethod>();
             optimizationInfo.NestedFunctions.Add(this.context.GeneratedMethod);
 
-            // Add all the nested methods to the parent list.
-            if (this.context.GeneratedMethod.Dependencies != null)
-            {
-                foreach (var nestedFunctionExpression in this.context.GeneratedMethod.Dependencies)
-                    optimizationInfo.NestedFunctions.Add(nestedFunctionExpression);
-            }
-
-            // Create a UserDefinedFunction.
-
-            // prototype
-            EmitHelpers.LoadScriptEngine(generator);
-            generator.Call(ReflectionHelpers.ScriptEngine_Function);
-            generator.Call(ReflectionHelpers.FunctionInstance_InstancePrototype);
-
-            // name
+            // Create a UserDefinedFunction with a single call to a template, which keeps the
+            // generated IL small (the JIT spends a lot of time on function creation code).
             string prefix = null;
             if (Name.IsGetter)
                 prefix = "get ";
             else if (Name.IsSetter)
                 prefix = "set ";
+            string staticName = null;
             if (this.IsAnonymous && this.InferredName != null)
-                generator.LoadString(this.InferredName);
+                staticName = this.InferredName;
             else if (Name.HasStaticName)
-                generator.LoadString(prefix + Name.StaticName);
+                staticName = prefix + Name.StaticName;
+            FunctionTemplateKind kind;
+            if (this.context.Kind == FunctionKind.Arrow)
+                kind = FunctionTemplateKind.Arrow;
+            else if (this.context.Kind == FunctionKind.Generator && this.context.IsAsync)
+                kind = FunctionTemplateKind.AsyncGenerator;
+            else if (this.context.Kind == FunctionKind.Generator)
+                kind = FunctionTemplateKind.Generator;
+            else if (this.context.IsAsync)
+                kind = FunctionTemplateKind.Async;
+            else if (this.context.IsMethod)
+                kind = FunctionTemplateKind.Method;
+            else
+                kind = FunctionTemplateKind.Function;
+            var template = new FunctionTemplate(kind, staticName, this.BodyText, this.context.GeneratedMethod,
+                this.context.StrictMode, this.context.HasExpressionBody, this.context.IsAsync);
+
+            // template
+            EmitHelpers.LoadConstant(generator, optimizationInfo, template, typeof(FunctionTemplate));
+
+            // context (also the lexical context of arrow functions)
+            EmitHelpers.LoadExecutionContext(generator);
+
+            // computedName
+            if (staticName != null)
+                generator.LoadNull();
             else
             {
                 // Compute the name at runtime.
@@ -142,59 +163,17 @@ namespace Jurassic.Compiler
                     generator.CallStatic(ReflectionHelpers.String_Concat_String_String);
             }
 
-            // argumentNames: null, the function takes them from the generated method (they are
-            // the same for every function object created here).
-            generator.LoadNull();
-
             // scope
             Scope.GenerateReference(generator, optimizationInfo);
 
-            // bodyText
-            generator.LoadString(this.BodyText);
-
-            // body
-            EmitHelpers.LoadConstant(generator, optimizationInfo, this.context.GeneratedMethod, typeof(GeneratedMethod));
-
-            // strictMode
-            generator.LoadBoolean(this.context.StrictMode);
-
-            if (this.context.Kind == FunctionKind.Arrow)
-            {
-                // lexicalContext
-                EmitHelpers.LoadExecutionContext(generator);
-
-                // hasExpressionBody
-                generator.LoadBoolean(this.context.HasExpressionBody);
-
-                // isAsync
-                generator.LoadBoolean(this.context.IsAsync);
-
-                // CreateArrowFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
-                //   RuntimeScope scope, string bodyText, GeneratedMethod body, bool strictMode,
-                //   ExecutionContext lexicalContext, bool hasExpressionBody, bool isAsync)
-                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateArrowFunction);
-                return;
-            }
-
             // container
-            if (ContainerVariable != null)
+            if (ContainerVariable != null && this.context.Kind != FunctionKind.Arrow)
                 generator.LoadVariable(ContainerVariable);
             else
                 generator.LoadNull();
 
-            // CreateFunction(ObjectInstance prototype, string name, IList<string> argumentNames,
-            //   RuntimeScope scope, Func<Scope, object, object[], object> body,
-            //   bool strictMode, FunctionInstance container)
-            if (this.context.Kind == FunctionKind.Generator && this.context.IsAsync)
-                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateAsyncGeneratorFunction);
-            else if (this.context.Kind == FunctionKind.Generator)
-                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateGeneratorFunction);
-            else if (this.context.IsAsync)
-                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateAsyncFunction);
-            else if (this.context.IsMethod)
-                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateMethod);
-            else
-                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_CreateFunction);
+            // template.Create(ExecutionContext context, string computedName, RuntimeScope scope, ObjectInstance container)
+            generator.Call(ReflectionHelpers.FunctionTemplate_Create);
         }
 
         /// <summary>

@@ -242,11 +242,17 @@ namespace Jurassic.Compiler
         {
             if (value == null)
                 throw new ArgumentNullException(nameof(value));
+            if (!type.IsInstanceOfType(value))
+                throw new ArgumentException($"The constant is not of type {type}.", nameof(value));
             generator.LoadArgument(0);
             generator.LoadInt32(optimizationInfo.AddConstant(value));
-            generator.LoadArrayElement(typeof(object));
-            if (type != typeof(object))
-                generator.CastClass(type);
+
+            // The element is known to be of the given type, so it is loaded without a cast (a
+            // cast costs much more to compile than to run, and most generated code runs once).
+            if (type == typeof(object))
+                generator.LoadArrayElement(typeof(object));
+            else
+                generator.LoadObjectArrayElementAs(type);
         }
     }
 

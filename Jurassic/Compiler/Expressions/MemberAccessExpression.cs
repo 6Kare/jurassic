@@ -58,8 +58,26 @@ namespace Jurassic.Compiler
         {
             // NOTE: this is a get reference because assignment expressions do not call this method.
             var nullLabel = BeginOptionalChain(generator, optimizationInfo, out bool isChainRoot);
-            GenerateReference(generator, optimizationInfo, nullLabel);
-            GenerateGet(generator, optimizationInfo, false);
+            var lhs = this.GetOperand(0);
+            if (!this.IsOptional && !IsSuperReference && lhs.ResultType == PrimitiveType.Any &&
+                DetermineTypeOfMemberAccess(optimizationInfo, out string propertyName) == TypeOfMemberAccess.Static)
+            {
+                // GetMember(object, propertyReference, context, line, path, function): a single
+                // call keeps the generated code (and the time the JIT spends on it) small.
+                ContinueOptionalChain(optimizationInfo, nullLabel);
+                lhs.GenerateCode(generator, optimizationInfo);
+                LoadPropertyReference(generator, optimizationInfo, propertyName);
+                EmitHelpers.LoadExecutionContext(generator);
+                generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
+                generator.LoadStringOrNull(optimizationInfo.Source.Path);
+                generator.LoadStringOrNull(optimizationInfo.FunctionName);
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_GetMember);
+            }
+            else
+            {
+                GenerateReference(generator, optimizationInfo, nullLabel);
+                GenerateGet(generator, optimizationInfo, false);
+            }
             EndOptionalChain(generator, nullLabel, isChainRoot);
         }
 
@@ -324,7 +342,21 @@ namespace Jurassic.Compiler
         /// <param name="valueType"> The primitive type of the value that is on the top of the stack. </param>
         internal void GenerateDeferredSet(ILGenerator generator, OptimizationInfo optimizationInfo, PrimitiveType valueType)
         {
-            var memberAccessType = DetermineTypeOfMemberAccess(optimizationInfo, out _);
+            var memberAccessType = DetermineTypeOfMemberAccess(optimizationInfo, out string propertyName);
+            if (memberAccessType == TypeOfMemberAccess.Static && !IsSuperReference)
+            {
+                // SetMember(object, value, propertyReference, context, strictMode, line, path, function):
+                // a single call keeps the generated code (and the time the JIT spends on it) small.
+                EmitConversion.ToAny(generator, valueType);
+                LoadPropertyReference(generator, optimizationInfo, propertyName);
+                EmitHelpers.LoadExecutionContext(generator);
+                generator.LoadBoolean(optimizationInfo.StrictMode);
+                generator.LoadInt32(optimizationInfo.SourceSpan.StartLine);
+                generator.LoadStringOrNull(optimizationInfo.Source.Path);
+                generator.LoadStringOrNull(optimizationInfo.FunctionName);
+                generator.CallStatic(ReflectionHelpers.ReflectionHelpers_SetMember);
+                return;
+            }
             var value = generator.CreateTemporaryVariable(valueType);
             generator.StoreVariable(value);
             ILLocalVariable key = null;

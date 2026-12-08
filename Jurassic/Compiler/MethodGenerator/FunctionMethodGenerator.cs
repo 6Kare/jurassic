@@ -107,6 +107,16 @@ namespace Jurassic.Compiler
     internal class FunctionMethodGenerator : MethodGenerator
     {
         /// <summary>
+        /// Prepares to generate the code of the function when the function is first called:
+        /// sets <see cref="MethodGenerator.GeneratedMethod"/> to an instance whose code is not
+        /// generated yet.
+        /// </summary>
+        internal void DeferCodeGeneration()
+        {
+            this.GeneratedMethod = new GeneratedMethod(this);
+        }
+
+        /// <summary>
         /// Creates a new FunctionMethodGenerator instance.
         /// </summary>
         /// <param name="name"> The name of the function (can be computed at runtime). </param>

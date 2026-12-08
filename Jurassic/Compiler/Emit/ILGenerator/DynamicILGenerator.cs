@@ -2094,6 +2094,16 @@ namespace Jurassic.Compiler
         /// Pops the array and index off the stack and pushes the element value onto the stack.
         /// </summary>
         /// <param name="type"> The element type. </param>
+        public override void LoadObjectArrayElementAs(Type type)
+        {
+            int token = this.GetToken(type);
+            Emit1ByteOpCodeInt32(0xA3, 2, 1, token);
+        }
+
+        /// <summary>
+        /// Pops the array and index off the stack and pushes the element value onto the stack.
+        /// </summary>
+        /// <param name="type"> The element type. </param>
         public override void LoadArrayElement(Type type)
         {
             if (type == null)

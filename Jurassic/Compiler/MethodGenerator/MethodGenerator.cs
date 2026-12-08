@@ -221,12 +221,20 @@ namespace Jurassic.Compiler
             // Create a delegate from the method, with the constants array bound to its first
             // parameter.
             var constants = optimizationInfo.Constants.Count == 0 ? Array.Empty<object>() : optimizationInfo.Constants.ToArray();
-            this.GeneratedMethod = new GeneratedMethod(dynamicMethod.CreateDelegate(GetDelegate(), constants), optimizationInfo.NestedFunctions);
-            
-            if (loggingILGenerator != null)
+            var generatedDelegate = dynamicMethod.CreateDelegate(GetDelegate(), constants);
+
+            // Store the disassembled IL so it can be retrieved for analysis purposes.
+            var disassembledIL = loggingILGenerator?.ToString();
+
+            if (this.GeneratedMethod != null && this.GeneratedMethod.IsPending)
             {
-                // Store the disassembled IL so it can be retrieved for analysis purposes.
-                this.GeneratedMethod.DisassembledIL = loggingILGenerator.ToString();
+                // The code of a function generated when the function is first called.
+                this.GeneratedMethod.SetGeneratedCode(generatedDelegate, optimizationInfo.NestedFunctions, disassembledIL);
+            }
+            else
+            {
+                this.GeneratedMethod = new GeneratedMethod(generatedDelegate, optimizationInfo.NestedFunctions);
+                this.GeneratedMethod.DisassembledIL = disassembledIL;
             }
         }
 

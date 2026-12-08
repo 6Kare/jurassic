@@ -152,6 +152,16 @@ namespace Jurassic.Compiler
             generator.StoreVariable(this.resolvedBinding);
         }
 
+        /// <summary>
+        /// Determines whether the name is looked up at runtime in the global environment only:
+        /// its binding is the global environment (or there is none), so a call of the form
+        /// name() has no implicit 'this' value and the name need not be resolved first.
+        /// </summary>
+        internal bool IsGlobalLookup
+        {
+            get { return IsDynamic && GetGlobalSite() != null; }
+        }
+
         // The cache of the accesses to a global variable, or null (see GetGlobalSite).
         private GlobalVariableReference globalSite;
         private bool globalSiteChecked;
