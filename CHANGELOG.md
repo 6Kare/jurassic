@@ -2,7 +2,7 @@
 
 Changes of the AltiKare.Jurassic fork since the last upstream release, Jurassic 3.2.9.
 
-## 4.0.0 (unreleased)
+## 4.0.0 (2026-12-08)
 
 ### Platform and package
 

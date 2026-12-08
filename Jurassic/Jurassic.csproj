@@ -7,7 +7,7 @@
     <Company />
     <Copyright>Copyright (c) 2015 Paul Bartrum</Copyright>
     <Description>A .NET library to parse and execute JavaScript code. Fork of Jurassic (https://github.com/paulbartrum/jurassic), moving towards current ECMAScript support.</Description>
-    <Version>4.0.0-alpha.1</Version>
+    <Version>4.0.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/6Kare/jurassic</PackageProjectUrl>
@@ -20,9 +20,14 @@
     <DefineConstants Condition="'$(Configuration)' == 'Debug'">$(DefineConstants);DEBUG</DefineConstants>
     <DocumentationFile>bin\$(Configuration)\$(TargetFramework)\Jurassic.xml</DocumentationFile>
     <PackageReleaseNotes>
-v4.0.0-alpha.1 (AltiKare.Jurassic):
-* First release of the fork under the AltiKare.Jurassic package id; the assembly and namespaces are still named Jurassic.
+v4.0.0 (AltiKare.Jurassic), first release of the fork. Full notes, including behavior changes that can affect existing hosts: https://github.com/6Kare/jurassic/blob/master/CHANGELOG.md
+* Published as AltiKare.Jurassic; the assembly and namespaces are still named Jurassic.
 * Targets net10.0 only (netstandard2.0 dropped); no package dependencies.
+* ECMAScript 5 through 2025, verified with test262: arrow functions, destructuring, generators, async/await, async iteration, BigInt, optional chaining, modern RegExp, typed arrays, Proxy and Reflect, WeakRef and more.
+* Modules: ModuleLoader, ImportModule, EvaluateModule.
+* CompilationCache: compiled scripts shared by any number of engines.
+* Cancellation and limits: CancellationToken, RegexTimeout, AllocationLimit; stack exhaustion throws a catchable RangeError instead of terminating the process.
+* Performance: inline caches, schemas shared between engines, closure-aware scopes, lazy compilation of nested functions.
 
 v3.2.9: fixed bug in 'with' statement.
       
