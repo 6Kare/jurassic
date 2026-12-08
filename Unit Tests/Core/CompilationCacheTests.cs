@@ -108,6 +108,83 @@ namespace UnitTests
         }
 
         [TestMethod]
+        public void UnusedScriptsExpire()
+        {
+            long now = 0;
+            var cache = new CompilationCache(10, TimeSpan.FromMinutes(10)) { GetTimestamp = () => now };
+            compilations = 0;
+            var engine = CreateEngine(cache);
+            engine.Evaluate("1");
+            now = TimeSpan.FromMinutes(5).Ticks / TimeSpan.TicksPerMillisecond;
+            engine.Evaluate("2");
+
+            // "1" was last used 10 minutes ago.
+            now = TimeSpan.FromMinutes(10).Ticks / TimeSpan.TicksPerMillisecond;
+            cache.RemoveExpired();
+            Assert.AreEqual(1, cache.Count);
+
+            // A use restarts the time of "2".
+            now = TimeSpan.FromMinutes(12).Ticks / TimeSpan.TicksPerMillisecond;
+            engine.Evaluate("2");
+            Assert.AreEqual(2, compilations);
+            now = TimeSpan.FromMinutes(21).Ticks / TimeSpan.TicksPerMillisecond;
+            cache.RemoveExpired();
+            Assert.AreEqual(1, cache.Count);
+            now = TimeSpan.FromMinutes(22).Ticks / TimeSpan.TicksPerMillisecond;
+            cache.RemoveExpired();
+            Assert.AreEqual(0, cache.Count);
+            engine.Evaluate("1");
+            Assert.AreEqual(3, compilations);
+        }
+
+        [TestMethod]
+        public void ExpirationSettings()
+        {
+            Assert.AreEqual(TimeSpan.FromHours(1), new CompilationCache().SlidingExpiration);
+            Assert.AreEqual(TimeSpan.FromHours(1), CompilationCache.DefaultSlidingExpiration);
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => new CompilationCache(10, TimeSpan.Zero));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => new CompilationCache(10, TimeSpan.FromSeconds(-1)));
+
+            // Without expiration, scripts stay until the cache is full.
+            long now = 0;
+            var cache = new CompilationCache(10, Timeout.InfiniteTimeSpan) { GetTimestamp = () => now };
+            Assert.AreEqual(Timeout.InfiniteTimeSpan, cache.SlidingExpiration);
+            CreateEngine(cache).Evaluate("1");
+            now = long.MaxValue / 2;
+            cache.RemoveExpired();
+            Assert.AreEqual(1, cache.Count);
+        }
+
+        [TestMethod]
+        public void ExpiredScriptsRemovedInBackground()
+        {
+            var cache = new CompilationCache(10, TimeSpan.FromMilliseconds(50));
+            CreateEngine(cache).Evaluate("1");
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (cache.Count > 0 && DateTime.UtcNow < deadline)
+                Thread.Sleep(20);
+            Assert.AreEqual(0, cache.Count);
+        }
+
+        [TestMethod]
+        public void CacheNotKeptAliveByTimer()
+        {
+            var cache = CreateUnusedCache();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.IsFalse(cache.IsAlive);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static WeakReference CreateUnusedCache()
+        {
+            var cache = new CompilationCache(10, TimeSpan.FromMilliseconds(10));
+            new ScriptEngine { CompilationCache = cache }.Evaluate("1");
+            return new WeakReference(cache);
+        }
+
+        [TestMethod]
         public void ConcurrentEngines()
         {
             // The code is compiled once and run by engines on several threads at the same time.

@@ -11,7 +11,8 @@ namespace Jurassic
     /// source code given to <see cref="ScriptEngine.Execute(ScriptSource)"/> and
     /// <see cref="ScriptEngine.Evaluate(ScriptSource)"/> (and their overloads) only if the
     /// cache does not hold it already.  The least recently used scripts are removed when the
-    /// cache is full.
+    /// cache is full, and scripts that have not been used for <see cref="SlidingExpiration"/>
+    /// (one hour by default) are removed in the background.
     /// </summary>
     /// <remarks>
     /// The key of a script is the kind of call (Execute or Evaluate), the source code, the
@@ -28,7 +29,18 @@ namespace Jurassic
             public Key Key;
             public Lazy<GlobalOrEvalMethodGenerator> Code;
             public LinkedListNode<Entry> Node;
+
+            // The time of the last use, in milliseconds (see GetTimestamp).
+            public long LastUsed;
         }
+
+        /// <summary>
+        /// The default value of <see cref="SlidingExpiration"/>: one hour.
+        /// </summary>
+        public static readonly TimeSpan DefaultSlidingExpiration = TimeSpan.FromHours(1);
+
+        // The longest time between two background checks for expired scripts.
+        private static readonly TimeSpan MaximumCheckInterval = TimeSpan.FromMinutes(1);
 
         private readonly object syncRoot = new object();
         private readonly Dictionary<Key, Entry> entries = new Dictionary<Key, Entry>();
@@ -36,23 +48,97 @@ namespace Jurassic
         // The entries, the most recently used first.
         private readonly LinkedList<Entry> recentlyUsed = new LinkedList<Entry>();
 
+        // SlidingExpiration in milliseconds, or -1 if scripts do not expire.
+        private readonly long slidingExpirationMilliseconds;
+
+        // Removes the expired scripts periodically.  The timer refers to the cache through a weak
+        // reference, so that a cache that is no longer used can be collected; the timer is then
+        // stopped as well.
+        private readonly Timer expirationTimer;
+
         /// <summary>
-        /// Creates a new, empty cache.
+        /// Creates a new, empty cache whose scripts expire after one hour without use.
         /// </summary>
         /// <param name="maximumCount"> The maximum number of scripts in the cache. </param>
         /// <exception cref="ArgumentOutOfRangeException"> <paramref name="maximumCount"/> is
         /// less than one. </exception>
         public CompilationCache(int maximumCount = 1024)
+            : this(maximumCount, DefaultSlidingExpiration)
+        {
+        }
+
+        /// <summary>
+        /// Creates a new, empty cache.
+        /// </summary>
+        /// <param name="maximumCount"> The maximum number of scripts in the cache. </param>
+        /// <param name="slidingExpiration"> How long a script stays in the cache without being
+        /// used, or <see cref="Timeout.InfiniteTimeSpan"/> to keep scripts until the cache is
+        /// full. </param>
+        /// <exception cref="ArgumentOutOfRangeException"> <paramref name="maximumCount"/> is
+        /// less than one, or <paramref name="slidingExpiration"/> is neither positive nor
+        /// <see cref="Timeout.InfiniteTimeSpan"/>. </exception>
+        public CompilationCache(int maximumCount, TimeSpan slidingExpiration)
         {
             if (maximumCount < 1)
                 throw new ArgumentOutOfRangeException(nameof(maximumCount));
+            if (slidingExpiration <= TimeSpan.Zero && slidingExpiration != Timeout.InfiniteTimeSpan)
+                throw new ArgumentOutOfRangeException(nameof(slidingExpiration));
             this.MaximumCount = maximumCount;
+            this.SlidingExpiration = slidingExpiration;
+            if (slidingExpiration == Timeout.InfiniteTimeSpan)
+            {
+                this.slidingExpirationMilliseconds = -1;
+            }
+            else
+            {
+                this.slidingExpirationMilliseconds = Math.Max(1, (long)Math.Ceiling(slidingExpiration.TotalMilliseconds));
+                var interval = slidingExpiration < MaximumCheckInterval ? slidingExpiration : MaximumCheckInterval;
+                this.expirationTimer = new Timer(static state =>
+                {
+                    if (((WeakReference<CompilationCache>)state).TryGetTarget(out var cache))
+                        cache.RemoveExpired();
+                }, new WeakReference<CompilationCache>(this), interval, interval);
+            }
         }
 
         /// <summary>
         /// Gets the maximum number of scripts in the cache.
         /// </summary>
         public int MaximumCount { get; }
+
+        /// <summary>
+        /// Gets how long a script stays in the cache without being used, or
+        /// <see cref="Timeout.InfiniteTimeSpan"/> if scripts are kept until the cache is full.
+        /// Expired scripts are removed by a periodic check (at least once a minute), so a
+        /// script can stay a little longer than this.
+        /// </summary>
+        public TimeSpan SlidingExpiration { get; }
+
+        /// <summary>
+        /// Gets the current time in milliseconds, from a clock that does not jump.  Tests replace
+        /// it to control time.
+        /// </summary>
+        internal Func<long> GetTimestamp = () => Environment.TickCount64;
+
+        /// <summary>
+        /// Removes the scripts that have not been used for <see cref="SlidingExpiration"/>.
+        /// </summary>
+        internal void RemoveExpired()
+        {
+            if (this.slidingExpirationMilliseconds < 0)
+                return;
+            lock (this.syncRoot)
+            {
+                long now = this.GetTimestamp();
+                // The least recently used entries are at the end of the list.
+                while (this.recentlyUsed.Last is LinkedListNode<Entry> last &&
+                    now - last.Value.LastUsed >= this.slidingExpirationMilliseconds)
+                {
+                    this.recentlyUsed.RemoveLast();
+                    this.entries.Remove(last.Value.Key);
+                }
+            }
+        }
 
         /// <summary>
         /// Gets the number of scripts in the cache.
@@ -111,6 +197,7 @@ namespace Jurassic
                 {
                     this.recentlyUsed.Remove(entry.Node);
                     this.recentlyUsed.AddFirst(entry.Node);
+                    entry.LastUsed = this.GetTimestamp();
                 }
                 else
                 {
@@ -119,6 +206,7 @@ namespace Jurassic
                     entry.Code = new Lazy<GlobalOrEvalMethodGenerator>(() => compile(compiledSource, options), LazyThreadSafetyMode.ExecutionAndPublication);
                     entry.Node = this.recentlyUsed.AddFirst(entry);
                     this.entries.Add(key, entry);
+                    entry.LastUsed = this.GetTimestamp();
                     while (this.entries.Count > this.MaximumCount)
                     {
                         var leastRecentlyUsed = this.recentlyUsed.Last;
