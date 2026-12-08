@@ -3,7 +3,9 @@ name: Publish
 # Publishes the AltiKare.Jurassic package to nuget.org.
 # - Push a tag named v<version> (for example v4.0.0-alpha.1): the package version is taken from the tag.
 # - Manual run: the package version is the <Version> in Jurassic/Jurassic.csproj.
-# Requires the NUGET_KEY secret: a nuget.org API key scoped to push AltiKare.Jurassic only.
+# Uses nuget.org trusted publishing (no stored API key): the nuget.org trusted publishing policy
+# names this repository and the workflow file publish.yml, and the NUGET_USER secret holds the
+# nuget.org profile name (not the email address) of the policy owner.
 
 on:
   push:
@@ -14,6 +16,9 @@ jobs:
   publish:
     if: github.repository == '6Kare/jurassic'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write  # GitHub OIDC token, exchanged by NuGet/login for a short-lived API key
 
     steps:
       - uses: actions/checkout@v4
@@ -42,5 +47,10 @@ jobs:
         with:
           name: packages
           path: artifacts/
+      - name: NuGet login (OIDC to temporary API key)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
       - name: Push to nuget.org
-        run: dotnet nuget push "artifacts/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "${{ secrets.NUGET_KEY }}" --skip-duplicate
+        run: dotnet nuget push "artifacts/*.nupkg" --source https://api.nuget.org/v3/index.json --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --skip-duplicate
