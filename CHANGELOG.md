@@ -2,6 +2,37 @@
 
 Changes of the AltiKare.Jurassic fork since the last upstream release, Jurassic 3.2.9.
 
+## Unreleased
+
+- `PromiseConstructor.FromTask` resolves the promise with the result of any `Task<T>`, including
+  the tasks of async methods; before, only a `Task<object>` gave its result and other tasks gave
+  `undefined`. The new overload `FromTask<T>(Task<T>)` reads the result without reflection.
+  The result is converted as `ScriptEngine.SetGlobalValue` converts values: `null` becomes
+  `null`, a long or decimal becomes a number, and an object that is not a script object is
+  wrapped in a `ClrInstanceWrapper` (which needs `EnableExposedClrTypes`; otherwise the
+  promise is rejected with a TypeError).
+- Behavior changes: the result of a `Task<object>` is now converted as above (before, it was
+  passed to script code as it was), and a failed or canceled task without a result now rejects
+  the promise (before, the promise was resolved with `undefined`).
+- A `[JSFunction]` method can return a `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`;
+  script code receives a promise (see `PromiseConstructor.FromTask`).
+- New `ScriptEngine.EvaluateAsync` and `ExecuteAsync` (preview) run a script without blocking
+  a thread while .NET methods do I/O, with no change to the script. A `[JSFunction]` function
+  has an asynchronous variant when another `[JSFunction]` function returns tasks, takes the
+  same parameters and is named like it followed by `Async`, by .NET method name
+  (`GetContent`/`GetContentAsync`) or by script name (`getContent`/`getContentAsync`). A call
+  in the top-level code of the script (not inside a function or callback) calls the
+  asynchronous variant; if its task has not completed, the script is suspended and resumes
+  with the result, or the exception is thrown at the call (so `try`/`catch` works). Calls
+  inside functions call the synchronous method, as `Evaluate` and `Execute` do, and script
+  code can also `await` the asynchronous variant itself in async functions. The result is the
+  value `Evaluate` returns. After the top-level code, the event queue is run until no promise
+  of a .NET task (and no module load) is pending. `ScriptEngine.CancellationToken` also
+  cancels the waits. The engine must not be used for anything else until the returned task
+  completes.
+- A `[JSFunction]` method can have a trailing `CancellationToken` parameter, which receives
+  `ScriptEngine.CancellationToken` and is not a script parameter.
+
 ## 4.0.1 (2026-12-08)
 
 - `CompilationCache` removes scripts that have not been used for its `SlidingExpiration`

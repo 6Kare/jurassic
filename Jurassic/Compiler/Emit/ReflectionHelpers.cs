@@ -57,6 +57,8 @@ namespace Jurassic.Compiler
         internal static MethodInfo FunctionInstance_HasInstance;
         internal static MethodInfo FunctionInstance_ConstructWithStackTrace;
         internal static MethodInfo FunctionCallSite_Call;
+        internal static MethodInfo FunctionCallSite_CallImplicitAwait;
+        internal static MethodInfo FunctionCallSite_GetAwaitedResult;
         internal static MethodInfo FunctionInstance_InstancePrototype;
 
         internal static MethodInfo ScriptEngine_Global;
@@ -293,6 +295,8 @@ namespace Jurassic.Compiler
             FunctionInstance_HasInstance = GetInstanceMethod(typeof(FunctionInstance), "HasInstance", typeof(object));
             FunctionInstance_ConstructWithStackTrace = GetInstanceMethod(typeof(FunctionInstance), "ConstructWithStackTrace", typeof(string), typeof(string), typeof(int), typeof(FunctionInstance), typeof(object[]));
             FunctionCallSite_Call = GetStaticMethod(typeof(FunctionCallSite), nameof(FunctionCallSite.Call), typeof(object), typeof(object), typeof(object[]), typeof(FunctionCallSite));
+            FunctionCallSite_CallImplicitAwait = GetStaticMethod(typeof(FunctionCallSite), nameof(FunctionCallSite.CallImplicitAwait), typeof(object), typeof(object), typeof(object[]), typeof(FunctionCallSite));
+            FunctionCallSite_GetAwaitedResult = GetStaticMethod(typeof(FunctionCallSite), nameof(FunctionCallSite.GetAwaitedResult), typeof(object), typeof(FunctionCallSite));
             FunctionInstance_InstancePrototype = GetInstanceMethod(typeof(FunctionInstance), "get_InstancePrototype");
 
             ScriptEngine_Global = GetInstanceMethod(typeof(ScriptEngine), "get_Global");

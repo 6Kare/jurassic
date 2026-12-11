@@ -1019,15 +1019,17 @@ namespace Jurassic
         /// </summary>
         /// <param name="source"> The source code. </param>
         /// <param name="kind"> The kind of code. </param>
+        /// <param name="implicitAwait"> <c>true</c> to compile the code with implicit await (see
+        /// <see cref="EvaluateAsync(ScriptSource)"/>). </param>
         /// <returns> The compiled code. </returns>
-        private GlobalOrEvalMethodGenerator GetCompiledCode(ScriptSource source, GlobalOrEvalMethodGenerator.GeneratorContext kind)
+        private GlobalOrEvalMethodGenerator GetCompiledCode(ScriptSource source, GlobalOrEvalMethodGenerator.GeneratorContext kind, bool implicitAwait = false)
         {
             if (source == null)
                 throw new ArgumentNullException(nameof(source));
             var cache = this.CompilationCache;
             if (cache == null)
-                return CompileCode(source, CreateOptions(), kind);
-            return cache.GetOrCompile(source, CreateOptions(), kind, (compiledSource, options) => CompileCode(compiledSource, options, kind));
+                return CompileCode(source, CreateOptions(), kind, implicitAwait);
+            return cache.GetOrCompile(source, CreateOptions(), kind, implicitAwait, (compiledSource, options) => CompileCode(compiledSource, options, kind, implicitAwait));
         }
 
         /// <summary>
@@ -1036,10 +1038,11 @@ namespace Jurassic
         /// <param name="source"> The source code. </param>
         /// <param name="options"> The compiler options. </param>
         /// <param name="kind"> The kind of code. </param>
+        /// <param name="implicitAwait"> <c>true</c> to compile the code with implicit await. </param>
         /// <returns> The compiled code. </returns>
-        private GlobalOrEvalMethodGenerator CompileCode(ScriptSource source, CompilerOptions options, GlobalOrEvalMethodGenerator.GeneratorContext kind)
+        private GlobalOrEvalMethodGenerator CompileCode(ScriptSource source, CompilerOptions options, GlobalOrEvalMethodGenerator.GeneratorContext kind, bool implicitAwait = false)
         {
-            var methodGen = new GlobalOrEvalMethodGenerator(source, options, kind);
+            var methodGen = new GlobalOrEvalMethodGenerator(source, options, kind, implicitAwait);
 
             // Parse
             this.ParsingStarted?.Invoke(this, EventArgs.Empty);
@@ -1966,6 +1969,7 @@ namespace Jurassic
             if (action == null)
                 throw new ArgumentNullException(nameof(action));
             eventQueue.Enqueue(action);
+            SignalEventQueueWaiter();
         }
 
         /// <summary>

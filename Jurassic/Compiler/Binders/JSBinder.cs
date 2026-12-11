@@ -18,6 +18,47 @@ namespace Jurassic.Compiler
         
         internal const int MaximumSupportedParameterCount = 8;
 
+        private static readonly MethodInfo ScriptEngine_GetCancellationToken =
+            typeof(ScriptEngine).GetProperty(nameof(ScriptEngine.CancellationToken)).GetGetMethod();
+
+        private static readonly MethodInfo JSBinder_TaskToPromise =
+            typeof(JSBinder).GetMethod(nameof(TaskToPromise), BindingFlags.NonPublic | BindingFlags.Static);
+
+        /// <summary>
+        /// Gets or sets whether the methods are the asynchronous variants of a function (see
+        /// <see cref="ScriptEngine.EvaluateAsync(ScriptSource)"/>), whose tasks are returned
+        /// unconverted.  Otherwise, a task returned by a method is converted to a promise.
+        /// </summary>
+        internal bool IsAsyncVariant { get; init; }
+
+        /// <summary>
+        /// Converts the task returned by a method to a promise (see
+        /// <see cref="PromiseConstructor.FromTask(System.Threading.Tasks.Task)"/>).
+        /// </summary>
+        /// <param name="task"> A task or a boxed value task. </param>
+        /// <param name="engine"> The script engine. </param>
+        /// <returns> A promise, or <c>null</c> if the method returned <c>null</c>. </returns>
+        private static object TaskToPromise(object task, ScriptEngine engine)
+        {
+            if (task == null)
+                return Null.Value;
+            return engine.Promise.FromTask(PendingHostCall.ToTask(task));
+        }
+
+        /// <summary>
+        /// Determines whether a type is <see cref="System.Threading.Tasks.Task"/> (or a type
+        /// derived from it), <see cref="System.Threading.Tasks.ValueTask"/> or
+        /// <see cref="System.Threading.Tasks.ValueTask{TResult}"/>.
+        /// </summary>
+        /// <param name="type"> The type to check. </param>
+        /// <returns> <c>true</c> if the type is a task type. </returns>
+        internal static bool IsTaskType(Type type)
+        {
+            return typeof(System.Threading.Tasks.Task).IsAssignableFrom(type) ||
+                type == typeof(System.Threading.Tasks.ValueTask) ||
+                (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(System.Threading.Tasks.ValueTask<>));
+        }
+
         /// <summary>
         /// Creates a new JSBinder instance.
         /// </summary>
@@ -189,15 +230,33 @@ namespace Jurassic.Compiler
                             EmitUndefined(generator, argument);
                         }
                         break;
+
+                    case BinderArgumentSource.CancellationToken:
+                        // engine.CancellationToken
+                        generator.LoadArgument(0);
+                        generator.Call(ScriptEngine_GetCancellationToken);
+                        break;
                 }
             }
 
             // Emit the call.
             binderMethod.GenerateCall(generator);
 
-            // Convert the return value.
+            // Convert the return value.  A task becomes a promise, except for the asynchronous
+            // variant of a function (called by ScriptEngine.EvaluateAsync), which returns it as
+            // it is.
             if (binderMethod.ReturnType == typeof(void))
                 EmitHelpers.EmitUndefined(generator);
+            else if (IsTaskType(binderMethod.ReturnType))
+            {
+                if (binderMethod.ReturnType.IsValueType)
+                    generator.Box(binderMethod.ReturnType);
+                if (!this.IsAsyncVariant)
+                {
+                    generator.LoadArgument(0);
+                    generator.Call(JSBinder_TaskToPromise);
+                }
+            }
             else
             {
                 EmitTypeConversion(generator, binderMethod.ReturnType, typeof(object));

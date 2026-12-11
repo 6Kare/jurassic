@@ -302,6 +302,20 @@ namespace Jurassic.Compiler
                 generator.LoadInt32(0);
                 generator.NewArray(this.ParamArrayElementType);
             }
+
+            // Arguments that follow the script parameters (e.g. a cancellation token).
+            foreach (var argument in GetTrailingArguments())
+                yield return argument;
+        }
+
+        /// <summary>
+        /// Gets the arguments that follow the script parameters, which are not counted as
+        /// parameters of the function.
+        /// </summary>
+        /// <returns> An enumerable list of argument objects. </returns>
+        protected virtual IEnumerable<BinderArgument> GetTrailingArguments()
+        {
+            return Array.Empty<BinderArgument>();
         }
 
         /// <summary>
@@ -338,6 +352,7 @@ namespace Jurassic.Compiler
         ScriptEngine,
         ThisValue,
         InputParameter,
+        CancellationToken,
     }
 
     /// <summary>

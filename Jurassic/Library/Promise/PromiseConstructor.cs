@@ -146,7 +146,9 @@ namespace Jurassic.Library
             // Create a new promise.
             var promise = new PromiseInstance(this.InstancePrototype);
 
-            // Execute some code after the task completes.
+            // Execute some code after the task completes.  The task is pending until the event
+            // that resolves the promise is queued (see ScriptEngine.EvaluateAsync).
+            Engine.BeginHostTask();
             task.ConfigureAwait(continueOnCapturedContext: false).GetAwaiter().OnCompleted(() =>
             {
                 // Enqueue an event which resolves the promise.
@@ -186,6 +188,7 @@ namespace Jurassic.Library
                         promise.Reject(ex.Message);
                     }
                 });
+                Engine.EndHostTask();
             });
 
             return promise;

@@ -164,6 +164,16 @@ namespace Jurassic.Compiler
         public SuspendableCodeGen Suspendable { get; set; }
 
         /// <summary>
+        /// Indicates whether calls (outside nested functions) go through
+        /// <see cref="FunctionCallSite.CallImplicitAwait"/>, which calls the asynchronous variant
+        /// of a .NET method and suspends until its task completes.  Only set for the top-level
+        /// code of a script run with <see cref="ScriptEngine.EvaluateAsync(ScriptSource)"/> or
+        /// <see cref="ScriptEngine.ExecuteAsync(ScriptSource)"/>; <see cref="Suspendable"/> is
+        /// then not <c>null</c>.
+        /// </summary>
+        public bool ImplicitAwait { get; set; }
+
+        /// <summary>
         /// Indicates whether the return value was generated.
         /// </summary>
         public bool ReturnValueWasNotGenerated { get; set; }

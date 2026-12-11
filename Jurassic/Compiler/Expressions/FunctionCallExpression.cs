@@ -194,7 +194,26 @@ namespace Jurassic.Compiler
             var site = new FunctionCallSite(optimizationInfo.Source.Path, optimizationInfo.FunctionName,
                 optimizationInfo.SourceSpan.StartLine, string.Format("'{0}' is not a function", this.Target.ToString()));
             EmitHelpers.LoadConstant(generator, optimizationInfo, site, typeof(FunctionCallSite));
-            generator.CallStatic(ReflectionHelpers.FunctionCallSite_Call);
+            if (optimizationInfo.ImplicitAwait && optimizationInfo.Suspendable.CanSuspend)
+            {
+                // Top-level code of a script compiled with implicit await: the asynchronous
+                // variant of a .NET method is called instead, and if its task has not completed
+                // the code suspends until it has.
+                //   result = FunctionCallSite.CallImplicitAwait(function, thisValue, argumentValues, site);
+                //   if (result is PendingHostCall)
+                //       result = FunctionCallSite.GetAwaitedResult(suspend(result), site);
+                generator.CallStatic(ReflectionHelpers.FunctionCallSite_CallImplicitAwait);
+                var completed = generator.CreateLabel();
+                generator.Duplicate();
+                generator.IsInstance(typeof(PendingHostCall));
+                generator.BranchIfFalse(completed);
+                optimizationInfo.Suspendable.EmitSuspendPoint(generator, optimizationInfo, isAwait: true);
+                EmitHelpers.LoadConstant(generator, optimizationInfo, site, typeof(FunctionCallSite));
+                generator.CallStatic(ReflectionHelpers.FunctionCallSite_GetAwaitedResult);
+                generator.DefineLabelPosition(completed);
+            }
+            else
+                generator.CallStatic(ReflectionHelpers.FunctionCallSite_Call);
 
             // Allow reuse of the temporary variable.
             if (targetBase != null)

@@ -1954,6 +1954,60 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// Finds the asynchronous variants of the methods of a function: the methods of another
+        /// [JSFunction] function that return tasks, named either like the .NET method followed by
+        /// "Async" (e.g. GetContent and GetContentAsync) or like the function followed by "Async"
+        /// (e.g. getContent and getContentAsync).  Each method must have a variant that takes the
+        /// same script parameters (a trailing cancellation token is not a script parameter).
+        /// </summary>
+        /// <param name="functions"> The functions, by name. </param>
+        /// <param name="name"> The name of the function. </param>
+        /// <param name="group"> The methods of the function. </param>
+        /// <returns> The binder methods of the asynchronous variants, or <c>null</c> if the
+        /// function has none. </returns>
+        private static List<JSBinderMethod> FindAsyncVariants(Dictionary<string, MethodGroup> functions, string name, MethodGroup group)
+        {
+            // A function whose methods return tasks has no asynchronous variant.
+            if (group.Methods.Any(m => JSBinder.IsTaskType(m.ReturnType)))
+                return null;
+
+            // The function whose methods are the asynchronous variants: by .NET name, then by
+            // script name.
+            string asyncMethodName = group.Methods[0].Name + "Async";
+            var asyncGroup = functions.Values.FirstOrDefault(g => g != group && g.Methods.Any(m => m.Name == asyncMethodName));
+            if (asyncGroup == null)
+                functions.TryGetValue(name + "Async", out asyncGroup);
+            if (asyncGroup == null || !asyncGroup.Methods.All(m => JSBinder.IsTaskType(m.ReturnType)))
+                return null;
+
+            // Each method must have a variant with the same script parameters.
+            var result = new List<JSBinderMethod>(group.Methods.Count);
+            foreach (var method in group.Methods)
+            {
+                var expected = method.GetParameters();
+                var variant = asyncGroup.Methods.FirstOrDefault(candidate =>
+                {
+                    var parameters = candidate.GetParameters();
+                    if (parameters.Length != expected.Length)
+                        return false;
+                    for (int i = 0; i < parameters.Length; i++)
+                    {
+                        if (parameters[i].ParameterType != expected[i].ParameterType ||
+                            parameters[i].IsOptional != expected[i].IsOptional ||
+                            !Equals(parameters[i].HasDefaultValue ? parameters[i].DefaultValue : null, expected[i].HasDefaultValue ? expected[i].DefaultValue : null) ||
+                            Attribute.IsDefined(parameters[i], typeof(ParamArrayAttribute)) != Attribute.IsDefined(expected[i], typeof(ParamArrayAttribute)))
+                            return false;
+                    }
+                    return true;
+                });
+                if (variant == null)
+                    throw new InvalidOperationException(string.Format("The asynchronous variant of {0} must take the same parameters (optionally followed by a CancellationToken).", (MethodBase)method));
+                result.Add(new JSBinderMethod((MethodInfo)(MethodBase)variant, variant.Flags));
+            }
+            return result;
+        }
+
+        /// <summary>
         /// Populates the object with functions by searching a .NET type for methods marked with
         /// the [JSFunction] attribute.  Should be called only once at startup.  Also automatically
         /// populates properties marked with the [JSProperty] attribute.
@@ -2049,7 +2103,11 @@ namespace Jurassic.Library
                 MethodGroup methodGroup = pair.Value;
 
                 // Add the function as a property of the object.
-                this.FastSetProperty(name, new ClrFunction(this.Engine.Function.InstancePrototype, methodGroup.Methods, name, methodGroup.Length), methodGroup.PropertyAttributes);
+                var function = new ClrFunction(this.Engine.Function.InstancePrototype, methodGroup.Methods, name, methodGroup.Length);
+                var asyncMethods = FindAsyncVariants(functions, name, methodGroup);
+                if (asyncMethods != null)
+                    function.AsyncCallBinder = new JSBinder(asyncMethods) { IsAsyncVariant = true };
+                this.FastSetProperty(name, function, methodGroup.PropertyAttributes);
             }
 
             PropertyInfo[] properties = type.GetProperties(bindingFlags);

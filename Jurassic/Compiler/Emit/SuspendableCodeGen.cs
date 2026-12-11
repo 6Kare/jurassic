@@ -129,6 +129,15 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets a value that indicates whether a suspend point can be emitted at the current
+        /// position (the function cannot suspend inside an exception handler).
+        /// </summary>
+        public bool CanSuspend
+        {
+            get { return this.handlerDepth == 0; }
+        }
+
+        /// <summary>
         /// Emits a check, used at the start of finally blocks, that jumps to the given label if
         /// the function is suspending.
         /// </summary>

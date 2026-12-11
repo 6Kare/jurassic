@@ -17,6 +17,12 @@ namespace Jurassic.Library
         private Binder callBinder;
         private Binder constructBinder;
 
+        /// <summary>
+        /// Calls the asynchronous variants of the methods (see
+        /// <see cref="ScriptEngine.EvaluateAsync(ScriptSource)"/>), or <c>null</c> if they have none.
+        /// </summary>
+        internal Binder AsyncCallBinder { get; set; }
+
 
         //     INITIALIZATION
         //_________________________________________________________________________________________
@@ -183,6 +189,37 @@ namespace Jurassic.Library
             {
                 // Not reached: a filter does not unwind the stack, unlike a catch block that
                 // rethrows, which matters when the stack is nearly exhausted.
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Calls the asynchronous variant of this function (<see cref="AsyncCallBinder"/> must
+        /// not be <c>null</c>), passing in the given "this" value and zero or more arguments.
+        /// </summary>
+        /// <param name="thisObject"> The value of the "this" keyword within the function. </param>
+        /// <param name="arguments"> An array of argument values. </param>
+        /// <returns> The task returned by the method (a <see cref="System.Threading.Tasks.Task"/>
+        /// or a boxed <see cref="System.Threading.Tasks.ValueTask"/>), or <see cref="Null.Value"/>
+        /// if the method returned <c>null</c>. </returns>
+        internal object CallAsyncVariant(object thisObject, object[] arguments)
+        {
+            ScriptEngine.EnsureSufficientStack();
+            if (this.Engine.CompatibilityMode == CompatibilityMode.ECMAScript3)
+            {
+                // Convert null or undefined to the global object.
+                if (TypeUtilities.IsUndefined(thisObject) == true || thisObject == Null.Value)
+                    thisObject = this.Engine.Global;
+                else
+                    thisObject = TypeConverter.ToObject(this.Engine, thisObject);
+            }
+            try
+            {
+                return this.AsyncCallBinder.Call(this.Engine, thisBinding != null ? thisBinding : thisObject, arguments);
+            }
+            catch (JavaScriptException ex) when (ex.SetNativeLocation(this.Name, Engine))
+            {
+                // Not reached (see CallLateBound).
                 throw;
             }
         }

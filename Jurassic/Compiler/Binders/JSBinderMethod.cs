@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Threading;
 using Jurassic.Library;
 
 namespace Jurassic.Compiler
@@ -42,6 +43,12 @@ namespace Jurassic.Compiler
 
             var parameters = this.Method.GetParameters();
 
+            // A trailing CancellationToken parameter receives ScriptEngine.CancellationToken; it
+            // is not a script parameter.
+            this.HasCancellationTokenParameter = parameters.Length > 0 &&
+                parameters[parameters.Length - 1].ParameterType == typeof(CancellationToken);
+            int parameterCount = parameters.Length - (this.HasCancellationTokenParameter ? 1 : 0);
+
             // If HasEngineParameter is specified, the first parameter must be of type ScriptEngine.
             if (this.HasEngineParameter == true)
             {
@@ -68,12 +75,12 @@ namespace Jurassic.Compiler
             // Check the parameter types (the this parameter has already been checked).
             // Only certain types are supported.
             int start = (this.HasExplicitThisParameter ? 1 : 0) + (this.HasEngineParameter ? 1 : 0);
-            for (int i = start; i < parameters.Length; i++)
+            for (int i = start; i < parameterCount; i++)
             {
                 Type type = parameters[i].ParameterType;
 
                 // ParamArray types must be an array of a supported type.
-                if (this.HasParamArray == true && i == parameters.Length - 1)
+                if (this.HasParamArray == true && i == parameterCount - 1)
                 {
                     if (type.IsArray == false)
                         throw new NotImplementedException(string.Format("Unsupported varargs parameter type '{0}'.", type));
@@ -126,6 +133,17 @@ namespace Jurassic.Compiler
         }
 
         /// <summary>
+        /// Gets a value that indicates whether the last parameter of the method is a
+        /// <see cref="CancellationToken"/>, which receives
+        /// <see cref="ScriptEngine.CancellationToken"/>.
+        /// </summary>
+        public bool HasCancellationTokenParameter
+        {
+            get;
+            private set;
+        }
+
+        /// <summary>
         /// Gets the type of the explicit "this" value passed to this method.  Will be <c>null</c>
         /// if there is no explicit this value.
         /// </summary>
@@ -168,10 +186,11 @@ namespace Jurassic.Compiler
             // Pull out the first and/or second parameters.
             var result = base.GetParameters();
             int offset = (this.HasEngineParameter ? 1 : 0) + (this.HasExplicitThisParameter ? 1 : 0);
-            if (offset == 0)
+            int trailing = this.HasCancellationTokenParameter ? 1 : 0;
+            if (offset == 0 && trailing == 0)
                 return result;
-            ParameterInfo[] newArray = new ParameterInfo[result.Length - offset];
-            Array.Copy(result, offset, newArray, 0, result.Length - offset);
+            ParameterInfo[] newArray = new ParameterInfo[result.Length - offset - trailing];
+            Array.Copy(result, offset, newArray, 0, newArray.Length);
             return newArray;
         }
 
@@ -194,6 +213,17 @@ namespace Jurassic.Compiler
             // Delegate to the base class.
             foreach (var arg in base.GetArguments(argumentCount))
                 yield return arg;
+        }
+
+        /// <summary>
+        /// Gets the arguments that follow the script parameters: the cancellation token, if the
+        /// method has a <see cref="CancellationToken"/> parameter.
+        /// </summary>
+        /// <returns> An enumerable list of argument objects. </returns>
+        protected override IEnumerable<BinderArgument> GetTrailingArguments()
+        {
+            if (this.HasCancellationTokenParameter)
+                yield return new BinderArgument(BinderArgumentSource.CancellationToken, typeof(CancellationToken));
         }
     }
 

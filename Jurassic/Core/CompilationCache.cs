@@ -15,13 +15,14 @@ namespace Jurassic
     /// (one hour by default) are removed in the background.
     /// </summary>
     /// <remarks>
-    /// The key of a script is the kind of call (Execute or Evaluate), the source code, the
+    /// The key of a script is the kind of call (Execute or Evaluate, and whether it is one of
+    /// their asynchronous counterparts, which compile the code differently), the source code, the
     /// path of the source and the compiler options of the engine.  Source code with a syntax
     /// error is not cached.  The compiled code does not refer to the engines that run it.
     /// </remarks>
     public sealed class CompilationCache
     {
-        private readonly record struct Key(GlobalOrEvalMethodGenerator.GeneratorContext Kind, string Code, string Path,
+        private readonly record struct Key(GlobalOrEvalMethodGenerator.GeneratorContext Kind, bool ImplicitAwait, string Code, string Path,
             bool ForceStrictMode, CompatibilityMode CompatibilityMode, bool EnableILAnalysis);
 
         private sealed class Entry
@@ -171,10 +172,11 @@ namespace Jurassic
         /// <param name="source"> The source code. </param>
         /// <param name="options"> The compiler options. </param>
         /// <param name="kind"> The kind of code (global code or global eval code). </param>
+        /// <param name="implicitAwait"> Whether the code is compiled with implicit await. </param>
         /// <param name="compile"> Compiles the source code. </param>
         /// <returns> The compiled code. </returns>
         internal GlobalOrEvalMethodGenerator GetOrCompile(ScriptSource source, CompilerOptions options,
-            GlobalOrEvalMethodGenerator.GeneratorContext kind,
+            GlobalOrEvalMethodGenerator.GeneratorContext kind, bool implicitAwait,
             Func<ScriptSource, CompilerOptions, GlobalOrEvalMethodGenerator> compile)
         {
             // The text of a source other than a plain string is read once, and compiled from
@@ -189,7 +191,7 @@ namespace Jurassic
                 source = new StringScriptSource(code, source.Path);
             }
 
-            var key = new Key(kind, code, source.Path, options.ForceStrictMode, options.CompatibilityMode, options.EnableILAnalysis);
+            var key = new Key(kind, implicitAwait, code, source.Path, options.ForceStrictMode, options.CompatibilityMode, options.EnableILAnalysis);
             Entry entry;
             lock (this.syncRoot)
             {

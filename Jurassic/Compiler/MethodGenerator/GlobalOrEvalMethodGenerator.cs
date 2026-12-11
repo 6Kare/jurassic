@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading.Tasks;
 
 namespace Jurassic.Compiler
 {
@@ -13,10 +14,31 @@ namespace Jurassic.Compiler
         /// <param name="source"> The script code to execute. </param>
         /// <param name="options"> Options that influence the compiler. </param>
         /// <param name="context"></param>
-        public GlobalOrEvalMethodGenerator(ScriptSource source, CompilerOptions options, GeneratorContext context)
+        /// <param name="implicitAwait"> <c>true</c> to compile global code with implicit await
+        /// (see <see cref="ImplicitAwait"/>). </param>
+        public GlobalOrEvalMethodGenerator(ScriptSource source, CompilerOptions options, GeneratorContext context, bool implicitAwait = false)
             : base(source, options)
         {
             Context = context;
+            if (implicitAwait && context == GeneratorContext.Eval)
+                throw new ArgumentException("Eval code cannot be compiled with implicit await.", nameof(implicitAwait));
+            ImplicitAwait = implicitAwait;
+        }
+
+        /// <summary>
+        /// Gets a value that indicates whether the code is compiled with implicit await: calls
+        /// in the top-level code (not in nested functions) to a .NET method that has an
+        /// asynchronous variant call the variant, and the code suspends until its task
+        /// completes.  The code must then be run with <see cref="ExecuteAsync"/>.
+        /// </summary>
+        public bool ImplicitAwait { get; private set; }
+
+        /// <summary>
+        /// Code compiled with implicit await can suspend.
+        /// </summary>
+        protected override bool IsSuspendable
+        {
+            get { return this.ImplicitAwait; }
         }
 
         public enum GeneratorContext
@@ -140,6 +162,14 @@ namespace Jurassic.Compiler
         /// <param name="optimizationInfo"> Information about any optimizations that should be performed. </param>
         protected override void GenerateCode(ILGenerator generator, OptimizationInfo optimizationInfo)
         {
+            // Code compiled with implicit await jumps to the point where it was suspended.
+            if (this.ImplicitAwait)
+            {
+                optimizationInfo.ImplicitAwait = true;
+                optimizationInfo.Suspendable = new SuspendableCodeGen(generator);
+                optimizationInfo.Suspendable.EmitMethodStart(generator);
+            }
+
             if (Context != GeneratorContext.Global)
             {
                 // Declare a variable to store the eval result.
@@ -148,6 +178,11 @@ namespace Jurassic.Compiler
 
             // Generate the main body of code.
             this.AbstractSyntaxTree.GenerateCode(generator, optimizationInfo);
+
+            // A suspend point declares a return target (for a return completion, which the code
+            // is never resumed with).
+            if (optimizationInfo.ReturnTarget != null)
+                generator.DefineLabelPosition(optimizationInfo.ReturnTarget);
 
             if (Context != GeneratorContext.Global)
             {
@@ -158,6 +193,13 @@ namespace Jurassic.Compiler
             {
                 // Code in the global context always returns null.
                 generator.LoadNull();
+            }
+
+            // The blocks that suspend and resume follow the end of the body.
+            if (this.ImplicitAwait)
+            {
+                generator.Return();
+                optimizationInfo.Suspendable.EmitMethodEnd(generator);
             }
         }
 
@@ -192,6 +234,62 @@ namespace Jurassic.Compiler
             GC.KeepAlive(this);
 
             // Return the result.
+            return result;
+        }
+
+        /// <summary>
+        /// Executes global code compiled with implicit await (see <see cref="ImplicitAwait"/>):
+        /// whenever the code suspends at a call to an asynchronous variant, waits for the task
+        /// without blocking a thread, then resumes the code.
+        /// </summary>
+        /// <param name="engine"> The script engine to use to execute the script. </param>
+        /// <param name="parentScope"> The global scope. </param>
+        /// <param name="thisObject"> The value of the "this" keyword. </param>
+        /// <returns> The result of evaluating the script (<c>undefined</c> for global code). </returns>
+        /// <remarks>
+        /// The waits are cancelled by <see cref="ScriptEngine.CancellationToken"/>.  The engine
+        /// must not run other script code while the code is suspended.
+        /// </remarks>
+        public async Task<object> ExecuteAsync(ScriptEngine engine, RuntimeScope parentScope, object thisObject)
+        {
+            if (engine == null)
+                throw new ArgumentNullException(nameof(engine));
+            if (!this.ImplicitAwait)
+                throw new InvalidOperationException("The code was not compiled with implicit await.");
+
+            // Compile the code if it hasn't already been compiled.
+            if (this.GeneratedMethod == null)
+                GenerateCode();
+
+            // Package up all the runtime state.
+            var context = ExecutionContext.CreateGlobalOrEvalContext(engine, parentScope, thisObject);
+            var frame = new SuspendableFrame();
+            context.Frame = frame;
+            var body = (GlobalCodeDelegate)this.GeneratedMethod.GeneratedDelegate;
+
+            // Run the code until it suspends or completes.
+            engine.OnScriptEntry();
+            object result = body(context);
+            while (frame.Suspending)
+            {
+                // Wait for the task of the call, then resume with it (the result is read, or
+                // the exception thrown, at the call site).
+                var pending = (PendingHostCall)frame.Value;
+                frame.Value = null;
+                await pending.WaitAsync(engine.CancellationToken).ConfigureAwait(false);
+                frame.Mode = ResumeMode.Next;
+                frame.Value = pending;
+                frame.Resuming = true;
+                frame.Suspending = false;
+                frame.Delegating = false;
+                engine.OnScriptEntry();
+                result = body(context);
+            }
+            if (result == null)
+                result = Undefined.Value;
+
+            // Ensure the abstract syntax tree is kept alive until the code finishes running.
+            GC.KeepAlive(this);
             return result;
         }
     }
