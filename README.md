@@ -64,7 +64,7 @@ passes 677 of 694 tests.
 
 Install the [AltiKare.Jurassic NuGet package](https://www.nuget.org/packages/AltiKare.Jurassic/):
 
-    dotnet add package AltiKare.Jurassic --prerelease
+    dotnet add package AltiKare.Jurassic
 
 ## Usage
 
@@ -102,8 +102,48 @@ while (!task.IsCompleted && engine.ExecuteNextEventQueueAction())
 var value = task.Result; // 42
 ```
 
-`engine.Promise.FromTask(task)` turns a .NET `Task` into a promise that scripts can `await`,
-and `PromiseInstance.CreateTask()` turns a promise into a `Task`.
+`engine.Promise.FromTask(task)` turns a .NET `Task` or `Task<T>` into a promise that scripts
+can `await`, and `PromiseInstance.CreateTask()` turns a promise into a `Task`. A `[JSFunction]`
+method that returns a task gives script code a promise.
+
+### Asynchronous .NET methods without changing scripts
+
+A host whose .NET methods do I/O usually exposes them as synchronous methods that block on a
+task, which holds a thread for every call. `EvaluateAsync` and `ExecuteAsync` let
+existing, synchronous-looking scripts wait without holding a thread: give the method an
+asynchronous variant, named like it followed by `Async`.
+
+```csharp
+public class Files : ObjectInstance
+{
+    public Files(ScriptEngine engine) : base(engine) { PopulateFunctions(); }
+
+    [JSFunction(Name = "read")]
+    public string Read(string path) => ReadAsync(path, default).GetAwaiter().GetResult();
+
+    [JSFunction(Name = "readAsync")]
+    public Task<string> ReadAsync(string path, CancellationToken token) // receives engine.CancellationToken
+        => File.ReadAllTextAsync(path, token);
+}
+
+engine.SetGlobalValue("files", new Files(engine));
+var length = await engine.EvaluateAsync("var text = files.read('data.txt'); text.length");
+```
+
+A call in the top-level code of the script calls `readAsync` and suspends the script until the
+task completes; calls inside functions and callbacks still call `read`. The result is the value
+`Evaluate` would return, and errors are thrown at the call, so `try`/`catch` in the script works.
+Do not use the engine for anything else until the returned task completes.
+
+### Hosting many scripts
+
+* `CompilationCache`: share one instance between engines (`engine.CompilationCache = cache`) so
+  that a source that was run before is not parsed and compiled again. It holds up to 1,024
+  scripts by default and drops scripts that have not been used for an hour.
+* `ScriptEngine.CancellationToken` stops a running script with an `OperationCanceledException`;
+  `RegexTimeout` limits a single regular expression match; `AllocationLimit` stops a script
+  that allocates too much with a `ScriptLimitExceededException`. Deep recursion throws a
+  RangeError instead of crashing the process.
 
 ### Modules
 
