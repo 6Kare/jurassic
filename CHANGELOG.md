@@ -2,7 +2,7 @@
 
 Changes of the AltiKare.Jurassic fork since the last upstream release, Jurassic 3.2.9.
 
-## Unreleased
+## 4.0.3 (2026-12-11)
 
 - `PopulateFunctions` finds the [JSFunction] methods, [JSProperty] properties and asynchronous
   variants of a type once and shares their binders (and the methods the binders generate) by

@@ -7,7 +7,7 @@
     <Company />
     <Copyright>Copyright (c) 2015 Paul Bartrum</Copyright>
     <Description>A .NET library to parse and execute JavaScript code. Fork of Jurassic (https://github.com/paulbartrum/jurassic), moving towards current ECMAScript support.</Description>
-    <Version>4.0.2</Version>
+    <Version>4.0.3</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/6Kare/jurassic</PackageProjectUrl>
@@ -20,6 +20,8 @@
     <DefineConstants Condition="'$(Configuration)' == 'Debug'">$(DefineConstants);DEBUG</DefineConstants>
     <DocumentationFile>bin\$(Configuration)\$(TargetFramework)\Jurassic.xml</DocumentationFile>
     <PackageReleaseNotes>
+v4.0.3: PopulateFunctions finds the functions and properties of a type once and shares their binders by all the objects of the type, in all engines: creating a host object of a type that was populated before is about 15 times faster and allocates about 90% less.
+
 v4.0.2: ScriptEngine.EvaluateAsync and ExecuteAsync run existing scripts without blocking a thread while .NET methods do I/O: a call in top-level script code to a [JSFunction] method that has an asynchronous variant (named like it followed by "Async") suspends the script until the task completes. [JSFunction] methods can return tasks (scripts receive promises) and take a trailing CancellationToken. Promise.FromTask resolves with the result of any Task&lt;T&gt;. See the changelog for behavior changes.
 
 v4.0.1: CompilationCache removes scripts that have not been used for its SlidingExpiration (one hour by default; new constructor CompilationCache(int, TimeSpan), Timeout.InfiniteTimeSpan keeps the 4.0.0 behavior).
