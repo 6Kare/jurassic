@@ -1326,6 +1326,23 @@ namespace Jurassic
             if (variableName == null)
                 throw new ArgumentNullException(nameof(variableName));
 
+            value = ToJavaScriptValue(value);
+            this.Global.SetPropertyValue(variableName, value, this.Global, throwOnError: true);
+        }
+
+        /// <summary>
+        /// Converts a .NET value to a value that script code can use, as
+        /// <see cref="SetGlobalValue(string, object)"/> does: <c>null</c> becomes <c>null</c> in
+        /// script code, smaller integer types become int, other numeric types become double, a
+        /// char becomes a string, a <see cref="Type"/> becomes a wrapper of its static members and
+        /// any other object that is not an <see cref="ObjectInstance"/> becomes a
+        /// <see cref="ClrInstanceWrapper"/>.
+        /// </summary>
+        /// <param name="value"> The value to convert. </param>
+        /// <returns> The converted value. </returns>
+        /// <exception cref="ArgumentException"> The type of the value is not supported. </exception>
+        internal object ToJavaScriptValue(object value)
+        {
             if (value == null)
                 value = Null.Value;
             else if (value != Undefined.Value && value != Null.Value)
@@ -1379,7 +1396,7 @@ namespace Jurassic
                         throw new ArgumentException(string.Format("Cannot store value of type {0}.", value.GetType()), nameof(value));
                 }
             }
-            this.Global.SetPropertyValue(variableName, value, this.Global, throwOnError: true);
+            return value;
         }
 
         /// <summary>

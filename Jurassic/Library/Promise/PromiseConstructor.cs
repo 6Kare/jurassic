@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
 using static Jurassic.Library.PromiseInstance;
 
@@ -60,14 +62,87 @@ namespace Jurassic.Library
         /// <param name="task"> A task to wait on. </param>
         /// <returns> The Promise instance. </returns>
         /// <remarks>
-        /// If the task is of type Task&lt;object&gt; then the result of the task will be used to
-        /// resolve the promise. Otherwise, the promise is resolved with "undefined" as the value.
+        /// If the task is a <see cref="Task{TResult}"/>, its result is converted as
+        /// <see cref="ScriptEngine.SetGlobalValue(string, object)"/> converts values (for example
+        /// a long becomes a number and an object that is not an <see cref="ObjectInstance"/>
+        /// becomes a <see cref="ClrInstanceWrapper"/>) and resolves the promise.  Otherwise, the
+        /// promise is resolved with "undefined" as the value.  The promise is resolved by an event
+        /// queue action, see <see cref="ScriptEngine.ExecuteNextEventQueueAction"/>.
         /// </remarks>
         public PromiseInstance FromTask(Task task)
         {
             if (task == null)
                 throw new ArgumentNullException(nameof(task));
+            return FromTask(task, GetResultGetter(task.GetType()));
+        }
 
+        /// <summary>
+        /// Creates a new Promise instance from a task.
+        /// </summary>
+        /// <typeparam name="T"> The type of the result of the task. </typeparam>
+        /// <param name="task"> A task to wait on. </param>
+        /// <returns> The Promise instance. </returns>
+        /// <remarks>
+        /// The result of the task is converted as
+        /// <see cref="ScriptEngine.SetGlobalValue(string, object)"/> converts values (for example
+        /// a long becomes a number and an object that is not an <see cref="ObjectInstance"/>
+        /// becomes a <see cref="ClrInstanceWrapper"/>) and resolves the promise.  The promise is
+        /// resolved by an event queue action, see
+        /// <see cref="ScriptEngine.ExecuteNextEventQueueAction"/>.
+        /// </remarks>
+        public PromiseInstance FromTask<T>(Task<T> task)
+        {
+            if (task == null)
+                throw new ArgumentNullException(nameof(task));
+            return FromTask(task, GetResult<T>);
+        }
+
+        // The functions that read the result of a Task<T>, by task type (null for a task without
+        // a result).
+        private static readonly ConcurrentDictionary<Type, Func<Task, object>> resultGetters = new ConcurrentDictionary<Type, Func<Task, object>>();
+
+        /// <summary>
+        /// Returns a function that reads the result of a task of the given type, or <c>null</c>
+        /// if the task has no result.
+        /// </summary>
+        private static Func<Task, object> GetResultGetter(Type taskType)
+        {
+            return resultGetters.GetOrAdd(taskType, static type =>
+            {
+                // The task can be of a type derived from Task<T>, as the tasks of async methods are.
+                for (; type != null && type != typeof(Task); type = type.BaseType)
+                {
+                    if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
+                    {
+                        var resultType = type.GetGenericArguments()[0];
+
+                        // The tasks of async methods without a result are Task<VoidTaskResult>.
+                        if (resultType.FullName == "System.Threading.Tasks.VoidTaskResult")
+                            return null;
+                        return typeof(PromiseConstructor)
+                            .GetMethod(nameof(GetResult), BindingFlags.NonPublic | BindingFlags.Static)
+                            .MakeGenericMethod(resultType)
+                            .CreateDelegate<Func<Task, object>>();
+                    }
+                }
+                return null;
+            });
+        }
+
+        private static object GetResult<T>(Task task)
+        {
+            return ((Task<T>)task).Result;
+        }
+
+        /// <summary>
+        /// Creates a new Promise instance from a task.
+        /// </summary>
+        /// <param name="task"> A task to wait on. </param>
+        /// <param name="getResult"> Reads the result of the task, or <c>null</c> to resolve the
+        /// promise with undefined. </param>
+        /// <returns> The Promise instance. </returns>
+        private PromiseInstance FromTask(Task task, Func<Task, object> getResult)
+        {
             // Create a new promise.
             var promise = new PromiseInstance(this.InstancePrototype);
 
@@ -79,10 +154,15 @@ namespace Jurassic.Library
                 {
                     try
                     {
-                        if (task is Task<object> objectTask)
-                            promise.Resolve(objectTask.Result);
+                        if (getResult != null)
+                            promise.Resolve(Engine.ToJavaScriptValue(getResult(task)));
                         else
+                        {
+                            // Observe the exception of a failed task.
+                            if (task.IsFaulted || task.IsCanceled)
+                                task.Wait();
                             promise.Resolve(Undefined.Value);
+                        }
                     }
                     catch (AggregateException ex)
                     {

@@ -2,6 +2,7 @@
 using static Jurassic.Library.PromiseInstance;
 using Jurassic.Library;
 using Jurassic;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Runtime.CompilerServices;
 using System;
@@ -800,6 +801,75 @@ namespace UnitTests
             while (ScriptEngine.ExecuteNextEventQueueAction()) { }
             Assert.AreEqual(1, (int)testingContext.Length);
             Assert.AreEqual("This is an invalid operation exception.", (string)testingContext[0]);
+        }
+
+        private object ResolveFromTask(PromiseInstance promise)
+        {
+            ScriptEngine.SetGlobalValue("promise", promise);
+            Execute("var settled = []; promise.then(function (r) { settled.push('fulfilled', r) }, function (r) { settled.push('rejected', r) })");
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (ScriptEngine.Evaluate<int>("settled.length") == 0 && DateTime.UtcNow < deadline)
+            {
+                if (!ScriptEngine.ExecuteNextEventQueueAction())
+                    Thread.Sleep(1);
+            }
+            return Evaluate("settled[0] + ':' + (typeof settled[1] === 'object' && settled[1] !== null ? 'object' : settled[1])");
+        }
+
+        [TestMethod]
+        public void FromTask_TypedResults()
+        {
+            Assert.AreEqual("fulfilled:text", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromResult("text"))));
+            Assert.AreEqual("fulfilled:42", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromResult(42))));
+            Assert.AreEqual("fulfilled:5000000000", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromResult(5000000000L))));
+            Assert.AreEqual("fulfilled:true", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromResult(true))));
+            Assert.AreEqual("fulfilled:1.5", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromResult(1.5m))));
+            Assert.AreEqual("fulfilled:null", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromResult<string>(null))));
+            Assert.AreEqual("fulfilled:null", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromResult<object>(null))));
+
+            // An object that is not a script object is wrapped, if the engine allows CLR types.
+            Assert.AreEqual("rejected:object", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromResult(new Uri("https://example.com/a")))));
+            Assert.AreEqual("TypeError", Evaluate("settled[1].name"));
+            ScriptEngine.EnableExposedClrTypes = true;
+            var promise = ScriptEngine.Promise.FromTask(Task.FromResult(new Uri("https://example.com/a")));
+            Assert.AreEqual("fulfilled:object", ResolveFromTask(promise));
+            Assert.IsInstanceOfType(promise.Result, typeof(ClrInstanceWrapper));
+            Assert.AreEqual(new Uri("https://example.com/a"), ((ClrInstanceWrapper)promise.Result).WrappedInstance);
+
+            // A script object is used as it is.
+            var array = ScriptEngine.Array.New(new object[] { 1, 2 });
+            promise = ScriptEngine.Promise.FromTask(Task.FromResult(array));
+            Assert.AreEqual("fulfilled:object", ResolveFromTask(promise));
+            Assert.AreSame(array, promise.Result);
+        }
+
+        private static async Task<string> DelayedTextAsync()
+        {
+            await Task.Delay(10);
+            return "delayed";
+        }
+
+        private static async Task DelayedFailureAsync()
+        {
+            await Task.Delay(10);
+            throw new InvalidOperationException("failed later");
+        }
+
+        [TestMethod]
+        public void FromTask_AsyncMethods()
+        {
+            // The task of an async method is of a type derived from Task<T>; the result is found
+            // also when the task is passed as a Task.
+            Assert.AreEqual("fulfilled:delayed", ResolveFromTask(ScriptEngine.Promise.FromTask(DelayedTextAsync())));
+            Assert.AreEqual("fulfilled:delayed", ResolveFromTask(ScriptEngine.Promise.FromTask((Task)DelayedTextAsync())));
+
+            // An async method without a result resolves the promise with undefined.
+            Assert.AreEqual("fulfilled:undefined", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.Run(async () => await Task.Delay(10)))));
+
+            // A failed task without a result rejects the promise.
+            Assert.AreEqual("rejected:failed later", ResolveFromTask(ScriptEngine.Promise.FromTask(DelayedFailureAsync())));
+            Assert.AreEqual("rejected:failed now", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromException(new InvalidOperationException("failed now")))));
+            Assert.AreEqual("rejected:failed typed", ResolveFromTask(ScriptEngine.Promise.FromTask(Task.FromException<int>(new InvalidOperationException("failed typed")))));
         }
 
         [TestMethod]
