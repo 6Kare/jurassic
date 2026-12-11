@@ -477,8 +477,132 @@ namespace UnitTests
         [TestMethod]
         public void MismatchedAsyncVariant()
         {
+            // The definition of a type that fails is not cached: every object fails the same way.
             var engine = new ScriptEngine();
-            Assert.ThrowsException<InvalidOperationException>(() => new MismatchedHost(engine));
+            var first = Assert.ThrowsException<InvalidOperationException>(() => new MismatchedHost(engine));
+            StringAssert.StartsWith(first.Message, "The asynchronous variant of");
+            for (int i = 0; i < 2; i++)
+                Assert.AreEqual(first.Message, Assert.ThrowsException<InvalidOperationException>(() => new MismatchedHost(new ScriptEngine())).Message);
+        }
+
+        public class SharedHost : ObjectInstance
+        {
+            public SharedHost(ScriptEngine engine)
+                : base(engine)
+            {
+                this.PopulateFunctions();
+            }
+
+            [JSProperty(Name = "title")]
+            public string Title { get; set; } = "t";
+
+            [JSFunction(Name = "get")]
+            public string Get(string key) => "sync:" + key;
+
+            [JSFunction(Name = "getAsync")]
+            public async Task<string> GetAsync(string key)
+            {
+                await Task.Yield();
+                return "async:" + key;
+            }
+
+            [JSFunction(Name = "add", Length = 2)]
+            public static int Add(int a, int b) => a + b;
+        }
+
+        private static object GetCallBinder(ClrFunction function)
+        {
+            return typeof(ClrFunction).GetField("callBinder", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(function);
+        }
+
+        [TestMethod]
+        public async Task PopulatedObjectsShareBinders()
+        {
+            // Two objects of a type in one engine and one in another engine: each object has its
+            // own function objects, which share the binders.
+            var engine1 = new ScriptEngine();
+            var engine2 = new ScriptEngine();
+            var a = new SharedHost(engine1);
+            var b = new SharedHost(engine1);
+            var c = new SharedHost(engine2);
+            var getA = (ClrFunction)a["get"];
+            var getB = (ClrFunction)b["get"];
+            var getC = (ClrFunction)c["get"];
+            Assert.AreNotSame(getA, getB);
+            Assert.AreNotSame(getA, getC);
+            Assert.AreSame(engine1.Function.InstancePrototype, getA.Prototype);
+            Assert.AreSame(engine2.Function.InstancePrototype, getC.Prototype);
+            Assert.AreSame(GetCallBinder(getA), GetCallBinder(getB));
+            Assert.AreSame(GetCallBinder(getA), GetCallBinder(getC));
+            Assert.IsNotNull(getA.AsyncCallBinder);
+            Assert.AreSame(getA.AsyncCallBinder, getC.AsyncCallBinder);
+
+            // The names, lengths and attributes of the functions and properties do not change.
+            engine1.SetGlobalValue("a", a);
+            engine1.SetGlobalValue("b", b);
+            engine2.SetGlobalValue("c", c);
+            Assert.AreEqual("get,1,add,2", engine1.Evaluate("[a.get.name, a.get.length, a.add.name, a.add.length].join()"));
+            Assert.AreEqual("false,true,true", engine1.Evaluate("var d = Object.getOwnPropertyDescriptor(a, 'get'); [d.enumerable, d.writable, d.configurable].join()"));
+            Assert.AreEqual("title,0,title,1,false,true", engine1.Evaluate(
+                "var p = Object.getOwnPropertyDescriptor(a, 'title'); [p.get.name, p.get.length, p.set.name, p.set.length, p.enumerable, p.configurable].join()"));
+            Assert.AreNotSame(engine1.Evaluate("Object.getOwnPropertyDescriptor(a, 'title').get"), engine1.Evaluate("Object.getOwnPropertyDescriptor(b, 'title').get"));
+
+            // The functions call the methods of their own object.
+            b.Title = "b";
+            Assert.AreEqual("sync:x,5,t,b", engine1.Evaluate("[a.get('x'), b.add(2, 3), a.title, b.title].join()"));
+            Assert.AreEqual("sync:y", engine2.Evaluate("c.get('y')"));
+            engine2.Execute("c.title = 'c'");
+            Assert.AreEqual("c", c.Title);
+            Assert.AreEqual("t", a.Title);
+
+            // The asynchronous variant is found from the cached definition.
+            Assert.AreEqual("async:z", await engine2.EvaluateAsync("c.get('z')"));
+            Assert.AreEqual("async:w", await engine1.EvaluateAsync("b.get('w')"));
+        }
+
+        public class ConcurrentHost : ObjectInstance
+        {
+            public ConcurrentHost(ScriptEngine engine)
+                : base(engine)
+            {
+                this.PopulateFunctions();
+            }
+
+            [JSProperty(Name = "id")]
+            public int Id => 7;
+
+            [JSFunction(Name = "twice")]
+            public static int Twice(int value) => value * 2;
+
+            [JSFunction(Name = "join")]
+            public static string Join(string a, string b) => a + b;
+
+            [JSFunction(Name = "join")]
+            public static string Join(string a, string b, string c) => a + b + c;
+
+            [JSFunction(Name = "load")]
+            public string Load(string key) => "sync:" + key;
+
+            [JSFunction(Name = "loadAsync")]
+            public Task<string> LoadAsync(string key) => Task.FromResult("async:" + key);
+        }
+
+        [TestMethod]
+        public void ConcurrentFirstPopulation()
+        {
+            // Objects of a type that has not been populated yet, created and called on several
+            // threads at the same time.
+            var results = new string[64];
+            Parallel.For(0, results.Length, new ParallelOptions { MaxDegreeOfParallelism = 16 }, i =>
+            {
+                var engine = new ScriptEngine();
+                engine.SetGlobalValue("o", new ConcurrentHost(engine));
+                var sync = engine.Evaluate<string>("[o.twice(" + i + "), o.join('a', 'b'), o.join('a', 'b', 'c'), o.id, o.load('k')].join()");
+                var async = (string)engine.EvaluateAsync("o.load('k')").GetAwaiter().GetResult();
+                results[i] = sync + "|" + async;
+            });
+            for (int i = 0; i < results.Length; i++)
+                Assert.AreEqual((i * 2) + ",ab,abc,7,sync:k|async:k", results[i]);
         }
     }
 }

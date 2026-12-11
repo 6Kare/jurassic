@@ -1954,6 +1954,47 @@ namespace Jurassic.Library
         }
 
         /// <summary>
+        /// A function found by <see cref="PopulateFunctions(Type, BindingFlags)"/>: what is the
+        /// same for every object of a type, in any engine.
+        /// </summary>
+        private sealed class FunctionDefinition
+        {
+            public string Name;
+            public int Length;
+            public PropertyAttributes PropertyAttributes;
+            public Jurassic.Compiler.Binder CallBinder;
+            public Jurassic.Compiler.Binder AsyncCallBinder;
+        }
+
+        /// <summary>
+        /// A [JSProperty] property found by <see cref="PopulateFunctions(Type, BindingFlags)"/>.
+        /// </summary>
+        private sealed class PropertyDefinition
+        {
+            public string Name;
+            public Jurassic.Compiler.Binder Getter;
+            public Jurassic.Compiler.Binder Setter;
+            public PropertyAttributes PropertyAttributes;
+        }
+
+        /// <summary>
+        /// The functions and properties that <see cref="PopulateFunctions(Type, BindingFlags)"/>
+        /// adds to the objects of a type.
+        /// </summary>
+        private sealed class TypeDefinition
+        {
+            public FunctionDefinition[] Functions;
+            public PropertyDefinition[] Properties;
+        }
+
+        // The definitions of the types populated so far.  They do not refer to any engine: the
+        // binders receive the engine when they are called, so the binders (and the methods they
+        // generate) are shared by all the objects of a type, in all engines.  A type whose
+        // definition throws (e.g. inconsistent attributes) is not added, so it throws again.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Type, BindingFlags), TypeDefinition> typeDefinitions =
+            new System.Collections.Concurrent.ConcurrentDictionary<(Type, BindingFlags), TypeDefinition>();
+
+        /// <summary>
         /// Finds the asynchronous variants of the methods of a function: the methods of another
         /// [JSFunction] function that return tasks, named either like the .NET method followed by
         /// "Async" (e.g. GetContent and GetContentAsync) or like the function followed by "Async"
@@ -1961,24 +2002,41 @@ namespace Jurassic.Library
         /// same script parameters (a trailing cancellation token is not a script parameter).
         /// </summary>
         /// <param name="functions"> The functions, by name. </param>
+        /// <param name="groupsByMethodName"> The functions that have a method of a given .NET
+        /// name, in the order of <paramref name="functions"/>. </param>
         /// <param name="name"> The name of the function. </param>
         /// <param name="group"> The methods of the function. </param>
         /// <returns> The binder methods of the asynchronous variants, or <c>null</c> if the
         /// function has none. </returns>
-        private static List<JSBinderMethod> FindAsyncVariants(Dictionary<string, MethodGroup> functions, string name, MethodGroup group)
+        private static List<JSBinderMethod> FindAsyncVariants(Dictionary<string, MethodGroup> functions,
+            Dictionary<string, List<MethodGroup>> groupsByMethodName, string name, MethodGroup group)
         {
             // A function whose methods return tasks has no asynchronous variant.
-            if (group.Methods.Any(m => JSBinder.IsTaskType(m.ReturnType)))
-                return null;
+            foreach (var method in group.Methods)
+                if (JSBinder.IsTaskType(method.ReturnType))
+                    return null;
 
             // The function whose methods are the asynchronous variants: by .NET name, then by
             // script name.
-            string asyncMethodName = group.Methods[0].Name + "Async";
-            var asyncGroup = functions.Values.FirstOrDefault(g => g != group && g.Methods.Any(m => m.Name == asyncMethodName));
+            MethodGroup asyncGroup = null;
+            if (groupsByMethodName.TryGetValue(group.Methods[0].Name + "Async", out var candidates))
+            {
+                foreach (var candidate in candidates)
+                {
+                    if (candidate != group)
+                    {
+                        asyncGroup = candidate;
+                        break;
+                    }
+                }
+            }
             if (asyncGroup == null)
                 functions.TryGetValue(name + "Async", out asyncGroup);
-            if (asyncGroup == null || !asyncGroup.Methods.All(m => JSBinder.IsTaskType(m.ReturnType)))
+            if (asyncGroup == null)
                 return null;
+            foreach (var method in asyncGroup.Methods)
+                if (!JSBinder.IsTaskType(method.ReturnType))
+                    return null;
 
             // Each method must have a variant with the same script parameters.
             var result = new List<JSBinderMethod>(group.Methods.Count);
@@ -2035,11 +2093,42 @@ namespace Jurassic.Library
         /// </summary>
         /// <param name="type"> The type to search for methods. </param>
         /// <param name="bindingFlags"> The binding flags to use to search for properties and methods. </param>
+        /// <remarks> The methods and properties of a type are found once; the objects of the type
+        /// get new function objects, which share the binders. </remarks>
         internal protected void PopulateFunctions(Type type, BindingFlags bindingFlags)
         {
             if (type == null)
                 type = this.GetType();
-            
+            var definition = typeDefinitions.GetOrAdd((type, bindingFlags), static key => CreateTypeDefinition(key.Item1, key.Item2));
+
+            // Add the functions as properties of the object.
+            var functionPrototype = this.Engine.Function.InstancePrototype;
+            foreach (var functionDefinition in definition.Functions)
+            {
+                var function = new ClrFunction(functionPrototype, functionDefinition.CallBinder, functionDefinition.Name, functionDefinition.Length);
+                function.AsyncCallBinder = functionDefinition.AsyncCallBinder;
+                this.FastSetProperty(functionDefinition.Name, function, functionDefinition.PropertyAttributes);
+            }
+
+            // Define the properties.
+            foreach (var propertyDefinition in definition.Properties)
+            {
+                var getter = propertyDefinition.Getter == null ? null : new ClrFunction(functionPrototype, propertyDefinition.Getter, propertyDefinition.Name, 0);
+                var setter = propertyDefinition.Setter == null ? null : new ClrFunction(functionPrototype, propertyDefinition.Setter, propertyDefinition.Name, 1);
+                var descriptor = new PropertyDescriptor(getter, setter, propertyDefinition.PropertyAttributes);
+                this.DefineProperty(propertyDefinition.Name, descriptor, true);
+            }
+        }
+
+        /// <summary>
+        /// Searches a .NET type for methods marked with the [JSFunction] attribute and properties
+        /// marked with the [JSProperty] attribute.
+        /// </summary>
+        /// <param name="type"> The type to search. </param>
+        /// <param name="bindingFlags"> The binding flags to use to search for properties and methods. </param>
+        /// <returns> The functions and properties to add to the objects of the type. </returns>
+        private static TypeDefinition CreateTypeDefinition(Type type, BindingFlags bindingFlags)
+        {
             // Group the methods on the given type by name.
             var functions = new Dictionary<string, MethodGroup>(20);
             var methods = type.GetMethods(bindingFlags);
@@ -2067,7 +2156,8 @@ namespace Jurassic.Library
                 else
                     methodGroup = functions[name];
 
-                // Internal functions return nulls as undefined.
+                // Internal functions return nulls as undefined.  (GetCustomAttribute returns a
+                // new attribute object, so this does not affect other callers.)
                 if (attribute is JSInternalFunctionAttribute)
                     attribute.Flags |= JSFunctionFlags.ConvertNullReturnValueToUndefined;
 
@@ -2096,20 +2186,39 @@ namespace Jurassic.Library
                 methodGroup.PropertyAttributes = descriptorAttributes;
             }
 
-            // Now set the relevant properties on the object.
+            // The functions that have a method of a given .NET name (used to find asynchronous
+            // variants).
+            var groupsByMethodName = new Dictionary<string, List<MethodGroup>>();
+            foreach (var methodGroup in functions.Values)
+            {
+                foreach (var method in methodGroup.Methods)
+                {
+                    if (!groupsByMethodName.TryGetValue(method.Name, out var groups))
+                        groupsByMethodName.Add(method.Name, groups = new List<MethodGroup>(1));
+                    if (groups.Count == 0 || groups[groups.Count - 1] != methodGroup)
+                        groups.Add(methodGroup);
+                }
+            }
+
+            // Create the binders of the functions.
+            var functionDefinitions = new List<FunctionDefinition>(functions.Count);
             foreach (KeyValuePair<string, MethodGroup> pair in functions)
             {
                 string name = pair.Key;
                 MethodGroup methodGroup = pair.Value;
-
-                // Add the function as a property of the object.
-                var function = new ClrFunction(this.Engine.Function.InstancePrototype, methodGroup.Methods, name, methodGroup.Length);
-                var asyncMethods = FindAsyncVariants(functions, name, methodGroup);
-                if (asyncMethods != null)
-                    function.AsyncCallBinder = new JSBinder(asyncMethods) { IsAsyncVariant = true };
-                this.FastSetProperty(name, function, methodGroup.PropertyAttributes);
+                var callBinder = new JSBinder(methodGroup.Methods);
+                var asyncMethods = FindAsyncVariants(functions, groupsByMethodName, name, methodGroup);
+                functionDefinitions.Add(new FunctionDefinition
+                {
+                    Name = name,
+                    Length = methodGroup.Length,
+                    PropertyAttributes = methodGroup.PropertyAttributes,
+                    CallBinder = callBinder,
+                    AsyncCallBinder = asyncMethods == null ? null : new JSBinder(asyncMethods) { IsAsyncVariant = true },
+                });
             }
 
+            var propertyDefinitions = new List<PropertyDefinition>();
             PropertyInfo[] properties = type.GetProperties(bindingFlags);
             foreach (PropertyInfo prop in properties)
             {
@@ -2125,20 +2234,20 @@ namespace Jurassic.Library
                     name = prop.Name;
 
                 // The property getter.
-                ClrFunction getter = null;
+                Jurassic.Compiler.Binder getter = null;
                 if (prop.CanRead)
                 {
                     var getMethod = prop.GetGetMethod(true);
-                    getter = new ClrFunction(engine.Function.InstancePrototype, new JSBinderMethod[] { new JSBinderMethod(getMethod) }, name, 0);
+                    getter = new JSBinder(new JSBinderMethod[] { new JSBinderMethod(getMethod) });
                 }
 
                 // The property setter.
-                ClrFunction setter = null;
+                Jurassic.Compiler.Binder setter = null;
                 if (prop.CanWrite)
                 {
                     var setMethod = prop.GetSetMethod((bindingFlags & BindingFlags.NonPublic) != 0);
                     if (setMethod != null)
-                        setter = new ClrFunction(engine.Function.InstancePrototype, new JSBinderMethod[] { new JSBinderMethod(setMethod) }, name, 1);
+                        setter = new JSBinder(new JSBinderMethod[] { new JSBinderMethod(setMethod) });
                 }
 
                 // The property attributes.
@@ -2148,10 +2257,10 @@ namespace Jurassic.Library
                 if (attribute.IsConfigurable)
                     descriptorAttributes |= PropertyAttributes.Configurable;
 
-                // Define the property.
-                var descriptor = new PropertyDescriptor(getter, setter, descriptorAttributes);
-                this.DefineProperty(name, descriptor, true);
+                propertyDefinitions.Add(new PropertyDefinition { Name = name, Getter = getter, Setter = setter, PropertyAttributes = descriptorAttributes });
             }
+
+            return new TypeDefinition { Functions = functionDefinitions.ToArray(), Properties = propertyDefinitions.ToArray() };
         }
 
         /// <summary>

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading;
 
 namespace Jurassic.Compiler
 {
@@ -86,16 +87,24 @@ namespace Jurassic.Compiler
                 return CreateDelegateCore(argumentCount);
 
             // Save the delegate that is created into a cache so it doesn't have to be created again.
-            if (this.delegateCache == null)
-                this.delegateCache = new BinderDelegate[MaximumCachedParameterCount + 1];
-            var binderDelegate = this.delegateCache[argumentCount];
+            // A binder can be shared by engines on several threads (see
+            // ObjectInstance.PopulateFunctions): threads that race to create the same delegate
+            // may each generate one, which is harmless; the cache only ever holds a complete
+            // delegate.
+            var cache = Volatile.Read(ref this.delegateCache);
+            if (cache == null)
+            {
+                var newCache = new BinderDelegate[MaximumCachedParameterCount + 1];
+                cache = Interlocked.CompareExchange(ref this.delegateCache, newCache, null) ?? newCache;
+            }
+            var binderDelegate = Volatile.Read(ref cache[argumentCount]);
             if (binderDelegate == null)
             {
                 // Create a binding method.
                 binderDelegate = CreateDelegateCore(argumentCount);
 
                 // Store it in the cache.
-                this.delegateCache[argumentCount] = binderDelegate;
+                Volatile.Write(ref cache[argumentCount], binderDelegate);
             }
             return binderDelegate;
         }

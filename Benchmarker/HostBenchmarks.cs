@@ -172,6 +172,22 @@ namespace Benchmarker
                 };
             });
 
+            // Many host objects of the same type created in one engine, as a host that wraps its
+            // data in proxy objects does: the cost of PopulateFunctions once the type was seen.
+            yield return new HostBenchmark("proxy-object-create-x2000", () =>
+            {
+                var engine = new ScriptEngine();
+                new ProxyObject(engine);
+                return () =>
+                {
+                    for (int i = 0; i < 2000; i++)
+                    {
+                        var proxy = new ProxyObject(engine);
+                        Check(proxy.CallMemberFunction("getName"), "proxy");
+                    }
+                };
+            });
+
             // .NET classes exposed to scripts.
             yield return new HostBenchmark("clr-object-instance-methods", () =>
             {
@@ -430,6 +446,61 @@ namespace Benchmarker
             {
                 return a + b;
             }
+        }
+
+        /// <summary>
+        /// A proxy object like those a host creates for its data: synchronous methods, their
+        /// asynchronous variants and [JSProperty] properties.
+        /// </summary>
+        private sealed class ProxyObject : ObjectInstance
+        {
+            public ProxyObject(ScriptEngine engine)
+                : base(engine)
+            {
+                this.PopulateFunctions();
+            }
+
+            [JSProperty(Name = "id")]
+            public int Id => 1;
+
+            [JSProperty(Name = "title")]
+            public string Title { get; set; } = "title";
+
+            [JSFunction(Name = "getName")]
+            public string GetName() => "proxy";
+
+            [JSFunction(Name = "getValue")]
+            public string GetValue(string key) => key;
+
+            [JSFunction(Name = "getValueAsync")]
+            public Task<string> GetValueAsync(string key) => Task.FromResult(key);
+
+            [JSFunction(Name = "setValue")]
+            public void SetValue(string key, object value) { }
+
+            [JSFunction(Name = "setValueAsync")]
+            public Task SetValueAsync(string key, object value) => Task.CompletedTask;
+
+            [JSFunction(Name = "load")]
+            public string Load(string path, bool cached = false) => path;
+
+            [JSFunction(Name = "loadAsync")]
+            public Task<string> LoadAsync(string path, bool cached = false) => Task.FromResult(path);
+
+            [JSFunction(Name = "count")]
+            public int Count() => 0;
+
+            [JSFunction(Name = "find")]
+            public object Find(string query) => null;
+
+            [JSFunction(Name = "find")]
+            public object Find(string query, int limit) => null;
+
+            [JSFunction(Name = "remove")]
+            public bool Remove(string key) => true;
+
+            [JSFunction(Name = "toJSON")]
+            public string ToJSON() => "{}";
         }
 
         /// <summary>

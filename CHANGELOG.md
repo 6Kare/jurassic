@@ -2,6 +2,15 @@
 
 Changes of the AltiKare.Jurassic fork since the last upstream release, Jurassic 3.2.9.
 
+## Unreleased
+
+- `PopulateFunctions` finds the [JSFunction] methods, [JSProperty] properties and asynchronous
+  variants of a type once and shares their binders (and the methods the binders generate) by
+  all the objects of the type, in all engines; each object still gets its own function
+  objects. Creating a host object of a type that was populated before is about 15 times
+  faster and allocates about 90% less (a type with 14 functions, three of them with
+  asynchronous variants, and two properties).
+
 ## 4.0.2 (2026-12-11)
 
 ### Asynchronous .NET methods

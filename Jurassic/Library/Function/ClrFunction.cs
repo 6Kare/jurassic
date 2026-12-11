@@ -160,6 +160,28 @@ namespace Jurassic.Library
 
 
 
+        /// <summary>
+        /// Creates a new instance of a function which calls the given binder, with the given name
+        /// and length.
+        /// </summary>
+        /// <param name="prototype"> The next object in the prototype chain. </param>
+        /// <param name="binder"> An object representing a collection of methods to bind to. </param>
+        /// <param name="name"> The name of the function.  Pass <c>null</c> to use the name of the
+        /// binder. </param>
+        /// <param name="length"> The "typical" number of arguments expected by the function.  Pass
+        /// <c>-1</c> to use the length of the binder. </param>
+        internal ClrFunction(ObjectInstance prototype, Binder binder, string name, int length)
+            : base(prototype)
+        {
+            this.callBinder = binder;
+
+            // Add function properties.
+            this.FastSetProperty("length", length >= 0 ? length : binder.FunctionLength, PropertyAttributes.Configurable);
+            this.FastSetProperty("name", name == null ? binder.Name : name, PropertyAttributes.Configurable);
+        }
+
+
+
         //     OVERRIDES
         //_________________________________________________________________________________________
 
